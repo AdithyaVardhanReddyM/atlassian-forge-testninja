@@ -48,9 +48,18 @@ const running = {
 const older = { ...finished, id: 'run-1', createdAt: iso(60 * 5), statusLine: '3 of 3 passed', trigger: 'rerun',
   counts: { passed: 3, failed: 0, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 } };
 
+const accounts = [
+  { id: 'a1', label: 'Reviewer', loginUrl: 'https://ninja-tasks.vercel.app/', username: 'reviewer@ninjatasks.test', hasPassword: true,
+    notes: 'No 2FA on this account.', isDefault: true, lastCheckedAt: iso(12), lastLoginOkAt: iso(12), lastLoginError: null, checking: false },
+  { id: 'a2', label: 'Admin', loginUrl: null, username: 'admin@ninjatasks.test', hasPassword: true,
+    notes: null, isDefault: false, lastCheckedAt: iso(60 * 26), lastLoginOkAt: null, lastLoginError: 'The page said "That email and password do not match an account."', checking: false },
+];
+export const mockAccounts = (checking = false) => ({ accounts: accounts.map((a, i) => ({ ...a, checking: checking && i === 0 })) });
+export const isSettingsMock = () => new URLSearchParams(window.location.search).get('mock') === 'settings';
+
 export function mockState() {
   const mode = new URLSearchParams(window.location.search).get('mock') || 'finished';
-  if (mode === 'ready') return { ticket, latestRun: null, history: [] };
+  if (mode === 'ready') return { ticket, latestRun: null, history: [], accounts: accounts.map(({ id, label, username, isDefault, lastLoginOkAt }) => ({ id, label, username, isDefault, lastLoginOkAt })) };
   if (mode === 'running') return { ticket, latestRun: running, history: [finished, older] };
   if (mode === 'blocked') {
     const blocked = { ...finished, summary: 'Nothing could be verified (the preview asks for a login).', statusLine: '0 of 3 passed · 3 unverified',

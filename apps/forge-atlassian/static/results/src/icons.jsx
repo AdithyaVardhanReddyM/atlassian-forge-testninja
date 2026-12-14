@@ -23,3 +23,4 @@ export const EyeOff = (p) => <svg {...base} {...p}><path d="M2 2l12 12M6.6 6.7a2
 export const Frames = (p) => <svg {...base} {...p}><rect x="1.5" y="3" width="5.5" height="4" rx=".8" /><rect x="9" y="3" width="5.5" height="4" rx=".8" /><rect x="1.5" y="9" width="5.5" height="4" rx=".8" /><rect x="9" y="9" width="5.5" height="4" rx=".8" /></svg>;
 export const Clock = (p) => <svg {...base} {...p}><circle cx="8" cy="8" r="6" /><path d="M8 4.8V8l2.2 1.4" /></svg>;
 export const Spark = (p) => <svg {...base} {...p}><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3M3.4 3.4l2.1 2.1M10.5 10.5l2.1 2.1M3.4 12.6l2.1-2.1M10.5 5.5l2.1-2.1" /></svg>;
+export const Key = (p) => <svg {...base} {...p}><circle cx="5.5" cy="10.5" r="3" /><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.5 1.5M10 6l1.2 1.2" /></svg>;

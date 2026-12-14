@@ -57,6 +57,10 @@ class Backend:
         r.raise_for_status()
         return r.json()
 
+    async def password(self) -> str | None:
+        r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/secret")
+        return r.json().get("password") if r.status_code == 200 else None
+
     async def event(self, **payload) -> None:
         for attempt in range(3):
             try:
@@ -147,6 +151,8 @@ async def test_run(backend: Backend) -> None:
     criteria = [c["text"] for c in inputs["criteria"]]
     positions = [c["position"] for c in inputs["criteria"]]
     preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
+    account = inputs.get("account")
+    password = await backend.password() if account and account.get("hasPassword") else None
     evidence = Evidence(inputs["evidencePrefix"])
     usage = {"modelCalls": 0, "tokensIn": 0, "tokensOut": 0, "costUsd": 0.0,
              "browserActions": 0}
@@ -170,7 +176,8 @@ async def test_run(backend: Backend) -> None:
             await backend.event(type="finished", usage=usage, evidence={})
             return
         await browser.start_recording("/tmp/run.webm")
-        state = RunState(browser=browser, criteria=criteria, positions=positions)
+        state = RunState(browser=browser, criteria=criteria, positions=positions,
+                         password=password)
 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
@@ -194,14 +201,16 @@ async def test_run(backend: Backend) -> None:
         max_calls = 12 * len(criteria) + 8
         await asyncio.wait_for(run_agent_pass(state, task_message(
             preview, criteria, steering=inputs.get("steering"),
-            out_of_scope=inputs.get("outOfScope"), viewport=viewport), max_calls, usage),
-            timeout=RUN_DEADLINE_S)
+            out_of_scope=inputs.get("outOfScope"), viewport=viewport, account=account),
+            max_calls, usage), timeout=RUN_DEADLINE_S)
 
         # Retry once whatever failed or was never reached, from a fresh page, before reporting.
         first = {r.position: r for r in state.results}
         retry = [(p, c) for p, c in zip(positions, criteria)
                  if p not in first or first[p].status == "failed"]
         remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
+        if inputs.get("purpose") == "login_check":
+            retry = [(p, c) for p, c in retry if p in first]  # retry a failed sign-in once
         if retry and not backend.cancelled and not usage.get("limitHit") and remaining > 120:
             await browser.browser("open", preview, timeout=60, check=False)
             notes = [f"- \"{first[p].criterion}\": {first[p].status}; saw: {first[p].observed}"
@@ -210,10 +219,12 @@ async def test_run(backend: Backend) -> None:
                               positions=[p for p, _ in retry], attempt=2,
                               recording_started=state.recording_started,
                               last_judged_at=state.offset(), actions=state.actions,
-                              not_tested=state.not_tested, on_result=report)
+                              not_tested=state.not_tested, on_result=report,
+                              password=password)
             await asyncio.wait_for(run_agent_pass(state2, task_message(
                 preview, state2.criteria, steering=inputs.get("steering"),
-                out_of_scope=inputs.get("outOfScope"), retry_notes=notes, viewport=viewport),
+                out_of_scope=inputs.get("outOfScope"), retry_notes=notes, viewport=viewport,
+                account=account),
                 12 * len(retry) + 6, usage), timeout=remaining - 60)
 
         await browser.stop_recording()

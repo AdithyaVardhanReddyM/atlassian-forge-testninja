@@ -44,21 +44,26 @@ class BrowserSandbox:
     sandbox: object
     log: list[dict] = field(default_factory=list)
 
-    async def sh(self, command: str, timeout: float = 120, check: bool = True) -> str:
+    async def sh(self, command: str, timeout: float = 120, check: bool = True,
+                 log_as: str | None = None) -> str:
+        """Run a shell command. `log_as` replaces the command in logs and errors (secrets)."""
         started = time.monotonic()
         res = await self.sandbox.exec(command, timeout=timeout, execution_timeout=timeout)
         output = (res.output or "").strip()
         code = getattr(res, "exit_code", None)
-        self.log.append({"command": command, "exit_code": code,
+        shown = log_as or command
+        self.log.append({"command": shown, "exit_code": code,
                          "seconds": round(time.monotonic() - started, 2)})
         if check and code not in (0, None):
-            raise SandboxCommandError(command, code, output)
+            raise SandboxCommandError(shown, code, output)
         return output
 
-    async def browser(self, *args: str, timeout: float = 120, check: bool = True) -> str:
+    async def browser(self, *args: str, timeout: float = 120, check: bool = True,
+                      log_as: list[str] | None = None) -> str:
         """Run one agent-browser command, e.g. await browser("click", "@e3")."""
-        return await self.sh("agent-browser " + " ".join(shlex.quote(a) for a in args),
-                       timeout=timeout, check=check)
+        quoted = lambda parts: "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
+        return await self.sh(quoted(args), timeout=timeout, check=check,
+                             log_as=quoted(log_as) if log_as else None)
 
     async def start_recording(self, path: str = "/tmp/run.webm") -> None:
         """Record the active page with a visible animated cursor, plus a contact sheet

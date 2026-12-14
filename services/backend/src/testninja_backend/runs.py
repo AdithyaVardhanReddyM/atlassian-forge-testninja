@@ -15,6 +15,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db, launcher
+from .accounts import default_account_id, record_login_check
+from .secrets_box import unseal
 from .criteria import parse_description
 from .forge_auth import ForgeContext, forge_context
 from .jira import ForgeTokens, JiraClient, forge_tokens
@@ -61,7 +63,9 @@ async def expire_stale_runs(conn) -> None:
 
 async def load_run(conn, run_id: str, installation_id: str | None = None,
                    with_links: bool = True) -> dict | None:
-    q = "select * from runs where id = %s" + (" and installation_id = %s" if installation_id else "")
+    q = ("select r.*, a.label as account_label from runs r "
+         "left join test_accounts a on a.id = r.test_account_id where r.id = %s"
+         + (" and r.installation_id = %s" if installation_id else ""))
     args = (run_id, installation_id) if installation_id else (run_id,)
     cur = await conn.execute(q, args)
     row = await cur.fetchone()
@@ -99,6 +103,8 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "trigger": run["trigger"], "triggeredBy": run["triggered_by"],
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
+        "testAccountId": str(run["test_account_id"]) if run.get("test_account_id") else None,
+        "testAccount": run.get("account_label"),
         "error": run["error"],
         "summary": run["summary"] or summary_sentence(res, state),
         "statusLine": status_line(res, state), "counts": counts(res),
@@ -142,6 +148,7 @@ async def issue_state(body: IssueRequest,
         await expire_stale_runs(conn)
         cur = await conn.execute(
             """select id from runs where installation_id = %s and issue_key = %s
+                 and purpose = 'test'
                order by created_at desc limit 20""", (ctx.installation_id, body.issueKey))
         ids = [str(r[0]) for r in await cur.fetchall()]
         latest = await load_run(conn, ids[0], ctx.installation_id) if ids else None
@@ -149,7 +156,11 @@ async def issue_state(body: IssueRequest,
                    for i in ids[1:]]
     for h in history:
         h.pop("results", None)
-    return {"ticket": ticket, "latestRun": latest, "history": history,
+    from .accounts import list_accounts
+    accounts = [{"id": a["id"], "label": a["label"], "username": a["username"],
+                 "isDefault": a["isDefault"], "lastLoginOkAt": a["lastLoginOkAt"]}
+                for a in await list_accounts(ctx.installation_id)]
+    return {"ticket": ticket, "latestRun": latest, "history": history, "accounts": accounts,
             "site": ctx.site_url, "accountId": ctx.account_id}
 
 
@@ -160,6 +171,8 @@ class StartRunRequest(BaseModel):
     criteria: list[str] | None = Field(default=None, max_length=MAX_CRITERIA)
     steering: str | None = Field(default=None, max_length=2000)
     viewport: Literal["desktop", "phone", "tablet"] = "desktop"
+    # Saved test account to sign in with: an id, "none", or omitted for the default account.
+    testAccountId: str | None = None
 
 
 @router.post("/forge/jira/runs")
@@ -206,13 +219,27 @@ async def start_run(body: StartRunRequest,
     criteria = criteria[:MAX_CRITERIA]
 
     async with db.pool.connection() as conn:
+        account_id = None
+        if body.testAccountId == "none":
+            account_id = None
+        elif body.testAccountId:
+            ok = await (await conn.execute(
+                "select 1 from test_accounts where id = %s and installation_id = %s",
+                (body.testAccountId, ctx.installation_id))).fetchone()
+            if not ok:
+                raise HTTPException(400, {"error": "That test account no longer exists."})
+            account_id = body.testAccountId
+        elif previous and previous.get("testAccountId"):
+            account_id = previous["testAccountId"]
+        else:
+            account_id = await default_account_id(conn, ctx.installation_id)
         async with conn.transaction():
             run_id = (await (await conn.execute(
                 """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
-                                     triggered_by, steering, viewport)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                     triggered_by, steering, viewport, test_account_id)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                 (ctx.installation_id, body.issueKey, ticket["id"], preview, body.mode,
-                 ctx.account_id, body.steering, body.viewport))).fetchone())[0]
+                 ctx.account_id, body.steering, body.viewport, account_id))).fetchone())[0]
             for i, c in enumerate(criteria, 1):
                 await conn.execute(
                     """insert into criterion_results (run_id, position, criterion)
@@ -281,8 +308,11 @@ def runner_auth(run_id: str, authorization: str = Header(default="")) -> str:
 async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
     async with db.pool.connection() as conn:
         cur = await conn.execute(
-            """select issue_key, preview_url, steering, viewport, state, installation_id
-               from runs where id = %s""", (run_id,))
+            """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
+                      r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
+                      a.secret_ciphertext is not null
+               from runs r left join test_accounts a on a.id = r.test_account_id
+               where r.id = %s""", (run_id,))
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, {"error": "run not found"})
@@ -295,7 +325,22 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             "viewport": row[3], "state": row[4],
             "criteria": [{"position": p, "text": c} for p, c in crit],
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
-            "evidencePrefix": f"{row[5]}/runs/{run_id}"}
+            "evidencePrefix": f"{row[5]}/runs/{run_id}", "purpose": row[6],
+            "account": {"label": row[7], "loginUrl": row[8], "username": row[9],
+                        "notes": row[10], "hasPassword": row[11]} if row[9] else None}
+
+
+@router.get("/runner/runs/{run_id}/secret")
+async def runner_secret(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+    """The test account password for this run only, while the run is active."""
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """select r.installation_id, a.secret_ciphertext from runs r
+               join test_accounts a on a.id = r.test_account_id
+               where r.id = %s and r.state in ('queued', 'running')""", (run_id,))).fetchone()
+    if not row or not row[1]:
+        raise HTTPException(404, {"error": "no password for this run"})
+    return {"password": unseal(row[0], row[1])}
 
 
 class RunnerEvent(BaseModel):
@@ -379,4 +424,5 @@ async def runner_event(event: RunnerEvent,
                     (final_state, event.error, summary_sentence(results, final_state),
                      u.get("modelCalls", 0), u.get("tokensIn", 0), u.get("tokensOut", 0),
                      u.get("costUsd", 0), u.get("browserActions", 0), run_id))
+                await record_login_check(conn, run_id)
     return {"ok": True}

@@ -21,3 +21,9 @@ export const getIssueState = async (issueKey) => (DEV ? (await mock).mockState()
 export const startRun = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/jira/runs', payload));
 export const getRun = async (runId) => (DEV ? (await mock).mockRun(runId) : call('/forge/jira/runs/get', { runId }));
 export const cancelRun = async (runId) => (DEV ? {} : call('/forge/jira/runs/cancel', { runId }));
+
+// Test accounts (settings page). Passwords are write-only: they go in, never come back.
+export const listAccounts = async () => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/list', {}));
+export const saveAccount = async (account) => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/save', account));
+export const deleteAccount = async (id) => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/delete', { id }));
+export const checkAccount = async (id, previewUrl) => (DEV ? (await mock).mockAccounts(true) : call('/forge/settings/accounts/check', { id, previewUrl }));

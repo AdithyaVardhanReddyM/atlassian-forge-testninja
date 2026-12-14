@@ -90,6 +90,8 @@ class RunState:
     attempt: int = 1
     on_result: Callable[[CriterionResult], Awaitable[None]] | None = None
     last_judged_at: float = 0.0
+    # Saved test account password; typed by `type_password`, never shown to the model or logged.
+    password: str | None = None
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
@@ -182,6 +184,18 @@ def build_agent(state: RunState) -> LlmAgent:
             await state.on_result(result)
         return f"Recorded criterion {criterion_number} as {status}."
 
+    async def type_password(ref: str) -> str:
+        """Type the saved test account's password into a password field. You never see the
+        password; just pass the field's reference from the latest snapshot."""
+        if not state.password:
+            return "ERROR: this run has no saved password; report could_not_verify if sign-in is needed."
+        state.actions.append({"at": state.offset(), "command": ["fill", ref, "***"]})
+        try:
+            await state.browser.browser("fill", ref, state.password, log_as=["fill", ref, "***"])
+            return "Password typed."
+        except SandboxCommandError:
+            return "ERROR: could not type into that field; take a snapshot and pick the password input."
+
     async def note_not_tested(what: str, why: str) -> str:
         """Note something you deliberately did not exercise, and why (for the reviewer)."""
         state.not_tested.append({"what": what, "why": why})
@@ -192,16 +206,29 @@ def build_agent(state: RunState) -> LlmAgent:
         model=build_model(),
         instruction=INSTRUCTION,
         tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
-               open_url, read_text, record_result, note_not_tested],
+               open_url, read_text, type_password, record_result, note_not_tested],
     )
 
 
 def task_message(preview_url: str, criteria: list[str], *, steering: str | None = None,
                  out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
-                 viewport: str = "desktop") -> str:
+                 viewport: str = "desktop", account: dict | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
-    parts = [f"Preview app: {preview_url}", f"Screen: {viewport}",
-             f"Acceptance criteria:\n{numbered}"]
+    parts = [f"Preview app: {preview_url}", f"Screen: {viewport}"]
+    if account:
+        login = [f"Test account \"{account['label']}\": username `{account['username']}`."]
+        if account.get("hasPassword"):
+            login.append("For the password field call `type_password` with the field's reference; "
+                         "you never see the password.")
+        if account.get("loginUrl"):
+            login.append(f"Sign-in page: {account['loginUrl']}")
+        if account.get("notes"):
+            login.append(f"Notes from the team: {account['notes']}")
+        login.append("If the app asks you to sign in, sign in with this account first. If sign-in "
+                     "fails, mark the criteria that need it could_not_verify and name the "
+                     "sign-in problem.")
+        parts.append("\n".join(login))
+    parts.append(f"Acceptance criteria:\n{numbered}")
     if out_of_scope:
         parts.append("Out of scope (do not test):\n" + "\n".join(f"- {o}" for o in out_of_scope))
     if steering:

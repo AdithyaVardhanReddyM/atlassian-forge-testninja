@@ -7,6 +7,14 @@ modules:
       title: TestNinja
       # App icon, served from the 'icon' resource below (source: assets/icon/build_icon.py).
       icon: resource:icon;testninja-icon.svg
+  jira:adminPage:
+    # Site admins manage saved test accounts here (Jira settings > Apps > TestNinja).
+    - key: testninja-settings
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      title: TestNinja
+      icon: resource:icon;testninja-icon.svg
   endpoint:
     # Keys are limited to 23 characters (see docs/findings.md).
     - key: testninja-remote

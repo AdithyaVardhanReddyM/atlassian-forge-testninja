@@ -61,8 +61,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const context = import.meta.env.DEV ? Promise.resolve({ extension: { issue: { key: 'KAN-1' } } }) : view.getContext();
-    context.then((ctx) => {
+    view.getContext().then((ctx) => {
       const key = ctx?.extension?.issue?.key;
       setIssueKey(key);
       load(key);
@@ -116,8 +115,8 @@ export default function App() {
         </div>
       )}
       {shown
-        ? <Debrief key={shown.id} run={shown} ticket={data.ticket} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
-        : <Briefing ticket={data.ticket} busy={busy} onRun={start} />}
+        ? <Debrief key={shown.id} run={shown} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
+        : <Briefing ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} />}
       {allRuns.length > 1 && <History runs={allRuns} current={shown?.id} onOpen={openRun} />}
     </div>
   );
@@ -125,13 +124,16 @@ export default function App() {
 
 // ------------------------------------------------------------------ briefing (before a run)
 
-function Briefing({ ticket, busy, onRun, compact = false, onClose }) {
+function Briefing({ ticket, accounts = [], busy, onRun, compact = false, onClose, initialAccount }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
   const [editPreview, setEditPreview] = useState(!ticket.previewUrl);
   const [screen, setScreen] = useState('desktop');
   const [steering, setSteering] = useState('');
+  const defaultAccount = initialAccount !== undefined ? (initialAccount || 'none')
+    : (accounts.find((a) => a.isDefault) || accounts[0])?.id || 'none';
+  const [account, setAccount] = useState(defaultAccount);
   const criteria = editing ? draft.split('\n').map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean) : ticket.criteria;
   const validPreview = /^https?:\/\/\S+\.\S+/.test(preview.trim());
   const canRun = criteria.length > 0 && validPreview && !busy;
@@ -214,6 +216,19 @@ function Briefing({ ticket, busy, onRun, compact = false, onClose }) {
           ))}
         </div>
 
+        {accounts.length > 0 && (
+          <>
+            <div className="target-label">Sign in</div>
+            <div className="select-wrap">
+              <I.Key />
+              <select className="field-input bare" value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Sign in as">
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} · {a.username}</option>)}
+                <option value="none">Don’t sign in</option>
+              </select>
+            </div>
+          </>
+        )}
+
         <div className="target-label">Notes</div>
         <input className="field-input" value={steering} placeholder="Optional, e.g. test as a logged-out visitor" onChange={(e) => setSteering(e.target.value)} />
       </div>
@@ -225,6 +240,7 @@ function Briefing({ ticket, busy, onRun, compact = false, onClose }) {
           onClick={() => onRun({
             mode: 'run', previewUrl: preview.trim(), viewport: screen,
             steering: steering.trim() || undefined, criteria: editing ? criteria : undefined,
+            testAccountId: accounts.length ? account : undefined,
           })}
         >
           {busy ? <><span className="spin" /> Starting</> : <><I.Play /> Start test run</>}
@@ -248,7 +264,7 @@ function verdictOf(run) {
   return { word: 'Nothing tested', tone: 'neutral' };
 }
 
-function Debrief({ run, ticket, isLatest, busy, onRun, onCancel }) {
+function Debrief({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
   const verdict = verdictOf(run);
@@ -307,6 +323,7 @@ function Debrief({ run, ticket, isLatest, busy, onRun, onCancel }) {
           <div className="context-line">
             <span><SceneIcon screen={run.viewport} /> {SCREENS.find((s) => s.key === run.viewport)?.label || run.viewport}</span>
             {run.previewUrl && <a href={run.previewUrl} onClick={(e) => openExternal(e, run.previewUrl)}><I.Globe /> {shortUrl(run.previewUrl, 34)}</a>}
+            {run.testAccount && <span><I.Key /> {run.testAccount}</span>}
             <span>{fmtWhen(run.createdAt)}</span>
             {run.commit && <span className="mono">{run.commit.slice(0, 7)}</span>}
           </div>
@@ -327,7 +344,7 @@ function Debrief({ run, ticket, isLatest, busy, onRun, onCancel }) {
         </div>
       )}
       {showNew && isLatest && !active && (
-        <Briefing compact ticket={{ ...ticket, previewUrl: run.previewUrl }} busy={busy} onClose={() => setShowNew(false)}
+        <Briefing compact ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId} busy={busy} onClose={() => setShowNew(false)}
           onRun={(p) => { setShowNew(false); onRun(p); }} />
       )}
 
