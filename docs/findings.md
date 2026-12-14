@@ -33,3 +33,33 @@ Script: `spikes/run_agent.py`. Code: `services/runner/src/testninja_runner/agent
 - The first version recorded all results at the end, so they shared one timestamp. The
   instruction now asks for each result right after its criterion is tested, so the video can be
   chaptered per criterion. Not yet re-measured.
+
+## Visible cursor and real-user gestures in recordings — passed (15 Dec 2026)
+
+Script: `spikes/cursor_gestures.py` (no model calls).
+
+- `agent-browser record start <file> --cursor --contact-sheet` draws an animated pointer in the
+  video and saves a contact sheet: a timestamped PNG of each distinct visual change, with the
+  changed area boxed. The contact sheet is good evidence for a ticket comment.
+- Hover revealed a hidden caption; `drag ... --human` swapped two HTML5 drag-and-drop columns
+  (a case many tools fail); page and horizontal scroll worked. 14 s for the whole check.
+- The agent now has `hover`, `drag`, `double_click`, `scroll` and `select_option` tools.
+
+## Forge Remote from Jira to the Cloud Run backend — deployed, waiting on first panel view
+
+- Forge app `TestNinja`, id `96424488-2630-4fe7-8071-39121ca49ec1`, Developer Space "TestNinja".
+  Installed (development) on opensoftware.atlassian.net. Forge CLI stays on 14.2.0: 16.x needs
+  Node 24.22.1 or later (local Node is 24.11.1).
+- `jira:issuePanel` (UI Kit) calls `invokeRemote` from `@forge/bridge`; manifest `remotes` points
+  at `https://testninja-backend-958932356400.us-east4.run.app` with `operations: compute, storage`
+  and `storage.inScopeEUD: true` (required once storage is declared). No Forge function.
+- Backend: FastAPI on Cloud Run (`testninja-backend`, us-east4, project `testninjs`). Every
+  `/forge/*` route checks the Forge Invocation Token against Atlassian's JWKS
+  (iss `forge/invocation-token`, aud the app ARI). Unit tests sign tokens locally.
+  `DATABASE_URL` comes from Secret Manager (`testninja-database-url`).
+- New projects need `roles/cloudbuild.builds.builder` on the default compute service account
+  before `gcloud run deploy --source` works.
+- The home router's DNS (192.168.29.1) refuses `*.neon.tech` lookups. Locally, append
+  `&hostaddr=<ip>` to `DATABASE_URL` (resolve with `dig @1.1.1.1`) or switch the Mac to public DNS.
+  Cloud Run resolves Neon normally.
+- Sample ticket KAN-1 holds the TodoMVC criteria used in the agent check.

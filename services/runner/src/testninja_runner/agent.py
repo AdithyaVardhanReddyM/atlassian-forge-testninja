@@ -37,6 +37,8 @@ How to work:
   could_not_verify: you could not reach or perform the steps (login wall, missing data,
   broken page, ambiguous criterion); say what blocked you.
 - Evidence must quote what you observed on the page (texts, counts, states), not intentions.
+- Act like a real user: hover over menus and tooltips, drag items where the UI is
+  drag-and-drop, scroll to reach content, double-click to edit in place.
 - Be efficient: no more than about eight browser actions per criterion.
 - When every criterion has a result, reply with a one-line summary and stop.
 """
@@ -100,6 +102,29 @@ def build_agent(state: RunState) -> LlmAgent:
         """Press a keyboard key on the focused element, e.g. "Enter", "Tab", "Escape"."""
         return await _run("press", key)
 
+    async def double_click(ref: str) -> str:
+        """Double-click an element, e.g. to edit an item in place. `ref` from the latest snapshot."""
+        return await _run("dblclick", ref)
+
+    async def hover(ref: str) -> str:
+        """Move the mouse over an element to reveal hover states, tooltips or menus."""
+        return await _run("hover", ref)
+
+    async def drag(source_ref: str, target_ref: str) -> str:
+        """Drag one element onto another with a human-like mouse movement (for sortable
+        lists, kanban boards, drop zones, sliders)."""
+        return await _run("drag", source_ref, target_ref, "--human")
+
+    async def scroll(direction: str = "down", pixels: int = 400, container: str = "") -> str:
+        """Scroll the page, or a scrollable container given as a CSS selector.
+        direction: "up", "down", "left" or "right"."""
+        args = ["scroll", direction, str(pixels)]
+        return await _run(*(args + ["--selector", container] if container else args))
+
+    async def select_option(ref: str, value: str) -> str:
+        """Choose an option in a dropdown (<select>) by its value or visible label."""
+        return await _run("select", ref, value)
+
     async def open_url(url: str) -> str:
         """Navigate the browser to `url` (only for pages of the app under test)."""
         return await _run("open", url)
@@ -129,7 +154,8 @@ def build_agent(state: RunState) -> LlmAgent:
         name="testninja",
         model=build_model(),
         instruction=INSTRUCTION,
-        tools=[snapshot, click, fill, press, open_url, read_text, record_result],
+        tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
+               open_url, read_text, record_result],
     )
 
 

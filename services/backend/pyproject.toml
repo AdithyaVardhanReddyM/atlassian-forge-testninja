@@ -1,0 +1,19 @@
+[project]
+name = "testninja-backend"
+version = "0.1.0"
+description = "TestNinja backend: API for the Forge apps, webhooks, runs and approvals"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pyjwt[crypto]>=2.9",
+  "psycopg[binary,pool]>=3.2",
+  "python-dotenv",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testninja_backend"]

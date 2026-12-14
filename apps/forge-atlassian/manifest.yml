@@ -1,0 +1,29 @@
+modules:
+  jira:issuePanel:
+    - key: testninja-issue-panel
+      resource: main
+      resolver:
+        endpoint: testninja-backend-endpoint
+      render: native
+      title: TestNinja
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  endpoint:
+    - key: testninja-backend-endpoint
+      remote: testninja-backend
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+remotes:
+  - key: testninja-backend
+    baseUrl: https://testninja-backend-958932356400.us-east4.run.app
+    operations:
+      - compute
+      - storage
+    storage:
+      inScopeEUD: true
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/96424488-2630-4fe7-8071-39121ca49ec1

@@ -60,6 +60,14 @@ class BrowserSandbox:
         return await self.sh("agent-browser " + " ".join(shlex.quote(a) for a in args),
                        timeout=timeout, check=check)
 
+    async def start_recording(self, path: str = "/tmp/run.webm") -> None:
+        """Record the active page with a visible animated cursor, plus a contact sheet
+        (timestamped PNG of each distinct visual change) next to the video."""
+        await self.browser("record", "start", path, "--cursor", "--contact-sheet")
+
+    async def stop_recording(self) -> str:
+        return await self.browser("record", "stop")
+
     async def download(self, remote_path: str, local_path: str) -> None:
         await self.sandbox.fs.download_file(remote_path, local_path)
 
