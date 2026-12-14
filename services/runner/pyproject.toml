@@ -9,6 +9,7 @@ dependencies = [
   "litellm",
   "python-dotenv",
   "httpx",
+  "google-cloud-storage>=2.18",
 ]
 
 [build-system]

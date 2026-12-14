@@ -16,11 +16,12 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from . import db
+from .runs import router as runs_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 @asynccontextmanager
@@ -34,6 +35,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="TestNinja backend", version=VERSION, lifespan=lifespan)
+app.include_router(runs_router)
 
 
 @app.get("/health")

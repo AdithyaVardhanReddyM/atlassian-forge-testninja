@@ -1,18 +1,22 @@
 modules:
   jira:issuePanel:
     - key: testninja-issue-panel
-      resource: main
+      resource: results
       resolver:
         endpoint: testninja-remote
-      render: native
       title: TestNinja
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   endpoint:
+    # Keys are limited to 23 characters (see docs/findings.md).
     - key: testninja-remote
       remote: testninja-backend
+      auth:
+        appSystemToken:
+          enabled: true
 resources:
-  - key: main
-    path: src/frontend/index.jsx
+  # Custom UI (React, Vite). Build with: npm --prefix static/results run build
+  - key: results
+    path: static/results/dist
 remotes:
   - key: testninja-backend
     baseUrl: https://testninja-backend-958932356400.us-east4.run.app
@@ -21,6 +25,17 @@ remotes:
       - storage
     storage:
       inScopeEUD: true
+permissions:
+  scopes:
+    - read:jira-work
+  content:
+    styles:
+      - unsafe-inline
+  external:
+    media:
+      - address: https://storage.googleapis.com
+    images:
+      - address: https://storage.googleapis.com
 app:
   runtime:
     name: nodejs24.x

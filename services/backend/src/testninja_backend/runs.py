@@ -1,0 +1,382 @@
+"""Runs: started from Jira, executed by the runner, reported back here, shown in Jira.
+
+Forge routes (/forge/jira/...) carry a Forge Invocation Token and act for one installation.
+Runner routes (/runner/runs/{id}) carry the per-run token from launcher.run_token, so a runner
+can read and report only the run it was started for.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from . import db, launcher
+from .criteria import parse_description
+from .forge_auth import ForgeContext, forge_context
+from .jira import ForgeTokens, JiraClient, forge_tokens
+from .summary import counts, status_line, summary_sentence
+
+log = logging.getLogger("testninja.runs")
+router = APIRouter()
+
+ACTIVE = ("queued", "running")
+STALE_MINUTES = 40          # a run still "running" after this is reported as failed
+MAX_CRITERIA = 20
+
+
+# ---------------------------------------------------------------- helpers
+
+async def upsert_installation(ctx: ForgeContext) -> None:
+    async with db.pool.connection() as conn:
+        await conn.execute(
+            """insert into installations (installation_id, app_environment, cloud_id, site_url)
+               values (%s, %s, %s, %s)
+               on conflict (installation_id) do update
+                 set last_seen_at = now(), cloud_id = excluded.cloud_id,
+                     site_url = excluded.site_url""",
+            (ctx.installation_id, ctx.environment_type, ctx.cloud_id, ctx.site_url))
+
+
+async def read_ticket(ctx: ForgeContext, tokens: ForgeTokens, issue_key: str) -> dict:
+    issue = await JiraClient(ctx.cloud_id, tokens.system or tokens.user).issue(issue_key)
+    fields = issue.get("fields") or {}
+    parsed = parse_description(fields.get("description"))
+    return {"id": issue.get("id"), "key": issue.get("key", issue_key),
+            "summary": fields.get("summary"),
+            "type": (fields.get("issuetype") or {}).get("name"),
+            **parsed.to_dict()}
+
+
+async def expire_stale_runs(conn) -> None:
+    await conn.execute(
+        """update runs set state = 'error', finished_at = now(),
+                  error = 'The runner stopped reporting; the run was abandoned.'
+           where state in ('queued', 'running')
+             and created_at < now() - make_interval(mins => %s)""", (STALE_MINUTES,))
+
+
+async def load_run(conn, run_id: str, installation_id: str | None = None,
+                   with_links: bool = True) -> dict | None:
+    q = "select * from runs where id = %s" + (" and installation_id = %s" if installation_id else "")
+    args = (run_id, installation_id) if installation_id else (run_id,)
+    cur = await conn.execute(q, args)
+    row = await cur.fetchone()
+    if not row:
+        return None
+    cols = [c.name for c in cur.description]
+    run = dict(zip(cols, row))
+    cur = await conn.execute(
+        "select * from criterion_results where run_id = %s order by position", (run_id,))
+    rcols = [c.name for c in cur.description]
+    results = [dict(zip(rcols, r)) for r in await cur.fetchall()]
+    cur = await conn.execute("select * from run_evidence where run_id = %s", (run_id,))
+    erow = await cur.fetchone()
+    evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
+    return await present_run(run, results, evidence, with_links)
+
+
+async def present_run(run: dict, results: list[dict], evidence: dict, with_links: bool) -> dict:
+    """The run as the Jira UI sees it: camelCase, summary text, signed evidence links."""
+    res = []
+    for r in results:
+        res.append({
+            "position": r["position"], "criterion": r["criterion"], "status": r["status"],
+            "expected": r["expected"], "observed": r["observed"], "blocker": r["blocker"],
+            "attempts": r["attempts"],
+            "startedAt": float(r["started_at_s"]) if r["started_at_s"] is not None else None,
+            "judgedAt": float(r["judged_at_s"]) if r["judged_at_s"] is not None else None,
+            "screenshotUrl": await launcher.signed_url(r["screenshot_path"])
+            if with_links else None,
+            "overrideReason": r["override_reason"],
+        })
+    state = run["state"]
+    out = {
+        "id": str(run["id"]), "issueKey": run["issue_key"], "state": state,
+        "trigger": run["trigger"], "triggeredBy": run["triggered_by"],
+        "previewUrl": run["preview_url"], "viewport": run["viewport"],
+        "commit": run["commit_sha"], "pullRequest": run["pull_request"],
+        "error": run["error"],
+        "summary": run["summary"] or summary_sentence(res, state),
+        "statusLine": status_line(res, state), "counts": counts(res),
+        "createdAt": run["created_at"].isoformat(),
+        "startedAt": run["started_at"].isoformat() if run["started_at"] else None,
+        "finishedAt": run["finished_at"].isoformat() if run["finished_at"] else None,
+        "model": run["model"], "modelCalls": run["model_calls"],
+        "costUsd": float(run["cost_usd"] or 0), "browserActions": run["browser_actions"],
+        "results": res,
+    }
+    if evidence:
+        out["evidence"] = {
+            "recordingUrl": await launcher.signed_url(evidence.get("recording_path"))
+            if with_links else None,
+            "recordingSeconds": float(evidence["recording_seconds"])
+            if evidence.get("recording_seconds") is not None else None,
+            "contactSheetUrl": await launcher.signed_url(evidence.get("contact_sheet_path"))
+            if with_links else None,
+            "consoleErrors": evidence.get("console_errors") or [],
+            "failedRequests": evidence.get("failed_requests") or [],
+            "notTested": evidence.get("not_tested") or [],
+            "agentNotes": evidence.get("agent_notes"),
+        }
+    return out
+
+
+# ---------------------------------------------------------------- Forge routes
+
+class IssueRequest(BaseModel):
+    issueKey: str
+
+
+@router.post("/forge/jira/issue-state")
+async def issue_state(body: IssueRequest,
+                      ctx: Annotated[ForgeContext, Depends(forge_context)],
+                      tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
+    """Everything the ticket panel shows: what would be tested, the latest run, history."""
+    await upsert_installation(ctx)
+    ticket = await read_ticket(ctx, tokens, body.issueKey)
+    async with db.pool.connection() as conn:
+        await expire_stale_runs(conn)
+        cur = await conn.execute(
+            """select id from runs where installation_id = %s and issue_key = %s
+               order by created_at desc limit 20""", (ctx.installation_id, body.issueKey))
+        ids = [str(r[0]) for r in await cur.fetchall()]
+        latest = await load_run(conn, ids[0], ctx.installation_id) if ids else None
+        history = [await load_run(conn, i, ctx.installation_id, with_links=False)
+                   for i in ids[1:]]
+    for h in history:
+        h.pop("results", None)
+    return {"ticket": ticket, "latestRun": latest, "history": history,
+            "site": ctx.site_url, "accountId": ctx.account_id}
+
+
+class StartRunRequest(BaseModel):
+    issueKey: str
+    mode: Literal["run", "rerun", "rerun_failed"] = "run"
+    previewUrl: str | None = None
+    criteria: list[str] | None = Field(default=None, max_length=MAX_CRITERIA)
+    steering: str | None = Field(default=None, max_length=2000)
+    viewport: Literal["desktop", "phone", "tablet"] = "desktop"
+
+
+@router.post("/forge/jira/runs")
+async def start_run(body: StartRunRequest,
+                    ctx: Annotated[ForgeContext, Depends(forge_context)],
+                    tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
+    await upsert_installation(ctx)
+    ticket = await read_ticket(ctx, tokens, body.issueKey)
+    async with db.pool.connection() as conn:
+        await expire_stale_runs(conn)
+        active = await (await conn.execute(
+            """select id from runs where installation_id = %s and issue_key = %s
+               and state in ('queued', 'running') limit 1""",
+            (ctx.installation_id, body.issueKey))).fetchone()
+        if active:
+            return {"alreadyRunning": True,
+                    "run": await load_run(conn, str(active[0]), ctx.installation_id)}
+
+        previous = None
+        if body.mode != "run":
+            prev = await (await conn.execute(
+                """select id from runs where installation_id = %s and issue_key = %s
+                   order by created_at desc limit 1""",
+                (ctx.installation_id, body.issueKey))).fetchone()
+            previous = await load_run(conn, str(prev[0]), ctx.installation_id,
+                                      with_links=False) if prev else None
+
+    criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
+    preview = (body.previewUrl or (previous or {}).get("previewUrl")
+               or ticket["previewUrl"] or "").strip()
+    if body.mode == "rerun_failed" and previous:
+        criteria = [r["criterion"] for r in previous["results"]
+                    if r["status"] in ("failed", "could_not_verify", "pending")]
+        if not criteria:
+            raise HTTPException(400, {"error": "Nothing failed in the last run."})
+    if not criteria:
+        raise HTTPException(400, {"error": "No acceptance criteria found on this work item. Add "
+                                           "an \"Acceptance criteria\" heading with a list "
+                                           "under it, or type the criteria in the panel."})
+    if not preview.startswith(("https://", "http://")):
+        raise HTTPException(400, {"error": "No preview address. Add a line like \"Preview: "
+                                           "https://…\" to the description, or paste it in "
+                                           "the panel."})
+    criteria = criteria[:MAX_CRITERIA]
+
+    async with db.pool.connection() as conn:
+        async with conn.transaction():
+            run_id = (await (await conn.execute(
+                """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
+                                     triggered_by, steering, viewport)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                (ctx.installation_id, body.issueKey, ticket["id"], preview, body.mode,
+                 ctx.account_id, body.steering, body.viewport))).fetchone())[0]
+            for i, c in enumerate(criteria, 1):
+                await conn.execute(
+                    """insert into criterion_results (run_id, position, criterion)
+                       values (%s, %s, %s)""", (run_id, i, c))
+            await conn.execute(
+                "insert into run_evidence (run_id, not_tested) values (%s, %s)",
+                (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
+                                     for o in ticket["outOfScope"]])))
+        try:
+            execution = await launcher.launch(str(run_id))
+            await conn.execute("update runs set job_execution = %s where id = %s",
+                               (execution, run_id))
+        except Exception as err:
+            log.exception("launch failed")
+            await conn.execute(
+                """update runs set state = 'error', finished_at = now(), error = %s
+                   where id = %s""", (f"The test runner could not start: {err}", run_id))
+        return {"alreadyRunning": False,
+                "run": await load_run(conn, str(run_id), ctx.installation_id)}
+
+
+class RunRef(BaseModel):
+    runId: str
+
+
+@router.post("/forge/jira/runs/get")
+async def get_run(body: RunRef, ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
+    async with db.pool.connection() as conn:
+        run = await load_run(conn, body.runId, ctx.installation_id)
+    if not run:
+        raise HTTPException(404, {"error": "Run not found"})
+    return {"run": run}
+
+
+@router.post("/forge/jira/runs/cancel")
+async def cancel_run(body: RunRef, ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """update runs set state = 'cancelled', finished_at = now()
+               where id = %s and installation_id = %s and state in ('queued', 'running')
+               returning job_execution""", (body.runId, ctx.installation_id))).fetchone()
+        if row:
+            await conn.execute(
+                """update criterion_results set status = 'not_tested',
+                          observed = 'Run cancelled before this was checked'
+                   where run_id = %s and status = 'pending'""", (body.runId,))
+        run = await load_run(conn, body.runId, ctx.installation_id)
+    if row:
+        try:
+            await launcher.cancel(row[0])
+        except Exception:
+            log.exception("cancel failed")
+    return {"run": run}
+
+
+# ---------------------------------------------------------------- runner routes
+
+def runner_auth(run_id: str, authorization: str = Header(default="")) -> str:
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not launcher.check_run_token(run_id, token):
+        raise HTTPException(401, {"error": "bad run token"})
+    return run_id
+
+
+@router.get("/runner/runs/{run_id}")
+async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+    async with db.pool.connection() as conn:
+        cur = await conn.execute(
+            """select issue_key, preview_url, steering, viewport, state, installation_id
+               from runs where id = %s""", (run_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(404, {"error": "run not found"})
+        crit = await (await conn.execute(
+            "select position, criterion from criterion_results where run_id = %s "
+            "order by position", (run_id,))).fetchall()
+        ev = await (await conn.execute(
+            "select not_tested from run_evidence where run_id = %s", (run_id,))).fetchone()
+    return {"runId": run_id, "issueKey": row[0], "previewUrl": row[1], "steering": row[2],
+            "viewport": row[3], "state": row[4],
+            "criteria": [{"position": p, "text": c} for p, c in crit],
+            "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
+            "evidencePrefix": f"{row[5]}/runs/{run_id}"}
+
+
+class RunnerEvent(BaseModel):
+    type: Literal["started", "result", "finished", "error"]
+    position: int | None = None
+    status: str | None = None
+    expected: str | None = None
+    observed: str | None = None
+    blocker: str | None = None
+    attempts: int | None = None
+    startedAt: float | None = None
+    judgedAt: float | None = None
+    screenshotPath: str | None = None
+    error: str | None = None
+    model: str | None = None
+    usage: dict | None = None
+    evidence: dict | None = None
+
+
+@router.post("/runner/runs/{run_id}/events")
+async def runner_event(event: RunnerEvent,
+                       run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+    async with db.pool.connection() as conn:
+        state = await (await conn.execute("select state from runs where id = %s",
+                                          (run_id,))).fetchone()
+        if not state:
+            raise HTTPException(404, {"error": "run not found"})
+        if state[0] == "cancelled":
+            return {"cancelled": True}
+        if event.type == "started":
+            await conn.execute(
+                """update runs set state = 'running', started_at = now(), model = %s
+                   where id = %s and state = 'queued'""", (event.model, run_id))
+        elif event.type == "result":
+            await conn.execute(
+                """update criterion_results set status = %s, expected = %s, observed = %s,
+                          blocker = %s, attempts = coalesce(%s, attempts + 1),
+                          started_at_s = %s, judged_at_s = %s,
+                          screenshot_path = coalesce(%s, screenshot_path)
+                   where run_id = %s and position = %s""",
+                (event.status, event.expected, event.observed, event.blocker, event.attempts,
+                 event.startedAt, event.judgedAt, event.screenshotPath, run_id, event.position))
+        elif event.type in ("finished", "error"):
+            u = event.usage or {}
+            async with conn.transaction():
+                if event.type == "finished":
+                    await conn.execute(
+                        """update criterion_results set status = 'could_not_verify',
+                                  blocker = 'The agent did not reach this criterion before its '
+                                            'step limit'
+                           where run_id = %s and status = 'pending'""", (run_id,))
+                else:
+                    await conn.execute(
+                        """update criterion_results set status = 'not_tested',
+                                  observed = 'The run stopped before this was checked'
+                           where run_id = %s and status = 'pending'""", (run_id,))
+                ev = event.evidence or {}
+                if ev:
+                    await conn.execute(
+                        """update run_evidence set recording_path = %s, recording_seconds = %s,
+                                  contact_sheet_path = %s, console_errors = %s,
+                                  failed_requests = %s,
+                                  not_tested = not_tested || %s::jsonb,
+                                  actions = %s, agent_notes = %s
+                           where run_id = %s""",
+                        (ev.get("recordingPath"), ev.get("recordingSeconds"),
+                         ev.get("contactSheetPath"), json.dumps(ev.get("consoleErrors") or []),
+                         json.dumps(ev.get("failedRequests") or []),
+                         json.dumps(ev.get("notTested") or []),
+                         json.dumps(ev.get("actions") or []), ev.get("agentNotes"), run_id))
+                rows = await (await conn.execute(
+                    """select status, observed, blocker from criterion_results
+                       where run_id = %s""", (run_id,))).fetchall()
+                results = [{"status": s, "observed": o, "blocker": b} for s, o, b in rows]
+                final_state = "finished" if event.type == "finished" else "error"
+                await conn.execute(
+                    """update runs set state = %s, finished_at = now(), error = %s,
+                              summary = %s, model_calls = %s, tokens_in = %s, tokens_out = %s,
+                              cost_usd = %s, browser_actions = %s
+                       where id = %s""",
+                    (final_state, event.error, summary_sentence(results, final_state),
+                     u.get("modelCalls", 0), u.get("tokensIn", 0), u.get("tokensOut", 0),
+                     u.get("costUsd", 0), u.get("browserActions", 0), run_id))
+    return {"ok": True}

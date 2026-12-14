@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from google.adk.agents import LlmAgent
@@ -35,8 +36,12 @@ How to work:
   passed: you performed the steps and saw the expected outcome.
   failed: you performed the steps and saw a different outcome; say what you saw.
   could_not_verify: you could not reach or perform the steps (login wall, missing data,
-  broken page, ambiguous criterion); say what blocked you.
-- Evidence must quote what you observed on the page (texts, counts, states), not intentions.
+  broken page, feature switched off, ambiguous criterion); name the blocker and how a person
+  could remove it.
+- `expected` is what the criterion says should happen, in concrete terms for this page.
+  `observed` must quote what you saw on the page (texts, counts, states), not intentions.
+- If you notice something relevant that you deliberately did not exercise (another page,
+  a destructive action, a payment), call `note_not_tested` once for it with the reason.
 - Act like a real user: hover over menus and tooltips, drag items where the UI is
   drag-and-drop, scroll to reach content, double-click to edit in place.
 - Be efficient: no more than about eight browser actions per criterion.
@@ -58,10 +63,14 @@ def build_model():
 
 @dataclass
 class CriterionResult:
+    position: int
     criterion: str
     status: str
+    expected: str
     observed: str
-    at_seconds: float  # offset into the recording
+    started_at: float  # offsets into the recording
+    at_seconds: float
+    attempt: int = 1
 
 
 @dataclass
@@ -71,9 +80,18 @@ class RunState:
     recording_started: float = field(default_factory=time.monotonic)
     results: list[CriterionResult] = field(default_factory=list)
     actions: list[dict] = field(default_factory=list)
+    not_tested: list[dict] = field(default_factory=list)
+    # Criterion numbers shown to the agent map to these positions on the ticket.
+    positions: list[int] | None = None
+    attempt: int = 1
+    on_result: Callable[[CriterionResult], Awaitable[None]] | None = None
+    last_judged_at: float = 0.0
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
+
+    def position(self, criterion_number: int) -> int:
+        return self.positions[criterion_number - 1] if self.positions else criterion_number
 
 
 def build_agent(state: RunState) -> LlmAgent:
@@ -134,32 +152,59 @@ def build_agent(state: RunState) -> LlmAgent:
         or a CSS selector such as ".todo-count"."""
         return await _run("get", "text", selector)
 
-    async def record_result(criterion_number: int, status: str, observed: str) -> str:
-        """Record the result for one acceptance criterion.
+    async def record_result(criterion_number: int, status: str, expected: str,
+                            observed: str) -> str:
+        """Record the result for one acceptance criterion, right after testing it.
 
         criterion_number: 1-based number of the criterion in the list you were given.
         status: one of "passed", "failed", "could_not_verify".
-        observed: what you actually saw on the page that supports the status.
+        expected: what should happen according to the criterion, concretely for this page.
+        observed: what you actually saw on the page; for could_not_verify, what blocked you
+        and how a person could unblock it.
         """
         if status not in RESULT_STATUSES:
             return f"ERROR: status must be one of {RESULT_STATUSES}"
         if not 1 <= criterion_number <= len(state.criteria):
             return f"ERROR: criterion_number must be 1..{len(state.criteria)}"
-        state.results.append(CriterionResult(
-            state.criteria[criterion_number - 1], status, observed, state.offset()))
-        await _run("screenshot", f"/tmp/criterion-{criterion_number}.png")
+        if any(r.position == state.position(criterion_number) for r in state.results):
+            return f"Criterion {criterion_number} already has a result; move on."
+        now = state.offset()
+        result = CriterionResult(
+            state.position(criterion_number), state.criteria[criterion_number - 1], status,
+            expected, observed, state.last_judged_at, now, state.attempt)
+        state.last_judged_at = now
+        state.results.append(result)
+        if state.on_result:
+            await state.on_result(result)
         return f"Recorded criterion {criterion_number} as {status}."
+
+    async def note_not_tested(what: str, why: str) -> str:
+        """Note something you deliberately did not exercise, and why (for the reviewer)."""
+        state.not_tested.append({"what": what, "why": why})
+        return "Noted."
 
     return LlmAgent(
         name="testninja",
         model=build_model(),
         instruction=INSTRUCTION,
         tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
-               open_url, read_text, record_result],
+               open_url, read_text, record_result, note_not_tested],
     )
 
 
-def task_message(preview_url: str, criteria: list[str]) -> str:
+def task_message(preview_url: str, criteria: list[str], *, steering: str | None = None,
+                 out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
+                 viewport: str = "desktop") -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
-    return (f"Preview app: {preview_url}\n\nAcceptance criteria:\n{numbered}\n\n"
-            "Test every criterion and record a result for each.")
+    parts = [f"Preview app: {preview_url}", f"Screen: {viewport}",
+             f"Acceptance criteria:\n{numbered}"]
+    if out_of_scope:
+        parts.append("Out of scope (do not test):\n" + "\n".join(f"- {o}" for o in out_of_scope))
+    if steering:
+        parts.append(f"Extra instructions from the reviewer:\n{steering}")
+    if retry_notes:
+        parts.append("This is a second attempt. The first attempt reported:\n"
+                     + "\n".join(retry_notes)
+                     + "\nStart from a clean state, retest carefully, and report what you see now.")
+    parts.append("Test every criterion and record a result for each.")
+    return "\n\n".join(parts)
