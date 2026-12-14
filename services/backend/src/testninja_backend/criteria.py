@@ -45,11 +45,12 @@ class ParsedTicket:
     out_of_scope: list[str]
     loom_links: list[str]
     guessed: bool                    # True when the reviewer should confirm the list
+    context: str = ""                # the rest of the description, for the agent
 
     def to_dict(self) -> dict:
         return {"criteria": self.criteria, "source": self.source, "previewUrl": self.preview_url,
                 "outOfScope": self.out_of_scope, "loomLinks": self.loom_links,
-                "guessed": self.guessed}
+                "guessed": self.guessed, "context": self.context}
 
 
 # ---------------------------------------------------------------- ADF flattening
@@ -255,7 +256,19 @@ def parse_description(description) -> ParsedTicket:
         if criteria:
             source, guessed = "all_lists", True
 
+    # Everything outside the criteria and out-of-scope sections, as context for the agent.
+    skip: set[int] = set()
+    for i, b in enumerate(blocks):
+        if _is_label(b, AC_HEADING) or _is_label(b, OUT_OF_SCOPE_HEADING):
+            skip.add(i)
+            skip.update(range(i + 1, i + 1 + len(_section(blocks, i))))
+    if source in ("gwt", "all_lists"):
+        skip.update(i for i, b in enumerate(blocks) if b.text in criteria)
+    context = "\n".join(("## " if b.kind == "heading" else "- " if b.kind == "item" else "")
+                        + b.text for i, b in enumerate(blocks) if i not in skip and b.text)[:2000]
+
     all_links = [u for b in blocks for u in b.links] + [m for b in blocks for m in URL.findall(b.text)]
     looms = list(dict.fromkeys(u for u in all_links if LOOM.match(u)))
     return ParsedTicket(criteria=criteria, source=source, preview_url=_preview_url(blocks),
-                        out_of_scope=out_of_scope, loom_links=looms, guessed=guessed)
+                        out_of_scope=out_of_scope, loom_links=looms, guessed=guessed,
+                        context=context)

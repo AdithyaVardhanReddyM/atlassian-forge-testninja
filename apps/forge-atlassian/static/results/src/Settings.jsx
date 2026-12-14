@@ -1,12 +1,14 @@
-// TestNinja settings (Jira admin page): saved test accounts.
+// TestNinja settings (Jira admin page).
 //
-// Each account is a role the agent can sign in as. Passwords are write-only: the form sends a
-// new one when typed, and the page only ever learns whether one is stored. "Test my login" runs
-// a one-step sign-in check in a real browser and shows when sign-in last worked.
+// Test accounts: roles the agent can sign in as. Passwords are write-only: the form sends a new
+// one when typed, and the page only ever learns whether one is stored. "Test login" runs a
+// one-step sign-in check in a real browser and records when sign-in last worked.
+// Sample project: one click adds the Ninja Tasks demo account and three seeded tickets.
 import React, { useCallback, useEffect, useState } from 'react';
-import { checkAccount, deleteAccount, listAccounts, listProjects, loadSample, saveAccount } from './api.js';
 import { router } from '@forge/bridge';
+import { checkAccount, deleteAccount, listAccounts, listProjects, loadSample, saveAccount } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
+import { Message, StatusMark } from './App.jsx';
 import * as I from './icons.jsx';
 
 const ago = (iso) => {
@@ -17,10 +19,11 @@ const ago = (iso) => {
   if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
   return `${Math.round(m / 1440)} days ago`;
 };
+const initials = (label) => label.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
 export default function Settings() {
   const [accounts, setAccounts] = useState(null);
-  const [editing, setEditing] = useState(null); // account object, or {} for a new one
+  const [editing, setEditing] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +32,6 @@ export default function Settings() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  // While a login check runs, refresh every 3 s.
   const checking = accounts?.some((a) => a.checking);
   useEffect(() => {
     if (!checking) return undefined;
@@ -39,76 +41,91 @@ export default function Settings() {
 
   const act = async (fn) => {
     setBusy(true);
-    try { const res = await fn(); if (res?.accounts) setAccounts(res.accounts); setError(null); return true; } catch (e) { setError(e.message); return false; } finally { setBusy(false); }
+    try {
+      const res = await fn();
+      if (res?.accounts) setAccounts(res.accounts);
+      setError(null);
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="tn settings">
-      <header className="set-head">
-        <div>
-          <div className="eyebrow">TestNinja settings</div>
-          <h1 className="display big">Test accounts</h1>
-          <p className="muted-p">The agent signs in as one of these before it tests. Passwords are encrypted, are only given to the browser for the length of a run, and are never shown again, here or in recordings.</p>
+      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+
+      <section className="section">
+        <div className="section-head">
+          <div>
+            <h2>Test accounts</h2>
+            <p>Passwords are encrypted, given to the browser only while a run is in progress, and never shown again.</p>
+          </div>
+          {!editing && <button className="button primary" onClick={() => setEditing({})}><I.Plus /> Add account</button>}
         </div>
-        {!editing && <button className="btn-primary" onClick={() => setEditing({})}><span className="plus">+</span> Add account</button>}
-      </header>
 
-      {error && <div className="notice danger"><div className="notice-head"><strong>That did not work</strong><button className="btn-link small" onClick={() => setError(null)}>Dismiss</button></div><RichText text={error} /></div>}
+        {editing && (
+          <div className="box padded">
+            <AccountForm account={editing} busy={busy} onCancel={() => setEditing(null)}
+              onSave={async (a) => { if (await act(() => saveAccount(a))) setEditing(null); }} />
+          </div>
+        )}
 
-      {editing && (
-        <AccountForm account={editing} busy={busy} onCancel={() => setEditing(null)}
-          onSave={async (a) => { if (await act(() => saveAccount(a))) setEditing(null); }} />
-      )}
-
-      {accounts === null && !error && <div className="skeleton"><div className="sk sk-band" /><div className="sk sk-line w75" /></div>}
-      {accounts?.length === 0 && !editing && (
-        <div className="empty-state">
-          <div className="empty-mark"><I.Spark /></div>
-          <h3 className="display">No test accounts yet</h3>
-          <p className="muted-p">Add one if your app needs a sign-in. Without an account, TestNinja tests only what a signed-out visitor can see, and reports anything behind a login as <q className="rt-quote">could not verify</q>.</p>
-          <button className="btn-primary" onClick={() => setEditing({})}>Add the first account</button>
+        <div className="box">
+          {accounts === null && !error && <div className="empty-box"><span className="spinner" style={{ width: 16, height: 16, display: 'inline-block' }} /></div>}
+          {accounts?.length === 0 && (
+            <p className="empty-box">No test accounts yet. Without one, TestNinja only tests what a signed-out visitor can see.</p>
+          )}
+          {accounts?.length > 0 && (
+            <ul className="rows">
+              {accounts.map((a) => (
+                <li key={a.id} className="account">
+                  <div className="avatar" aria-hidden="true">{initials(a.label)}</div>
+                  <div className="account-main">
+                    <div className="account-title">
+                      {a.label}
+                      {a.isDefault && <span className="lozenge discovery">Default</span>}
+                    </div>
+                    <div className="account-sub">
+                      <span className="mono">{a.username}</span>
+                      {a.loginUrl && <> · {shortUrl(a.loginUrl, 44)}</>}
+                      {!a.hasPassword && <> · no password</>}
+                    </div>
+                    <LoginStatus a={a} />
+                  </div>
+                  <div className="account-actions">
+                    <button className="button" disabled={busy || a.checking} onClick={() => act(() => checkAccount(a.id))}>
+                      {a.checking ? 'Checking…' : 'Test login'}
+                    </button>
+                    <button className="button subtle square" title="Edit" aria-label={`Edit ${a.label}`} onClick={() => setEditing(a)}><I.Pencil /></button>
+                    <button className="button subtle square" title="Delete" aria-label={`Delete ${a.label}`} disabled={busy}
+                      onClick={() => { if (window.confirm(`Delete the “${a.label}” test account? Earlier runs keep their results.`)) act(() => deleteAccount(a.id)); }}>
+                      <I.Trash />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      )}
+      </section>
 
       <SampleProject onLoaded={setAccounts} />
-
-      <ul className="accounts">
-        {accounts?.map((a, i) => (
-          <li key={a.id} className="account" style={{ '--i': i }}>
-            <div className="acc-avatar" aria-hidden="true">{a.label.slice(0, 1).toUpperCase()}</div>
-            <div className="acc-main">
-              <div className="acc-title">
-                <strong>{a.label}</strong>
-                {a.isDefault && <span className="tag discovery">Default</span>}
-              </div>
-              <div className="acc-user mono">{a.username}{a.hasPassword ? ' · ••••••••' : ' · no password'}</div>
-              {a.loginUrl && <div className="acc-url"><I.Globe /> {shortUrl(a.loginUrl, 50)}</div>}
-              <LoginStatus a={a} />
-            </div>
-            <div className="acc-actions">
-              <button className="btn" disabled={busy || a.checking} onClick={() => act(() => checkAccount(a.id))}>
-                {a.checking ? <><span className="spin" /> Signing in…</> : <><I.Play /> Test my login</>}
-              </button>
-              <button className="icon-btn" title="Edit" onClick={() => setEditing(a)}><I.Pencil /></button>
-              <button className="icon-btn danger" title="Delete" disabled={busy}
-                onClick={() => { if (window.confirm(`Delete the "${a.label}" test account? Runs that used it keep their results.`)) act(() => deleteAccount(a.id)); }}>
-                <I.Cross />
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
 
 function LoginStatus({ a }) {
-  if (a.checking) return <div className="acc-status live"><span className="pulse" /> Signing in with a real browser…</div>;
-  if (a.lastLoginError && (!a.lastLoginOkAt || new Date(a.lastCheckedAt) > new Date(a.lastLoginOkAt))) {
-    return <div className="acc-status bad"><I.Alert /> <span>Sign-in failed {ago(a.lastCheckedAt)}: <RichText text={a.lastLoginError} /></span></div>;
+  if (a.checking) return <div className="account-status"><span className="spinner" /> Signing in with a real browser…</div>;
+  const failedLast = a.lastLoginError && (!a.lastLoginOkAt || new Date(a.lastCheckedAt) > new Date(a.lastLoginOkAt));
+  if (failedLast) {
+    return <div className="account-status tone-danger"><StatusMark tone="danger" size={14} /><span>Sign-in failed {ago(a.lastCheckedAt)}: <RichText text={a.lastLoginError} /></span></div>;
   }
-  if (a.lastLoginOkAt) return <div className="acc-status ok"><I.Check /> Sign-in worked {ago(a.lastLoginOkAt)}</div>;
-  return <div className="acc-status"><I.Clock /> Not checked yet</div>;
+  if (a.lastLoginOkAt) return <div className="account-status"><StatusMark tone="success" size={14} /> Sign-in worked {ago(a.lastLoginOkAt)}</div>;
+  return <div className="account-status"><StatusMark tone="empty" size={14} /> Not checked yet</div>;
 }
 
 function AccountForm({ account, busy, onSave, onCancel }) {
@@ -120,28 +137,31 @@ function AccountForm({ account, busy, onSave, onCancel }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const valid = f.label.trim() && f.username.trim() && (!f.loginUrl || /^https?:\/\//.test(f.loginUrl));
   return (
-    <form className="acc-form card" onSubmit={(e) => { e.preventDefault(); if (valid) onSave({ id: account.id, ...f, password: f.password || null }); }}>
-      <div className="eyebrow">{isNew ? 'New test account' : `Edit ${account.label}`}</div>
+    <form className="form" onSubmit={(e) => { e.preventDefault(); if (valid) onSave({ id: account.id, ...f, password: f.password || null }); }}>
+      <div className="form-title">{isNew ? 'Add test account' : `Edit ${account.label}`}</div>
       <div className="form-grid">
-        <label><span>Role name</span><input className="field-input" value={f.label} onChange={set('label')} placeholder="Reviewer, Admin, Free plan user…" autoFocus /></label>
-        <label><span>Username or email</span><input className="field-input" value={f.username} onChange={set('username')} placeholder="qa+reviewer@yourcompany.com" autoComplete="off" /></label>
-        <label><span>Password</span><input className="field-input" type="password" value={f.password} onChange={set('password')} autoComplete="new-password"
-          placeholder={account.hasPassword ? 'Saved. Type to replace it' : 'Stored encrypted, never shown again'} /></label>
-        <label><span>Sign-in address <em>(optional)</em></span><input className="field-input" value={f.loginUrl} onChange={set('loginUrl')} placeholder="https://app.example.com/login" /></label>
-        <label className="wide"><span>Notes for the agent <em>(optional)</em></span><textarea className="field-input" rows={2} value={f.notes} onChange={set('notes')} placeholder="For example: use the “Sign in with email” link, not SSO. Accept the cookie banner." /></label>
+        <label className="field"><span className="label">Role</span>
+          <input className="input" value={f.label} onChange={set('label')} placeholder="For example: Reviewer" autoFocus /></label>
+        <label className="field"><span className="label">Username or email</span>
+          <input className="input" value={f.username} onChange={set('username')} placeholder="qa+reviewer@example.com" autoComplete="off" /></label>
+        <label className="field"><span className="label">Password</span>
+          <input className="input" type="password" value={f.password} onChange={set('password')} autoComplete="new-password"
+            placeholder={account.hasPassword ? 'Saved. Type to replace' : ''} /></label>
+        <label className="field"><span className="label">Sign-in address <span className="optional">(optional)</span></span>
+          <input className="input" value={f.loginUrl} onChange={set('loginUrl')} placeholder="https://app.example.com/login" /></label>
+        <label className="field wide"><span className="label">Notes for the agent <span className="optional">(optional)</span></span>
+          <textarea className="input" rows={2} value={f.notes} onChange={set('notes')} placeholder="For example: use “Sign in with email”, not SSO" /></label>
       </div>
-      <label className="check-row"><input type="checkbox" checked={f.isDefault} onChange={set('isDefault')} /> Use this account by default for new runs</label>
-      <div className="row-gap">
-        <button className="btn-primary" type="submit" disabled={!valid || busy}>{busy ? 'Saving…' : isNew ? 'Save account' : 'Save changes'}</button>
-        <button className="btn ghost" type="button" onClick={onCancel}>Cancel</button>
-        <span className="hint">Use a dedicated test user, never a real person’s account.</span>
+      <label className="check"><input type="checkbox" checked={f.isDefault} onChange={set('isDefault')} /> Use by default for new runs</label>
+      <div className="form-foot">
+        <button className="button primary" type="submit" disabled={!valid || busy}>{busy ? 'Saving…' : 'Save'}</button>
+        <button className="button subtle" type="button" onClick={onCancel}>Cancel</button>
+        <span className="help">Use a dedicated test user, never a real person’s account.</span>
       </div>
     </form>
   );
 }
 
-// One click: the Ninja Tasks demo app's test account plus three seeded tickets, so there is
-// something real to test straight away (one passes, one has a bug, one is behind a flag).
 function SampleProject({ onLoaded }) {
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState('');
@@ -160,35 +180,38 @@ function SampleProject({ onLoaded }) {
     }
   };
   return (
-    <section className="sample">
-      <div className="sample-art" aria-hidden="true"><span>1</span><span className="bad">2</span><span className="warn">3</span></div>
-      <div className="sample-body">
-        <div className="eyebrow">Try it on a demo app</div>
-        <h3 className="display">Load the sample project</h3>
-        <p className="muted-p">Adds the <strong>Ninja Tasks</strong> demo app&rsquo;s test account and three tickets: one that passes, one with a real bug, and one blocked by a feature flag.</p>
-        {state.phase === 'done' ? (
-          <div className="sample-done">
-            {state.tickets.map((t) => (
-              <button key={t.key} className="chip" onClick={() => router.open(`/browse/${t.key}`).catch(() => {})}>
-                <I.Check /> {t.key} · {t.summary}
-              </button>
-            ))}
+    <section className="section">
+      <div className="section-head"><h2>Sample project</h2></div>
+      <div className="box padded">
+        <div className="sample">
+          <div className="sample-text">
+            <strong>Ninja Tasks demo app</strong>
+            <span>Adds its test account and three tickets: one that passes, one with a real bug, and one behind a feature flag that is switched off.</span>
           </div>
-        ) : (
-          <div className="row-gap">
+          <div className="sample-actions">
             {projects.length > 0 && (
-              <div className="select-wrap small"><I.Frames />
-                <select className="field-input bare" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project for the sample tickets">
-                  {projects.map((p) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}
-                </select>
-              </div>
+              <select className="input" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project">
+                {projects.map((p) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}
+              </select>
             )}
-            <button className="btn-primary" disabled={!project || state.phase === 'loading'} onClick={load}>
-              {state.phase === 'loading' ? <><span className="spin" /> Loading…</> : 'Load sample project'}
+            <button className="button" disabled={!project || state.phase === 'loading'} onClick={load}>
+              {state.phase === 'loading' ? 'Adding…' : state.phase === 'done' ? 'Add again' : 'Add sample'}
             </button>
           </div>
+        </div>
+        {state.phase === 'done' && (
+          <ul className="created">
+            {state.tickets.map((t) => (
+              <li key={t.key}>
+                <StatusMark tone="success" size={14} />
+                <a href={`/browse/${t.key}`} onClick={(e) => { e.preventDefault(); router.open(`/browse/${t.key}`).catch(() => {}); }}>{t.key}</a>
+                <span>{t.summary}</span>
+                {!t.new && <span className="help">already existed</span>}
+              </li>
+            ))}
+          </ul>
         )}
-        {state.phase === 'error' && <p className="sample-error"><RichText text={state.error} /></p>}
+        {state.phase === 'error' && <div style={{ marginTop: 12 }}><Message tone="danger" title="Could not add the sample">{state.error}</Message></div>}
       </div>
     </section>
   );

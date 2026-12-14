@@ -44,6 +44,12 @@ How to work:
   the code: quote exact page text in double quotes ("2 items left"), put selectors, URLs and
   values in backticks (`.todo-count`), bold the control you used (**Clear completed**), and use
   a short "- " list when you observed several separate facts. Two or three sentences at most.
+- Read the ticket context. When it says a feature is behind a feature flag (or not released
+  yet) and the feature is missing from the page, report could_not_verify with the blocker
+  "feature flag <name> is off", not failed. Missing behaviour is only a failure when nothing
+  says it may be switched off.
+- Visual properties (strikethrough, colour, hidden, bold) are not in the accessibility tree;
+  check them with `computed_style` before deciding you cannot verify them.
 - If you notice something relevant that you deliberately did not exercise (another page,
   a destructive action, a payment), call `note_not_tested` once for it with the reason.
 - Act like a real user: hover over menus and tooltips, drag items where the UI is
@@ -75,6 +81,7 @@ class CriterionResult:
     started_at: float  # offsets into the recording
     at_seconds: float
     attempt: int = 1
+    blocker: str | None = None
 
 
 @dataclass
@@ -158,8 +165,26 @@ def build_agent(state: RunState) -> LlmAgent:
         or a CSS selector such as ".todo-count"."""
         return await _run("get", "text", selector)
 
+    async def computed_style(selector: str, properties: str) -> str:
+        """Read computed CSS of the first element matching a CSS selector or containing a text.
+        selector: CSS selector such as ".tasks li.done .title", or text:"Buy milk" to find the
+        element whose text matches. properties: comma-separated, e.g.
+        "text-decoration-line,color,display,visibility,opacity"."""
+        import json as _json
+        props = [p.strip() for p in properties.split(",") if p.strip()][:8]
+        if selector.startswith("text:"):
+            needle = selector[5:].strip().strip('"')
+            find = ("[...document.querySelectorAll('body *')].reverse().find(e => "
+                    f"e.children.length === 0 && e.textContent.trim() === {_json.dumps(needle)})")
+        else:
+            find = f"document.querySelector({_json.dumps(selector)})"
+        script = (f"(() => {{ const e = {find}; if (!e) return 'no element matches'; "
+                  f"const s = getComputedStyle(e); return JSON.stringify(Object.fromEntries("
+                  f"{_json.dumps(props)}.map(p => [p, s.getPropertyValue(p)]))); }})()")
+        return await _run("eval", script)
+
     async def record_result(criterion_number: int, status: str, expected: str,
-                            observed: str) -> str:
+                            observed: str, blocker: str = "") -> str:
         """Record the result for one acceptance criterion, right after testing it.
 
         criterion_number: 1-based number of the criterion in the list you were given.
@@ -167,6 +192,8 @@ def build_agent(state: RunState) -> LlmAgent:
         expected: what should happen according to the criterion, concretely for this page.
         observed: what you actually saw on the page; for could_not_verify, what blocked you
         and how a person could unblock it.
+        blocker: for could_not_verify only, the blocker in under eight plain words, e.g.
+        "feature flag bulk-archive is off" or "sign-in page rejected the account".
         """
         if status not in RESULT_STATUSES:
             return f"ERROR: status must be one of {RESULT_STATUSES}"
@@ -177,7 +204,8 @@ def build_agent(state: RunState) -> LlmAgent:
         now = state.offset()
         result = CriterionResult(
             state.position(criterion_number), state.criteria[criterion_number - 1], status,
-            expected, observed, state.last_judged_at, now, state.attempt)
+            expected, observed, state.last_judged_at, now, state.attempt,
+            blocker.strip() or None)
         state.last_judged_at = now
         state.results.append(result)
         if state.on_result:
@@ -206,15 +234,21 @@ def build_agent(state: RunState) -> LlmAgent:
         model=build_model(),
         instruction=INSTRUCTION,
         tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
-               open_url, read_text, type_password, record_result, note_not_tested],
+               open_url, read_text, computed_style, type_password, record_result,
+               note_not_tested],
     )
 
 
 def task_message(preview_url: str, criteria: list[str], *, steering: str | None = None,
                  out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
-                 viewport: str = "desktop", account: dict | None = None) -> str:
+                 viewport: str = "desktop", account: dict | None = None,
+                 ticket_summary: str | None = None, ticket_context: str | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
     parts = [f"Preview app: {preview_url}", f"Screen: {viewport}"]
+    if ticket_summary or ticket_context:
+        parts.append("Ticket: " + (ticket_summary or "")
+                     + (f"\nContext from the ticket description:\n{ticket_context}"
+                        if ticket_context else ""))
     if account:
         login = [f"Test account \"{account['label']}\": username `{account['username']}`."]
         if account.get("hasPassword"):

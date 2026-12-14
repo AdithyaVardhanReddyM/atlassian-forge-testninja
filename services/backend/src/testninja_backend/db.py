@@ -15,8 +15,12 @@ pool: AsyncConnectionPool | None = None
 
 async def open_pool() -> AsyncConnectionPool:
     global pool
+    # Neon closes idle connections (and suspends its compute), so check each connection before
+    # handing it out and drop idle ones well before Neon would.
     pool = AsyncConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=5, open=False,
-                               kwargs={"autocommit": True})
+                               kwargs={"autocommit": True},
+                               check=AsyncConnectionPool.check_connection,
+                               max_idle=60, max_lifetime=15 * 60)
     await pool.open(wait=True, timeout=30)
     return pool
 

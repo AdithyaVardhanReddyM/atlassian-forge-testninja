@@ -1,20 +1,18 @@
 // A small, safe renderer for the Markdown the agent writes in its findings.
 //
 // Supports paragraphs, "- " and "1. " lists, `code`, **bold**, *italic*, [links](https://…),
-// bare URLs, and "quoted page text" (shown as a highlighted chip, because quoting what was on
-// the page is how the agent proves what it saw). It builds React elements directly and never
+// and bare URLs. It builds React elements directly and never
 // injects HTML, so text from the page under test cannot run script in the panel.
 import React from 'react';
 import { router } from '@forge/bridge';
 
-// Order matters: code first (its contents are literal), then links, bold, italic, quotes.
+// Order matters: code first (its contents are literal), then links, bold, italic.
 const INLINE_SOURCE = [
   '`([^`]+)`',                                   // 1 code
   '\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)',    // 2,3 markdown link
   '\\*\\*([^*]+)\\*\\*',                         // 4 bold
   '(?<![\\w*])\\*([^*\\n]+)\\*(?![\\w*])',       // 5 italic
   '(https?://[^\\s<>()"\'`]+[^\\s<>()"\'`.,;:!?])', // 6 bare url
-  '[“"]([^”"\\n]{1,160})[”"]',                   // 7 quoted page text
 ].join('|');
 
 function openLink(e, href) {
@@ -38,7 +36,6 @@ export function inline(text, keyPrefix = 'i') {
     else if (m[4] !== undefined) out.push(<strong key={k}>{inline(m[4], k)}</strong>);
     else if (m[5] !== undefined) out.push(<em key={k}>{inline(m[5], k)}</em>);
     else if (m[6] !== undefined) out.push(<a key={k} href={m[6]} onClick={(e) => openLink(e, m[6])}>{shortUrl(m[6])}</a>);
-    else if (m[7] !== undefined) out.push(<q key={k} className="rt-quote">{m[7]}</q>);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));

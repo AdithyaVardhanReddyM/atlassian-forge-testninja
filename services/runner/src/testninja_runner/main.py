@@ -190,7 +190,8 @@ async def test_run(backend: Backend) -> None:
                                              "image/png")
             except Exception as err:  # a missing screenshot must not lose the result
                 log.warning("screenshot failed: %s", err)
-            blocker = result.observed if result.status == "could_not_verify" else None
+            blocker = (result.blocker or result.observed) \
+                if result.status == "could_not_verify" else None
             await backend.event(type="result", position=result.position, status=result.status,
                                 expected=result.expected, observed=result.observed,
                                 blocker=blocker, attempts=result.attempt,
@@ -201,7 +202,9 @@ async def test_run(backend: Backend) -> None:
         max_calls = 12 * len(criteria) + 8
         await asyncio.wait_for(run_agent_pass(state, task_message(
             preview, criteria, steering=inputs.get("steering"),
-            out_of_scope=inputs.get("outOfScope"), viewport=viewport, account=account),
+            out_of_scope=inputs.get("outOfScope"), viewport=viewport, account=account,
+            ticket_summary=inputs.get("ticketSummary"),
+            ticket_context=inputs.get("ticketContext")),
             max_calls, usage), timeout=RUN_DEADLINE_S)
 
         # Retry once whatever failed or was never reached, from a fresh page, before reporting.
@@ -224,7 +227,8 @@ async def test_run(backend: Backend) -> None:
             await asyncio.wait_for(run_agent_pass(state2, task_message(
                 preview, state2.criteria, steering=inputs.get("steering"),
                 out_of_scope=inputs.get("outOfScope"), retry_notes=notes, viewport=viewport,
-                account=account),
+                account=account, ticket_summary=inputs.get("ticketSummary"),
+                ticket_context=inputs.get("ticketContext")),
                 12 * len(retry) + 6, usage), timeout=remaining - 60)
 
         await browser.stop_recording()

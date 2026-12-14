@@ -236,10 +236,12 @@ async def start_run(body: StartRunRequest,
         async with conn.transaction():
             run_id = (await (await conn.execute(
                 """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
-                                     triggered_by, steering, viewport, test_account_id)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                     triggered_by, steering, viewport, test_account_id,
+                                     ticket_summary, ticket_context)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                 (ctx.installation_id, body.issueKey, ticket["id"], preview, body.mode,
-                 ctx.account_id, body.steering, body.viewport, account_id))).fetchone())[0]
+                 ctx.account_id, body.steering, body.viewport, account_id,
+                 ticket.get("summary"), ticket.get("context")))).fetchone())[0]
             for i, c in enumerate(criteria, 1):
                 await conn.execute(
                     """insert into criterion_results (run_id, position, criterion)
@@ -310,7 +312,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         cur = await conn.execute(
             """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
                       r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
-                      a.secret_ciphertext is not null
+                      a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context
                from runs r left join test_accounts a on a.id = r.test_account_id
                where r.id = %s""", (run_id,))
         row = await cur.fetchone()
@@ -326,6 +328,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             "criteria": [{"position": p, "text": c} for p, c in crit],
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
             "evidencePrefix": f"{row[5]}/runs/{run_id}", "purpose": row[6],
+            "ticketSummary": row[12], "ticketContext": row[13],
             "account": {"label": row[7], "loginUrl": row[8], "username": row[9],
                         "notes": row[10], "hasPassword": row[11]} if row[9] else None}
 

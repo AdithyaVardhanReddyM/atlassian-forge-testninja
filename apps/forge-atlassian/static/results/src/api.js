@@ -9,6 +9,11 @@ const mock = DEV ? import('./mock.js') : null;
 async function call(path, body) {
   const res = await invokeRemote({ path, method: 'POST', body });
   if (res.status >= 200 && res.status < 300) return res.body;
+  if (res.status >= 500 && !res.body?.detail) {
+    const err = new Error('The TestNinja service had a problem. Try again in a moment.');
+    err.status = res.status;
+    throw err;
+  }
   const detail = res.body?.detail;
   const message = (typeof detail === 'object' && detail?.error) || detail
     || res.body?.error || `TestNinja service answered ${res.status}`;

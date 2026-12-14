@@ -6,6 +6,8 @@ so, and the first blocker is named so the reader knows what to fix.
 
 from __future__ import annotations
 
+import re
+
 STATUSES = ("passed", "failed", "could_not_verify", "not_tested", "overridden")
 
 
@@ -74,6 +76,8 @@ def status_line(results: list[dict], state: str = "finished") -> str:
 
 
 def _short(text: str, limit: int = 70) -> str:
+    """First sentence of a blocker, without Markdown, short enough for one line."""
+    text = re.sub(r"[`*_]|^\s*[-*•]\s+", "", text, flags=re.M)
     text = " ".join(text.split())
     first = text.split(". ")[0].rstrip(".")
     return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
