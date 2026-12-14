@@ -27,3 +27,5 @@ export const listAccounts = async () => (DEV ? (await mock).mockAccounts() : cal
 export const saveAccount = async (account) => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/save', account));
 export const deleteAccount = async (id) => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/delete', { id }));
 export const checkAccount = async (id, previewUrl) => (DEV ? (await mock).mockAccounts(true) : call('/forge/settings/accounts/check', { id, previewUrl }));
+export const listProjects = async () => (DEV ? { projects: [{ key: 'KAN', name: 'First' }, { key: 'WEB', name: 'Website' }] } : call('/forge/settings/projects', {}));
+export const loadSample = async (projectKey) => (DEV ? { tickets: [{ key: 'KAN-2', summary: 'Add tasks with a priority', new: true }, { key: 'KAN-3', summary: 'Search tasks by title', new: true }, { key: 'KAN-4', summary: 'Bulk-archive completed tasks', new: true }], ...(await mock).mockAccounts() } : call('/forge/settings/sample/load', { projectKey }));

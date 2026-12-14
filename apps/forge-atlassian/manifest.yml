@@ -40,6 +40,8 @@ remotes:
 permissions:
   scopes:
     - read:jira-work
+    # Only for "Load sample project", which creates three sample tickets.
+    - write:jira-work
   content:
     styles:
       - unsafe-inline

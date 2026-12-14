@@ -4,7 +4,8 @@
 // new one when typed, and the page only ever learns whether one is stored. "Test my login" runs
 // a one-step sign-in check in a real browser and shows when sign-in last worked.
 import React, { useCallback, useEffect, useState } from 'react';
-import { checkAccount, deleteAccount, listAccounts, saveAccount } from './api.js';
+import { checkAccount, deleteAccount, listAccounts, listProjects, loadSample, saveAccount } from './api.js';
+import { router } from '@forge/bridge';
 import RichText, { shortUrl } from './RichText.jsx';
 import * as I from './icons.jsx';
 
@@ -68,6 +69,8 @@ export default function Settings() {
           <button className="btn-primary" onClick={() => setEditing({})}>Add the first account</button>
         </div>
       )}
+
+      <SampleProject onLoaded={setAccounts} />
 
       <ul className="accounts">
         {accounts?.map((a, i) => (
@@ -134,5 +137,59 @@ function AccountForm({ account, busy, onSave, onCancel }) {
         <span className="hint">Use a dedicated test user, never a real person’s account.</span>
       </div>
     </form>
+  );
+}
+
+// One click: the Ninja Tasks demo app's test account plus three seeded tickets, so there is
+// something real to test straight away (one passes, one has a bug, one is behind a flag).
+function SampleProject({ onLoaded }) {
+  const [projects, setProjects] = useState([]);
+  const [project, setProject] = useState('');
+  const [state, setState] = useState({ phase: 'idle' });
+  useEffect(() => {
+    listProjects().then((r) => { setProjects(r.projects); setProject(r.projects[0]?.key || ''); }).catch(() => {});
+  }, []);
+  const load = async () => {
+    setState({ phase: 'loading' });
+    try {
+      const r = await loadSample(project);
+      onLoaded(r.accounts);
+      setState({ phase: 'done', tickets: r.tickets });
+    } catch (e) {
+      setState({ phase: 'error', error: e.message });
+    }
+  };
+  return (
+    <section className="sample">
+      <div className="sample-art" aria-hidden="true"><span>1</span><span className="bad">2</span><span className="warn">3</span></div>
+      <div className="sample-body">
+        <div className="eyebrow">Try it on a demo app</div>
+        <h3 className="display">Load the sample project</h3>
+        <p className="muted-p">Adds the <strong>Ninja Tasks</strong> demo app&rsquo;s test account and three tickets: one that passes, one with a real bug, and one blocked by a feature flag.</p>
+        {state.phase === 'done' ? (
+          <div className="sample-done">
+            {state.tickets.map((t) => (
+              <button key={t.key} className="chip" onClick={() => router.open(`/browse/${t.key}`).catch(() => {})}>
+                <I.Check /> {t.key} · {t.summary}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="row-gap">
+            {projects.length > 0 && (
+              <div className="select-wrap small"><I.Frames />
+                <select className="field-input bare" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project for the sample tickets">
+                  {projects.map((p) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}
+                </select>
+              </div>
+            )}
+            <button className="btn-primary" disabled={!project || state.phase === 'loading'} onClick={load}>
+              {state.phase === 'loading' ? <><span className="spin" /> Loading…</> : 'Load sample project'}
+            </button>
+          </div>
+        )}
+        {state.phase === 'error' && <p className="sample-error"><RichText text={state.error} /></p>}
+      </div>
+    </section>
   );
 }

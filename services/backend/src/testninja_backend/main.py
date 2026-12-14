@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from . import db
 from .accounts import router as accounts_router
 from .runs import router as runs_router
+from .sample import router as sample_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
@@ -38,6 +39,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="TestNinja backend", version=VERSION, lifespan=lifespan)
 app.include_router(runs_router)
 app.include_router(accounts_router)
+app.include_router(sample_router)
 
 
 @app.get("/health")

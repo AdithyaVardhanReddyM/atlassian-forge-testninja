@@ -392,3 +392,23 @@ button.chip:hover { border-color: var(--tn-orange); color: var(--ds-text); }
 @container (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } .account { grid-template-columns: 40px 1fr; } .acc-actions { grid-column: 1 / -1; } }
 .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .row-gap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ---------------------------------------------------------------- sample project */
+.sample { display: grid; grid-template-columns: 92px 1fr; gap: 18px; align-items: center; padding: 18px; border-radius: 14px; position: relative; overflow: hidden;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tn-orange) 12%, var(--tn-surface)), var(--tn-surface) 60%); border: 1px solid color-mix(in srgb, var(--tn-orange) 30%, var(--tn-line)); }
+.sample h3 { margin: 2px 0 4px; font-size: 18px; }
+.sample-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sample-art { position: relative; height: 80px; }
+.sample-art span { position: absolute; width: 46px; height: 56px; border-radius: 9px; background: var(--tn-surface); border: 1px solid var(--tn-line);
+  box-shadow: 0 6px 14px -8px rgba(9,30,66,.45); display: grid; place-items: end start; padding: 6px 8px; font-family: var(--tn-display); font-weight: 800; color: var(--tn-ok); }
+.sample-art span::before { content: ''; position: absolute; top: 8px; left: 8px; right: 8px; height: 5px; border-radius: 3px; background: currentColor; opacity: .85; }
+.sample-art span:nth-child(1) { left: 0; top: 14px; rotate: -8deg; }
+.sample-art span:nth-child(2) { left: 22px; top: 4px; rotate: 2deg; z-index: 1; }
+.sample-art span:nth-child(3) { left: 44px; top: 16px; rotate: 10deg; }
+.sample-art .bad { color: var(--tn-bad); } .sample-art .warn { color: var(--tn-warn); }
+.sample-done { display: flex; flex-wrap: wrap; gap: 6px; }
+.sample-done .chip { font-family: inherit; font-size: 12px; height: 26px; }
+.sample-done .chip svg { color: var(--tn-ok); }
+.sample-error { margin: 0; font-size: 12px; color: var(--ds-text-danger, #ae2e24); }
+.select-wrap.small { height: 32px; }
+@container (max-width: 520px) { .sample { grid-template-columns: 1fr; } .sample-art { display: none; } }
