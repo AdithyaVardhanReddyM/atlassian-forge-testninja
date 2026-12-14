@@ -69,9 +69,9 @@ def status_line(results: list[dict], state: str = "finished") -> str:
     if state in ("cancelled", "error"):
         return {"cancelled": "Cancelled", "error": "Run failed"}[state]
     if c["failed"]:
-        return f"{c['failed']} failed · {c['passed']} of {total} passed"
+        return f"{c['failed']} failed, {c['passed']} of {total} passed"
     if c["could_not_verify"]:
-        return f"{c['passed']} of {total} passed · {c['could_not_verify']} unverified"
+        return f"{c['passed']} of {total} passed, {c['could_not_verify']} unverified"
     return f"{c['passed'] + c['overridden']} of {total} passed"
 
 

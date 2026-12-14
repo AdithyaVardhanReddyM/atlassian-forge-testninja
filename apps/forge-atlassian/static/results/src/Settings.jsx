@@ -94,8 +94,8 @@ export default function Settings() {
                     </div>
                     <div className="account-sub">
                       <span className="mono">{a.username}</span>
-                      {a.loginUrl && <> · {shortUrl(a.loginUrl, 44)}</>}
-                      {!a.hasPassword && <> · no password</>}
+                      {a.loginUrl && <span><I.Globe /> {shortUrl(a.loginUrl, 44)}</span>}
+                      {!a.hasPassword && <span>No password saved</span>}
                     </div>
                     <LoginStatus a={a} />
                   </div>

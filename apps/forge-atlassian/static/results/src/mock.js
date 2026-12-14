@@ -27,7 +27,7 @@ const results = [
 const finished = {
   id: 'run-2', issueKey: 'KAN-1', state: 'finished', trigger: 'run', viewport: 'desktop',
   previewUrl: ticket.previewUrl, commit: null, error: null,
-  summary: '2 of 3 criteria passed, 1 failed.', statusLine: '1 failed · 2 of 3 passed',
+  summary: '2 of 3 criteria passed, 1 failed.', statusLine: '1 failed, 2 of 3 passed',
   counts: { passed: 2, failed: 1, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 },
   createdAt: iso(4), startedAt: iso(4), finishedAt: iso(2.9), model: 'gemini', modelCalls: 14, costUsd: 0.087,
   browserActions: 27, results,
@@ -62,7 +62,7 @@ export function mockState() {
   if (mode === 'ready') return { ticket, latestRun: null, history: [], accounts: accounts.map(({ id, label, username, isDefault, lastLoginOkAt }) => ({ id, label, username, isDefault, lastLoginOkAt })) };
   if (mode === 'running') return { ticket, latestRun: running, history: [finished, older] };
   if (mode === 'blocked') {
-    const blocked = { ...finished, summary: 'Nothing could be verified (the preview asks for a login).', statusLine: '0 of 3 passed · 3 unverified',
+    const blocked = { ...finished, summary: 'Nothing could be verified (the preview asks for a login).', statusLine: '0 of 3 passed, 3 unverified',
       counts: { passed: 0, failed: 0, could_not_verify: 3, not_tested: 0, overridden: 0, pending: 0 },
       results: results.map((r) => ({ ...r, status: 'could_not_verify', blocker: 'The preview redirects to `/login`. Add a **test account** in TestNinja settings so the agent can sign in.' })) };
     return { ticket, latestRun: blocked, history: [] };

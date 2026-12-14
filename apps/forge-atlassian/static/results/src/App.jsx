@@ -211,7 +211,7 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
           <div className="setting">
             <span className="setting-label"><I.Person /> Sign in</span>
             <select className="input" value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Sign in as">
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} · {a.username}</option>)}
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} ({a.username})</option>)}
               <option value="none">Don’t sign in</option>
             </select>
           </div>
@@ -445,14 +445,14 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
               <span className="now-text"><RichText text={onScreen.criterion} /></span>
               <span className={`pill ${STATUS[onScreen.status]?.tone}`}>{STATUS[onScreen.status]?.label}</span>
             </>
-          ) : <span className="help">Recording · {clock(duration)} · press N or P to step through criteria</span>}
+          ) : <span className="help">Recording, {clock(duration)}. Press N or P to step through criteria.</span>}
         </div>
         {duration > 0 && chapters.length > 0 && (
           <div className="strip" aria-label="Chapters">
             {chapters.map((c) => (
               <button key={c.position} className={`strip-seg tone-${STATUS[c.status]?.tone} ${onScreen?.position === c.position ? 'on' : ''}`}
                 style={{ left: `${(100 * c.startedAt) / duration}%`, width: `calc(${Math.max(2, (100 * (c.judgedAt - c.startedAt)) / duration)}% - 3px)` }}
-                title={`${c.position}. ${STATUS[c.status]?.label} · ${clock(c.startedAt)}`} aria-label={`Play criterion ${c.position}`} onClick={() => onPick(c)}>
+                title={`${c.position}. ${STATUS[c.status]?.label}, from ${clock(c.startedAt)}`} aria-label={`Play criterion ${c.position}`} onClick={() => onPick(c)}>
                 <span>{c.position}</span>
               </button>
             ))}

@@ -1,7 +1,7 @@
 /* TestNinja views inside Jira.
    Base: Atlassian design tokens (--ds-*), so type, colour and spacing match Jira and follow its
-   light and dark themes. Character: the ninja's orange for TestNinja's own actions and focus, a
-   slim headband band on the result card, the brand row with the app icon, the score ring.
+   light and dark themes. Character: the ninja's orange for TestNinja's own actions and focus,
+   the brand row with the app icon, the score ring.
    Motion is limited to the loading spinner and short hover and expand transitions. */
 
 :root {
@@ -21,7 +21,6 @@
   --tn-ninja-hover: #a8380a;
   --tn-ninja-pressed: #8c2f08;
   --tn-ninja-soft: color-mix(in srgb, #f97316 12%, var(--tn-surface));
-  --tn-ninja-line: linear-gradient(90deg, #ff9a4a, #f0661f 55%, #c4420a);
   --tn-ink: #1d1f26;
 
   --tn-on-mark: var(--ds-text-inverse, #ffffff);
@@ -151,13 +150,10 @@ kbd { font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var
 /* ---------------------------------------------------------------- cards and brand */
 .card { position: relative; border: 1px solid var(--tn-border); border-radius: 8px; background: var(--tn-raised); }
 .hero { overflow: hidden; }
-/* The headband: a slim band in the icon's orange across the top of TestNinja's main card. */
-.hero::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--tn-ninja-line); }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; }
 .brand img { border-radius: 5px; }
 .brand-name { font-weight: 700; color: var(--tn-text); }
-.brand-sub { color: var(--tn-subtlest); }
-.brand-sub::before { content: '·'; margin-right: 8px; color: var(--ds-border-bold, #758195); }
+.brand-sub { margin-left: auto; color: var(--tn-subtlest); }
 
 .section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 2px; }
 .section-title h3 { font-size: 14px; line-height: 20px; font-weight: 653; }
@@ -341,7 +337,9 @@ kbd { font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var
 .avatar { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 14px; font-weight: 700; color: #fff; }
 .account-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .account-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.account-sub { font-size: 12px; line-height: 16px; color: var(--tn-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-sub { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 2px; font-size: 12px; line-height: 16px; color: var(--tn-subtle); min-width: 0; }
+.account-sub > span { display: inline-flex; align-items: center; gap: 4px; }
+.account-sub svg { width: 12px; height: 12px; color: var(--tn-subtlest); }
 .account-status { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 16px; color: var(--tn-subtle); margin-top: 4px; }
 .account-status .mark { margin-top: 1px; }
 .account-status .rt, .account-status .rt p { display: inline; }
