@@ -1,6 +1,6 @@
 # TestNinja — build plan
 
-Draft 1 · 14 Dec 2026 · builds what [testninja-spec.md](testninja-spec.md) describes
+Draft 2 · 14 Dec 2026 (stack updated) · builds what [testninja-spec.md](testninja-spec.md) describes
 
 ## How the plan is ordered
 
@@ -33,10 +33,10 @@ Phases 0 to 4 together make a complete product that can be demonstrated. Everyth
                             │ jobs           │ storage
                             ▼                ▼
                  ┌────────────────────┐   ┌──────────────────────┐
-                 │ Runner (container)  │   │ Postgres + object     │
-                 │ Playwright browser, │   │ storage (recordings,  │
-                 │ Claude agent loop,  │   │ screenshots, logs)    │
-                 │ ffmpeg              │   └──────────────────────┘
+                 │ Runner (Cloud Run   │   │ Neon Postgres + GCS   │
+                 │ Job): ADK agent on  │   │ (recordings,          │
+                 │ Gemini; browser +   │   │ screenshots, logs)    │
+                 │ ffmpeg in Daytona   │   └──────────────────────┘
                  └────────────────────┘
 ```
 
@@ -48,14 +48,17 @@ Phases 0 to 4 together make a complete product that can be demonstrated. Everyth
 
 | Area | Choice | Why |
 |---|---|---|
-| Language | TypeScript everywhere | Forge, Playwright and the GitHub/Atlassian SDKs are all first-class in it; one set of shared types |
-| Repository | One monorepo, pnpm workspaces | Forge apps, backend, runner and shared code change together |
+| Language | Python for the backend and agent; TypeScript for the Forge apps | ADK's Python version has the A2A server and the LiteLLM connector; its TypeScript version has neither. Forge apps must be TypeScript |
+| Repository | One GitHub monorepo (`AdithyaVardhanReddyM/atlassian-forge-testninja`, private until submission): uv for Python, pnpm for the Forge apps | Forge apps, backend, runner and shared code change together |
 | Forge UI | Custom UI (React) for the results view and Confluence block; UI Kit for small panels and settings | The results view needs a video player and keyboard navigation; UI Kit is faster for simple screens |
-| Backend | Node.js with Fastify on Google Cloud Run | Scales to zero, simple container deploys |
-| Database | Postgres (Cloud SQL or Neon) | Runs, results, approvals and history are relational; JQL fields are synced from it |
-| Queue | Postgres-backed job queue (pg-boss) to start | One less service; swap for Cloud Tasks if needed |
-| Runner | Cloud Run Jobs, Playwright with Chromium, ffmpeg | Video recording is built into Playwright; jobs run up to hours |
-| AI | Claude through the Anthropic API with tool use, driving Playwright tools | The agent plans, acts and judges each criterion; a stronger model only for the judging step if needed |
+| Backend | Python with FastAPI on Google Cloud Run (project `testninjs`) | Scales to zero, simple container deploys, paid from GCP credits |
+| Database | Neon Postgres (project `steep-cherry-04161409`) | Runs, results, approvals and history are relational; JQL fields are synced from it; free tier, branch per pull request |
+| Queue | Postgres-backed job queue (Procrastinate) to start | One less service; swap for Cloud Tasks if needed |
+| Agent | Google ADK (Python) with the A2A server for `rovo:agentConnector` | The user's choice; native A2A |
+| Models | Gemini only. OpenRouter (through ADK's LiteLLM connector) while its credits last; Vertex AI on `testninjs` before submission. First pick `gemini-4-hydrogen` | One setting switches provider. The model plans, acts and judges each criterion |
+| Browser | Chromium in a Daytona sandbox per run, on a virtual screen; ffmpeg records the screen inside the sandbox; the agent drives it over CDP through a signed preview link | Keeps browser compute off GCP credits; the recording does not depend on the driving tool |
+| Browser actions | Vercel's `agent-browser` (accessibility snapshot with element references) as the first set of tools; Stagehand later for cached, replayable actions | Small, reliable tools for the model; cheap repeat runs later |
+| Runner | Cloud Run Jobs running the agent loop; the browser lives in Daytona | A stuck browser never affects the API; runs scale on their own |
 | Recordings | Google Cloud Storage with short-lived signed links | Never public; retention set per customer |
 | Secrets | Test account credentials encrypted with Cloud KMS, per tenant | Never stored in Forge storage, Confluence or logs |
 | Sample app | Small Next.js app on Vercel, linked to both a Bitbucket and a GitHub repository | Gives real preview deployments for development, tests and the demo |
@@ -68,8 +71,8 @@ testninja/
     forge-atlassian/      Jira + Confluence Forge app (manifest, resolvers, Custom UI, UI Kit)
     forge-bitbucket/      Bitbucket Forge app (PR events, merge check, PR UI)
   services/
-    backend/              API, webhooks, queue, tenants, approvals, A2A and MCP endpoints
-    runner/               browser agent, recording pipeline, evidence upload
+    backend/              Python: API, webhooks, queue, tenants, approvals, A2A and MCP endpoints
+    runner/               Python: ADK agent, Daytona browser sessions, recording, evidence upload
   packages/
     core/                 shared types and rules: run, criterion, result statuses, summary text
     parsers/              acceptance criteria parser, issue key finder, preview finder
@@ -101,7 +104,7 @@ Run states: queued, waiting for preview, running, finished, cancelled, outdated.
 - Bitbucket workspace; check which merge check behaviour is available on our plan.
 - GitHub organisation for the GitHub App and the sample repository.
 - Vercel project for the sample app with preview deployments on both repositories.
-- Google Cloud project, Anthropic API key, Postgres instance.
+- Google Cloud project `testninjs` (billing linked; Vertex AI, Cloud Run, Secret Manager, Artifact Registry, Cloud Build enabled), OpenRouter key, Daytona key, Neon Postgres. Keys live in `.env` locally and in Secret Manager in production.
 
 **Risk checks** — each is a throwaway test, written up in `docs/findings.md`:
 
@@ -113,11 +116,12 @@ Run states: queued, waiting for preview, running, finished, cancelled, outdated.
 | Vercel's Bitbucket integration posts a build status that carries the preview address | Automatic preview discovery on Bitbucket |
 | Custom UI can play a video from a signed external link in the Jira ticket view | Whether the recording plays inline or opens in a new tab |
 | Forge Realtime pushes updates into an open ticket | Live progress, or fall back to polling |
-| One Claude-driven browser run against the sample app, recorded end to end | Run time and cost per criterion |
+| Chromium in a Daytona sandbox, driven from Python over CDP, with ffmpeg recording the screen | Whether Daytona can host the browser and the recording |
+| One ADK agent on Gemini (OpenRouter) drives that browser through a short test and judges it | Run time and cost per criterion |
 
 **Scaffolding**
 - Monorepo with lint, type checks, unit tests and CI.
-- Backend deployed with a health endpoint; runner image builds and runs one Playwright script.
+- Backend deployed with a health endpoint; runner image builds and starts one Daytona browser session.
 - Both Forge apps deployed to the dev environment.
 - Sample app with three seeded tickets: one where the change passes, one with a visible bug, one blocked by a feature flag.
 

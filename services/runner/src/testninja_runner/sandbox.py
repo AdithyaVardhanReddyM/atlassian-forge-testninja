@@ -1,0 +1,79 @@
+"""Daytona sandboxes that host the browser for one test run.
+
+Each run gets a fresh sandbox booted from a prebuilt image that already has
+Chromium, agent-browser and ffmpeg. The agent drives the browser by running
+agent-browser commands inside the sandbox, so no browser port is ever exposed.
+"""
+
+from __future__ import annotations
+
+import shlex
+import time
+from dataclasses import dataclass, field
+
+from daytona import AsyncDaytona
+from daytona.v2.types import LifecyclePolicyOptions
+
+BROWSER_IMAGE = "testninja-browser-v1"
+
+# Run on a plain Debian sandbox to produce BROWSER_IMAGE.
+INSTALL_COMMANDS = (
+    ("set -o pipefail; apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
+     "apt-get install -y -qq nodejs npm ffmpeg fonts-noto-color-emoji >/dev/null"),
+    "set -o pipefail; npm install -g agent-browser 2>&1 | tail -2 && agent-browser --version",
+    "set -o pipefail; agent-browser install --with-deps 2>&1 | tail -2",
+)
+
+# A run that is forgotten or crashes deletes itself.
+RUN_LIFECYCLE = LifecyclePolicyOptions(
+    timeout_seconds=45 * 60, on_timeout="delete",
+    idle_expiry_seconds=10 * 60, on_idle_timeout="delete",
+)
+
+
+class SandboxCommandError(RuntimeError):
+    def __init__(self, command: str, exit_code: int | None, output: str):
+        super().__init__(f"exit {exit_code}: {command}\n{output[-2000:]}")
+        self.command, self.exit_code, self.output = command, exit_code, output
+
+
+@dataclass
+class BrowserSandbox:
+    """One sandbox with a browser session, plus a log of every command run."""
+
+    sandbox: object
+    log: list[dict] = field(default_factory=list)
+
+    async def sh(self, command: str, timeout: float = 120, check: bool = True) -> str:
+        started = time.monotonic()
+        res = await self.sandbox.exec(command, timeout=timeout, execution_timeout=timeout)
+        output = (res.output or "").strip()
+        code = getattr(res, "exit_code", None)
+        self.log.append({"command": command, "exit_code": code,
+                         "seconds": round(time.monotonic() - started, 2)})
+        if check and code not in (0, None):
+            raise SandboxCommandError(command, code, output)
+        return output
+
+    async def browser(self, *args: str, timeout: float = 120, check: bool = True) -> str:
+        """Run one agent-browser command, e.g. await browser("click", "@e3")."""
+        return await self.sh("agent-browser " + " ".join(shlex.quote(a) for a in args),
+                       timeout=timeout, check=check)
+
+    async def download(self, remote_path: str, local_path: str) -> None:
+        await self.sandbox.fs.download_file(remote_path, local_path)
+
+    async def delete(self) -> None:
+        await self.sandbox.delete()
+
+
+async def open_browser_sandbox(client: AsyncDaytona | None = None, *,
+                               run_id: str = "adhoc") -> BrowserSandbox:
+    client = client or AsyncDaytona()
+    sbx = await client.v2.create(
+        BROWSER_IMAGE,
+        name=f"testninja-run-{run_id}-{int(time.time())}",
+        labels={"app": "testninja", "run": run_id},
+        lifecycle_policy=RUN_LIFECYCLE,
+    )
+    return BrowserSandbox(sbx)

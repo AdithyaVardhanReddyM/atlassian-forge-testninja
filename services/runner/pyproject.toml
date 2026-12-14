@@ -1,0 +1,19 @@
+[project]
+name = "testninja-runner"
+version = "0.1.0"
+description = "TestNinja runner: ADK agent, Daytona browser sessions, recording"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "daytona",
+  "google-adk",
+  "litellm",
+  "python-dotenv",
+  "httpx",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testninja_runner"]

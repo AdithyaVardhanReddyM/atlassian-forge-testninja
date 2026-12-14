@@ -1,0 +1,15 @@
+[project]
+name = "testninja"
+version = "0.1.0"
+description = "TestNinja monorepo root (Python workspace)"
+requires-python = ">=3.12,<3.13"
+
+[tool.uv.workspace]
+members = ["services/*"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
