@@ -7,6 +7,16 @@ modules:
       title: TestNinja
       # App icon, served from the 'icon' resource below (source: assets/icon/build_icon.py).
       icon: resource:icon;testninja-icon.svg
+  jira:issueContext:
+    # On every work item, in the details column, collapsed by default: the one-line status
+    # opens into the full results view. No one has to add it to a ticket first.
+    - key: testninja-context
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      title: TestNinja
+      label: TestNinja
+      icon: resource:icon;testninja-icon.svg
   jira:adminPage:
     # Site admins manage saved test accounts here (Jira settings > Apps > TestNinja).
     - key: testninja-settings

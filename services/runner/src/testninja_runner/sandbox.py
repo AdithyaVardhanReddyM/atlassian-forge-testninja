@@ -7,6 +7,7 @@ agent-browser commands inside the sandbox, so no browser port is ever exposed.
 
 from __future__ import annotations
 
+import asyncio
 import shlex
 import time
 from dataclasses import dataclass, field
@@ -43,6 +44,9 @@ class BrowserSandbox:
 
     sandbox: object
     log: list[dict] = field(default_factory=list)
+    # The model may ask for several actions in one turn, and ADK runs those tool calls
+    # concurrently. A browser is one user: actions must happen one after another, in order.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def sh(self, command: str, timeout: float = 120, check: bool = True,
                  log_as: str | None = None) -> str:
@@ -62,8 +66,9 @@ class BrowserSandbox:
                       log_as: list[str] | None = None) -> str:
         """Run one agent-browser command, e.g. await browser("click", "@e3")."""
         quoted = lambda parts: "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
-        return await self.sh(quoted(args), timeout=timeout, check=check,
-                             log_as=quoted(log_as) if log_as else None)
+        async with self.lock:
+            return await self.sh(quoted(args), timeout=timeout, check=check,
+                                 log_as=quoted(log_as) if log_as else None)
 
     async def start_recording(self, path: str = "/tmp/run.webm") -> None:
         """Record the active page with a visible animated cursor, plus a contact sheet
