@@ -45,7 +45,7 @@ Script: `spikes/cursor_gestures.py` (no model calls).
   (a case many tools fail); page and horizontal scroll worked. 14 s for the whole check.
 - The agent now has `hover`, `drag`, `double_click`, `scroll` and `select_option` tools.
 
-## Forge Remote from Jira to the Cloud Run backend — deployed, waiting on first panel view
+## Forge Remote from Jira to the Cloud Run backend — deployed, panel blocked by local DNS
 
 - Forge app `TestNinja`, id `96424488-2630-4fe7-8071-39121ca49ec1`, Developer Space "TestNinja".
   Installed (development) on opensoftware.atlassian.net. Forge CLI stays on 14.2.0: 16.x needs
@@ -66,3 +66,11 @@ Script: `spikes/cursor_gestures.py` (no model calls).
 - Endpoint module keys are limited to 23 characters (`^[a-zA-Z0-9_-]+$`); `forge lint` does
   not catch a longer one. Our first key (26 characters) left the panel on Jira's loading
   skeleton with no request reaching the backend. Renamed to `testninja-remote`.
+- The panel still stayed on the skeleton after the rename. Cause: the home router's DNS
+  (192.168.29.1) also answers REFUSED for the Forge app CDN hosts
+  (`<random>.cdn.prod.atlassian-dev.net`), so the hidden UI Kit frame never loads and Jira waits
+  forever. Public DNS (1.1.1.1) resolves them. Fix on this Mac: public DNS for the Mac, or
+  Chrome's Secure DNS. Before blaming app code for a stuck Forge panel, run
+  `dig <frame host>` against the local resolver.
+- Moved `@forge/react` and `@forge/bridge` off the template's `-next` prereleases to the stable
+  12.6.1 and 7.5.0.

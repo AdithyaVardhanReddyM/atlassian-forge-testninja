@@ -12,8 +12,8 @@
     "eslint-plugin-react-hooks": "^4.6.0"
   },
   "dependencies": {
-    "@forge/bridge": "7.5.0-next.7",
-    "@forge/react": "12.6.1-next.2",
+    "@forge/bridge": "7.5.0",
+    "@forge/react": "12.6.1",
     "react": "^18.2.0"
   }
 }
