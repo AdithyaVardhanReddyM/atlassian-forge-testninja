@@ -299,7 +299,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       <div className={`card hero state-${verdict.tone}`}>
         <Brand>{runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}</Brand>
         <div className="hero-main">
-          <ScoreRing results={run.results} current={current} label={active ? `${done}/${total}` : `${passed}/${total}`} sub={active ? 'checked' : 'passed'} onPick={jump} />
+          <ScoreRing results={run.results} current={current} value={active ? done : passed} total={total} onPick={jump} />
           <div className="hero-text">
             <div className="hero-title">
               {active && <span className="spinner small" aria-hidden="true" />}
@@ -368,13 +368,15 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
 }
 
 // A ring with one arc per criterion, coloured by result: the whole run at a glance.
-function ScoreRing({ results, current, label, sub, onPick }) {
-  const size = 72;
-  const r = 30;
+function ScoreRing({ results, current, value, total, onPick }) {
+  const size = 96;
+  const stroke = 8;
+  const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const n = Math.max(results.length, 1);
-  const gap = n > 1 ? 3 : 0;
-  const seg = c / n - gap;
+  // Round caps reach half a stroke past each end, so the visible gap is the gap plus one stroke.
+  const gap = n > 1 ? stroke + 5 : 0;
+  const seg = Math.max(0.5, c / n - gap);
   return (
     <div className="ring" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
@@ -382,8 +384,8 @@ function ScoreRing({ results, current, label, sub, onPick }) {
           {results.map((res, i) => {
             const tone = res.status === 'pending' ? (res.position === current ? 'active' : 'empty') : STATUS[res.status]?.tone;
             return (
-              <circle key={res.position} className={`arc tone-${tone}`} cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth="7"
-                strokeDasharray={`${seg} ${c - seg}`} strokeDashoffset={-(i * (seg + gap))} strokeLinecap="butt"
+              <circle key={res.position} className={`arc tone-${tone}`} cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
+                strokeDasharray={`${seg} ${c - seg}`} strokeDashoffset={-(i * (c / n)) - gap / 2} strokeLinecap="round"
                 onClick={() => onPick(res)} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}>
                 <title>{`${res.position}. ${STATUS[res.status]?.label}`}</title>
               </circle>
@@ -391,7 +393,7 @@ function ScoreRing({ results, current, label, sub, onPick }) {
           })}
         </g>
       </svg>
-      <div className="ring-label"><strong>{label}</strong><span>{sub}</span></div>
+      <div className="ring-label"><strong>{value}</strong><span>/{total}</span></div>
     </div>
   );
 }
@@ -400,7 +402,8 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
   const video = useRef(null);
   const [t, setT] = useState(0);
   const duration = ev.recordingSeconds || 0;
-  const chapters = useMemo(() => results.filter((r) => r.startedAt != null && r.judgedAt != null), [results]);
+  const chapters = useMemo(() => results.filter((r) => r.startedAt != null && r.judgedAt != null)
+    .sort((a, b) => a.startedAt - b.startedAt), [results]);
   const firstProblem = chapters.find((r) => r.status === 'failed' || r.status === 'could_not_verify');
   const onScreen = chapters.find((c) => t >= c.startedAt && t <= c.judgedAt + 0.5);
 
@@ -437,29 +440,27 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
           onTimeUpdate={tick} onPlay={tick} onPause={() => onPlaying(null)}
           onLoadedMetadata={() => { if (firstProblem && video.current) { video.current.currentTime = firstProblem.startedAt; setT(firstProblem.startedAt); } }} />
       </div>
-      <div className="player-bar">
-        <div className="now">
-          {onScreen ? (
-            <>
-              <span className={`badge-num tone-${STATUS[onScreen.status]?.tone}`}>{onScreen.position}</span>
-              <span className="now-text"><RichText text={onScreen.criterion} /></span>
-              <span className={`pill ${STATUS[onScreen.status]?.tone}`}>{STATUS[onScreen.status]?.label}</span>
-            </>
-          ) : <span className="help">Recording, {clock(duration)}. Press N or P to step through criteria.</span>}
-        </div>
-        {duration > 0 && chapters.length > 0 && (
-          <div className="strip" aria-label="Chapters">
+      {duration > 0 && chapters.length > 0 && (
+        <div className="player-bar">
+          <div className="track" aria-hidden="true">
             {chapters.map((c) => (
-              <button key={c.position} className={`strip-seg tone-${STATUS[c.status]?.tone} ${onScreen?.position === c.position ? 'on' : ''}`}
-                style={{ left: `${(100 * c.startedAt) / duration}%`, width: `calc(${Math.max(2, (100 * (c.judgedAt - c.startedAt)) / duration)}% - 3px)` }}
-                title={`${c.position}. ${STATUS[c.status]?.label}, from ${clock(c.startedAt)}`} aria-label={`Play criterion ${c.position}`} onClick={() => onPick(c)}>
-                <span>{c.position}</span>
+              <span key={c.position} className={`track-seg tone-${STATUS[c.status]?.tone}`}
+                style={{ left: `${(100 * c.startedAt) / duration}%`, width: `${Math.max(0.8, (100 * (c.judgedAt - c.startedAt)) / duration)}%` }} />
+            ))}
+            <span className="track-head" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
+          </div>
+          <div className="chapters" aria-label="Chapters">
+            {chapters.map((c) => (
+              <button key={c.position} className={`chapter ${onScreen?.position === c.position ? 'on' : ''}`}
+                title={`Criterion ${c.position}: ${c.criterion}`} onClick={() => onPick(c)}>
+                <StatusMark tone={STATUS[c.status]?.tone} size={14} />
+                <span className="chapter-name">Criterion {c.position}</span>
+                <span className="chapter-time">{clock(c.startedAt)}</span>
               </button>
             ))}
-            <span className="playhead" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </figure>
   );
 });
