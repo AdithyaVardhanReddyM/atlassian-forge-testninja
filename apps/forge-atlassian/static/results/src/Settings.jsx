@@ -6,7 +6,7 @@
 // Sample project: one click adds the Ninja Tasks demo account and three seeded tickets.
 import React, { useCallback, useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
-import { checkAccount, deleteAccount, listAccounts, listProjects, loadSample, saveAccount } from './api.js';
+import { checkAccount, deleteAccount, linkWorkspace, listAccounts, listProjects, listWorkspaces, loadSample, saveAccount } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
 import { Message, StatusMark } from './App.jsx';
 import * as I from './icons.jsx';
@@ -115,6 +115,8 @@ export default function Settings() {
           )}
         </div>
       </section>
+
+      <Bitbucket />
 
       <SampleProject onLoaded={setAccounts} />
     </div>
@@ -227,6 +229,58 @@ function SampleProject({ onLoaded }) {
           </ul>
         )}
         {state.phase === 'error' && <div style={{ marginTop: 12 }}><Message tone="danger" title="Could not add the sample">{state.error}</Message></div>}
+      </div>
+    </section>
+  );
+}
+
+// Bitbucket workspaces where the TestNinja for Bitbucket app is installed. Linking one sends its
+// pull requests to this Jira site: tested against their previews, approved on the work item,
+// and gated by the TestNinja merge check.
+function Bitbucket() {
+  const [workspaces, setWorkspaces] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    listWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch((e) => setError(e.message));
+  }, []);
+  const toggle = async (w) => {
+    setBusy(true);
+    try { setWorkspaces((await linkWorkspace(w.installationId, !w.linked)).workspaces); setError(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <section className="section">
+      <div className="section-head">
+        <div>
+          <h2>Bitbucket</h2>
+          <p>Test every pull request automatically and block merges until the current commit is approved here.</p>
+        </div>
+      </div>
+      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+      <div className="box">
+        {workspaces === null && !error && <div className="empty-box"><span className="spinner" /></div>}
+        {workspaces?.length === 0 && (
+          <div className="empty-box">
+            <p>No Bitbucket workspace has installed TestNinja for Bitbucket yet.</p>
+            <p className="help" style={{ marginTop: 6 }}>Install it on your workspace, then come back here to connect it. Turn on custom merge checks in the workspace settings to block merges.</p>
+          </div>
+        )}
+        {workspaces?.length > 0 && (
+          <ul className="rows">
+            {workspaces.map((w) => (
+              <li key={w.installationId} className="workspace">
+                <div className="workspace-icon" aria-hidden="true"><I.Branch /></div>
+                <div className="account-main">
+                  <div className="account-title">{w.name}{w.linked && <span className="lozenge">Connected</span>}</div>
+                  <div className="account-sub"><span>Last event {ago(w.lastSeenAt)}</span></div>
+                </div>
+                <button className={`button ${w.linked ? '' : 'primary'}`} disabled={busy} onClick={() => toggle(w)}>
+                  {w.linked ? 'Disconnect' : 'Connect'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </section>
   );

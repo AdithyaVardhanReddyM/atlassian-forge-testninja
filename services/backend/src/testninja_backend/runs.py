@@ -44,7 +44,11 @@ async def upsert_installation(ctx: ForgeContext) -> None:
 
 
 async def read_ticket(ctx: ForgeContext, tokens: ForgeTokens, issue_key: str) -> dict:
-    issue = await JiraClient(ctx.cloud_id, tokens.system or tokens.user).issue(issue_key)
+    return await read_ticket_with(ctx.cloud_id, tokens.system or tokens.user, issue_key)
+
+
+async def read_ticket_with(cloud_id: str, token: str, issue_key: str) -> dict:
+    issue = await JiraClient(cloud_id, token).issue(issue_key)
     fields = issue.get("fields") or {}
     parsed = parse_description(fields.get("description"))
     return {"id": issue.get("id"), "key": issue.get("key", issue_key),
@@ -103,6 +107,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "trigger": run["trigger"], "triggeredBy": run["triggered_by"],
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
+        "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
         "testAccountId": str(run["test_account_id"]) if run.get("test_account_id") else None,
         "testAccount": run.get("account_label"),
         "error": run["error"],
@@ -142,7 +147,8 @@ async def issue_state(body: IssueRequest,
                       ctx: Annotated[ForgeContext, Depends(forge_context)],
                       tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
     """Everything the ticket panel shows: what would be tested, the latest run, history."""
-    await upsert_installation(ctx)
+    from .pullrequests import remember
+    await remember(ctx, tokens)
     ticket = await read_ticket(ctx, tokens, body.issueKey)
     async with db.pool.connection() as conn:
         await expire_stale_runs(conn)
@@ -157,10 +163,14 @@ async def issue_state(body: IssueRequest,
     for h in history:
         h.pop("results", None)
     from .accounts import list_accounts
+    from .pullrequests import prs_for_issue
+    async with db.pool.connection() as conn:
+        pull_requests = await prs_for_issue(conn, ctx.installation_id, body.issueKey)
     accounts = [{"id": a["id"], "label": a["label"], "username": a["username"],
                  "isDefault": a["isDefault"], "lastLoginOkAt": a["lastLoginOkAt"]}
                 for a in await list_accounts(ctx.installation_id)]
     return {"ticket": ticket, "latestRun": latest, "history": history, "accounts": accounts,
+            "pullRequests": pull_requests,
             "site": ctx.site_url, "accountId": ctx.account_id}
 
 
@@ -200,9 +210,21 @@ async def start_run(body: StartRunRequest,
             previous = await load_run(conn, str(prev[0]), ctx.installation_id,
                                       with_links=False) if prev else None
 
+    # A run on a ticket with an open pull request tests that PR's preview and commit.
+    pr_link = None
+    async with db.pool.connection() as conn:
+        cur = await conn.execute(
+            """select id, preview_url, repo_full_name, pr_number, head_commit from pull_requests
+               where jira_installation = %s and issue_key = %s and state = 'open'
+                 and preview_url is not null order by updated_at desc limit 1""",
+            (ctx.installation_id, body.issueKey))
+        row = await cur.fetchone()
+    if row and not body.previewUrl:
+        pr_link = {"id": str(row[0]), "host": "bitbucket", "repo": row[2], "number": row[3],
+                   "commit": row[4], "preview": row[1]}
     criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
-    preview = (body.previewUrl or (previous or {}).get("previewUrl")
-               or ticket["previewUrl"] or "").strip()
+    preview = (body.previewUrl or (pr_link or {}).get("preview")
+               or (previous or {}).get("previewUrl") or ticket["previewUrl"] or "").strip()
     if body.mode == "rerun_failed" and previous:
         criteria = [r["criterion"] for r in previous["results"]
                     if r["status"] in ("failed", "could_not_verify", "pending")]
@@ -233,34 +255,52 @@ async def start_run(body: StartRunRequest,
             account_id = previous["testAccountId"]
         else:
             account_id = await default_account_id(conn, ctx.installation_id)
-        async with conn.transaction():
-            run_id = (await (await conn.execute(
-                """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
-                                     triggered_by, steering, viewport, test_account_id,
-                                     ticket_summary, ticket_context)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
-                (ctx.installation_id, body.issueKey, ticket["id"], preview, body.mode,
-                 ctx.account_id, body.steering, body.viewport, account_id,
-                 ticket.get("summary"), ticket.get("context")))).fetchone())[0]
-            for i, c in enumerate(criteria, 1):
-                await conn.execute(
-                    """insert into criterion_results (run_id, position, criterion)
-                       values (%s, %s, %s)""", (run_id, i, c))
-            await conn.execute(
-                "insert into run_evidence (run_id, not_tested) values (%s, %s)",
-                (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
-                                     for o in ticket["outOfScope"]])))
-        try:
-            execution = await launcher.launch(str(run_id))
-            await conn.execute("update runs set job_execution = %s where id = %s",
-                               (execution, run_id))
-        except Exception as err:
-            log.exception("launch failed")
-            await conn.execute(
-                """update runs set state = 'error', finished_at = now(), error = %s
-                   where id = %s""", (f"The test runner could not start: {err}", run_id))
+        run_id = await insert_and_launch(
+            conn, installation_id=ctx.installation_id, issue_key=body.issueKey, ticket=ticket,
+            preview=preview, criteria=criteria, trigger=body.mode, triggered_by=ctx.account_id,
+            steering=body.steering, viewport=body.viewport, account_id=account_id, pr=pr_link)
         return {"alreadyRunning": False,
                 "run": await load_run(conn, str(run_id), ctx.installation_id)}
+
+
+async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticket: dict,
+                            preview: str, criteria: list[str], trigger: str,
+                            triggered_by: str | None, steering: str | None = None,
+                            viewport: str = "desktop", account_id: str | None = None,
+                            pr: dict | None = None) -> str:
+    """Create a run with one pending result per criterion, then start its runner.
+    `pr` links the run to a pull request: {id, host, repo, number, commit}."""
+    pr = pr or {}
+    async with conn.transaction():
+        run_id = (await (await conn.execute(
+            """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
+                                 triggered_by, steering, viewport, test_account_id,
+                                 ticket_summary, ticket_context, host, repository,
+                                 pull_request, commit_sha, pull_request_id)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               returning id""",
+            (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
+             steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
+             pr.get("host"), pr.get("repo"), str(pr["number"]) if pr.get("number") else None,
+             pr.get("commit"), pr.get("id")))).fetchone())[0]
+        for i, c in enumerate(criteria, 1):
+            await conn.execute(
+                """insert into criterion_results (run_id, position, criterion)
+                   values (%s, %s, %s)""", (run_id, i, c))
+        await conn.execute(
+            "insert into run_evidence (run_id, not_tested) values (%s, %s)",
+            (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
+                                 for o in ticket.get("outOfScope", [])])))
+    try:
+        execution = await launcher.launch(str(run_id))
+        await conn.execute("update runs set job_execution = %s where id = %s",
+                           (execution, run_id))
+    except Exception as err:
+        log.exception("launch failed")
+        await conn.execute(
+            """update runs set state = 'error', finished_at = now(), error = %s
+               where id = %s""", (f"The test runner could not start: {err}", run_id))
+    return str(run_id)
 
 
 class RunRef(BaseModel):
@@ -428,4 +468,7 @@ async def runner_event(event: RunnerEvent,
                      u.get("modelCalls", 0), u.get("tokensIn", 0), u.get("tokensOut", 0),
                      u.get("costUsd", 0), u.get("browserActions", 0), run_id))
                 await record_login_check(conn, run_id)
+    if event.type in ("finished", "error"):
+        from .pullrequests import in_background, on_run_finished
+        in_background(on_run_finished(run_id))
     return {"ok": True}

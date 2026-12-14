@@ -1,0 +1,7 @@
+{
+  "name": "testninja-bitbucket",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TestNinja for Bitbucket: pull request events and merge check, backed by Forge Remote",
+  "license": "UNLICENSED"
+}

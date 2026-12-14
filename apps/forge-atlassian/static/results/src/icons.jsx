@@ -42,4 +42,11 @@ export const Stop = (p) => <svg {...svg(p)}><rect x="4" y="4" width="8" height="
 export const Sliders = (p) => <svg {...svg(p)}><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" {...stroke} /><circle cx="10" cy="4.5" r="1.5" {...stroke} /><circle cx="6" cy="11.5" r="1.5" {...stroke} /></svg>;
 export const Refresh = (p) => <svg {...svg(p)}><path d="M13 8a5 5 0 11-1.46-3.54M13.25 2.5v2.75H10.5" {...stroke} /></svg>;
 export const Terminal = (p) => <svg {...svg(p)}><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" {...stroke} /><path d="M4.75 6.25L6.75 8l-2 1.75M8.5 10h2.75" {...stroke} /></svg>;
-export const Network = (p) => <svg {...svg(p)}><path d="M8 1.75v4.5M8 6.25L3.5 10M8 6.25L12.5 10" {...stroke} /><circle cx="8" cy="2.5" r="1" fill="currentColor" /><rect x="1.75" y="10" width="3.5" height="3.5" rx=".75" {...stroke} /><rect x="10.75" y="10" width="3.5" height="3.5" rx=".75" {...stroke} /></svg>;
+// Requests: one arrow out, one arrow back.
+export const Network = (p) => <svg {...svg(p)}><path d="M5 13.5v-11M2.5 5L5 2.5 7.5 5M11 2.5v11M8.5 11l2.5 2.5 2.5-2.5" {...stroke} /></svg>;
+export const Branch = (p) => <svg {...svg(p)}><path d="M4 2v8.1" {...stroke} /><circle cx="12" cy="4" r="1.9" {...stroke} /><circle cx="4" cy="12" r="1.9" {...stroke} /><path d="M12 5.9a6 6 0 01-6 6.1" {...stroke} /></svg>;
+export const Commit = (p) => <svg {...svg(p)}><circle cx="8" cy="8" r="2.5" {...stroke} /><path d="M1.75 8h3.75M10.5 8h3.75" {...stroke} /></svg>;
+// Git pull request: the source branch line, and the change flowing back into the target.
+export const PullRequest = (p) => <svg {...svg(p)}><circle cx="4" cy="3.75" r="1.9" {...stroke} /><circle cx="12" cy="12.25" r="1.9" {...stroke} /><path d="M4 5.65v8.6" {...stroke} /><path d="M12 10.35V5.75a1.75 1.75 0 00-1.75-1.75H7.5" {...stroke} /><path d="M9.25 2.25L7.5 4l1.75 1.75" {...stroke} /></svg>;
+export const Shield = (p) => <svg {...svg(p)}><path d="M8 1.75l5 2v4c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5v-4z" {...stroke} /><path d="M5.75 8l1.6 1.6 3-3.2" {...stroke} /></svg>;
+export const Check = (p) => <svg {...svg(p)}><path d="M3.5 8.5l3 3 6-7" {...stroke} strokeWidth="1.8" /></svg>;

@@ -17,13 +17,14 @@ from pydantic import BaseModel
 
 from . import db
 from .accounts import router as accounts_router
+from .pullrequests import router as pr_router
 from .runs import router as runs_router
 from .sample import router as sample_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 @asynccontextmanager
@@ -40,6 +41,7 @@ app = FastAPI(title="TestNinja backend", version=VERSION, lifespan=lifespan)
 app.include_router(runs_router)
 app.include_router(accounts_router)
 app.include_router(sample_router)
+app.include_router(pr_router)
 
 
 @app.get("/health")

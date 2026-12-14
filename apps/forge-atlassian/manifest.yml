@@ -25,10 +25,23 @@ modules:
         endpoint: testninja-remote
       title: TestNinja
       icon: resource:icon;testninja-icon.svg
+  scheduledTrigger:
+    # Keeps a fresh Jira app token on the backend, so pull request events from Bitbucket
+    # can read the linked work item.
+    - key: testninja-token-refresh
+      endpoint: testninja-token-remote
+      interval: fiveMinute
   endpoint:
     # Keys are limited to 23 characters (see docs/findings.md).
     - key: testninja-remote
       remote: testninja-backend
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: testninja-token-remote
+      remote: testninja-backend
+      route:
+        path: /forge/token-refresh
       auth:
         appSystemToken:
           enabled: true

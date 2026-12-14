@@ -8,7 +8,7 @@
 // While a run is queued or running the view refreshes every 3 seconds.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { view, router } from '@forge/bridge';
-import { cancelRun, getIssueState, getRun, startRun } from './api.js';
+import { cancelRun, getIssueState, getRun, reviewPullRequest, startRun } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
 import * as I from './icons.jsx';
 
@@ -110,6 +110,10 @@ export default function App() {
 
   const shown = pinned || latest;
   const runs = [...(latest ? [latest] : []), ...(data.history || [])];
+  const pullRequests = (data.pullRequests || []).map((pr) => (
+    <PullRequestCard key={pr.id} pr={pr} me={data.accountId}
+      onReviewed={(prs) => setData((d) => ({ ...d, pullRequests: prs }))} />
+  ));
   return (
     <div className="tn">
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
@@ -120,8 +124,8 @@ export default function App() {
         </div>
       )}
       {shown
-        ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
-        : <Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} />}
+        ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests} />
+        : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} /></>}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
     </div>
   );
@@ -263,7 +267,7 @@ function Brand({ children }) {
   );
 }
 
-function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel }) {
+function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests }) {
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
   const verdict = verdictOf(run);
@@ -297,7 +301,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   return (
     <section className="run">
       <div className={`card hero state-${verdict.tone}`}>
-        <Brand>{runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}</Brand>
+        <Brand>{run.pullRequest ? `Pull request #${run.pullRequest}, run ${runNumber} of ${runCount}` : runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}</Brand>
         <div className="hero-main">
           <ScoreRing results={run.results} current={current} value={active ? done : passed} total={total} onPick={jump} />
           <div className="hero-text">
@@ -340,6 +344,9 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
         </div>
       </div>
 
+      {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
+      {pullRequests}
+
       {setup && isLatest && !active && (
         <Ready inline ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId}
           busy={busy} onClose={() => setSetup(false)} onRun={(p) => { setSetup(false); onRun(p); }} />
@@ -363,6 +370,107 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       </ol>
 
       {!active && <Evidence ev={ev} />}
+    </section>
+  );
+}
+
+// The pull request this work item is being built in: its merge status, and the review that
+// unlocks the merge check. Approvals belong to one commit; a new commit needs a new review.
+const PR_TONE = (pr) => (pr.mergeAllowed ? 'success'
+  : /Changes requested|did not finish/.test(pr.status) ? 'danger'
+    : /Awaiting approval/.test(pr.status) ? 'warning'
+      : /Testing|Queued/.test(pr.status) ? 'information' : 'neutral');
+
+function PullRequestCard({ pr, me, onReviewed }) {
+  const [mode, setMode] = useState(null); // 'approved' | 'changes_requested'
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const isAuthor = pr.authorAccountId && me && pr.authorAccountId === me;
+  const canReview = pr.state === 'open' && /Awaiting approval|Approved|Changes requested/.test(pr.status);
+  const tone = PR_TONE(pr);
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await reviewPullRequest(pr.id, mode, reason.trim() || undefined);
+      onReviewed(res.pullRequests);
+      setMode(null);
+      setReason('');
+      setError(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card pr">
+      <div className="pr-head">
+        <span className="pr-icon"><I.PullRequest /></span>
+        <div className="pr-title">
+          <a href={pr.url || '#'} onClick={(e) => pr.url && open(e, pr.url)}>
+            <span className="pr-number">#{pr.number}</span> {pr.title}
+          </a>
+          <div className="pr-meta">
+            <span><I.Branch /> {pr.branch}</span>
+            {pr.commit && <span className="mono"><I.Commit /> {pr.commit.slice(0, 7)}</span>}
+            <span>{pr.repo}</span>
+          </div>
+        </div>
+        <span className={`pill ${tone}`}>{pr.state === 'merged' ? 'Merged' : pr.state === 'declined' ? 'Declined' : pr.status}</span>
+      </div>
+
+      <div className="pr-gate">
+        <I.Shield className={`gate-icon tone-${tone}`} />
+        <div className="gate-text">
+          <strong>{pr.mergeAllowed ? 'Merge allowed' : 'Merge blocked'}</strong>
+          <span>{pr.mergeAllowed
+            ? 'The TestNinja merge check passes for this commit.'
+            : 'The TestNinja merge check passes once the current commit is approved here.'}</span>
+        </div>
+      </div>
+
+      {pr.approval && (
+        <div className={`review-note ${pr.approval.decision === 'approved' ? 'ok' : 'bad'}`}>
+          <StatusMark tone={pr.approval.decision === 'approved' ? 'success' : 'danger'} size={14} />
+          <span>
+            {pr.approval.decision === 'approved' ? 'Approved' : 'Changes requested'}
+            {pr.approval.accountId === me ? ' by you' : ''} {when(pr.approval.at)}
+            {pr.approval.reason && <>: <RichText text={pr.approval.reason} /></>}
+          </span>
+        </div>
+      )}
+
+      {canReview && !mode && (
+        <div className="pr-actions">
+          {isAuthor ? (
+            <span className="help">You opened this pull request, so someone else needs to review it.</span>
+          ) : (
+            <>
+              <button className="button primary" onClick={() => setMode('approved')}><I.Check /> Approve</button>
+              <button className="button" onClick={() => setMode('changes_requested')}>Request changes</button>
+            </>
+          )}
+        </div>
+      )}
+      {mode && (
+        <div className="review-form">
+          <label className="field">
+            <span className="label">{mode === 'approved' ? 'Note for the record' : 'What needs to change'}</span>
+            <textarea className="input" rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
+              placeholder={mode === 'approved' ? 'Required if any criterion did not pass' : 'For example: search must ignore case'} />
+          </label>
+          {error && <p className="form-error">{error}</p>}
+          <div className="pr-actions">
+            <button className={`button ${mode === 'approved' ? 'primary' : ''}`} disabled={busy} onClick={submit}>
+              {busy ? 'Saving…' : mode === 'approved' ? `Approve commit ${pr.commit?.slice(0, 7)}` : 'Request changes'}
+            </button>
+            <button className="button subtle" onClick={() => { setMode(null); setError(null); }}>Cancel</button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -567,7 +675,7 @@ function History({ runs, current, onOpen }) {
                   {['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'].flatMap((k) =>
                     Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className={`tone-${STATUS[k].tone}`} />))}
                 </span>
-                <span className={`history-verdict tone-${v.tone}`}>{v.label}</span>
+                <span className={`history-verdict tone-${v.tone}`}>{v.label}{r.outdated ? ' (outdated)' : ''}</span>
                 <span className="history-line">{r.statusLine}</span>
                 <span className="history-when">{when(r.createdAt)}</span>
               </button>

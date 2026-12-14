@@ -19,11 +19,25 @@ ISSUER = "forge/invocation-token"
 ALLOWED_ALGORITHMS = ["RS256", "RS384", "RS512", "ES256", "ES384", "PS256"]
 
 
-def app_ari() -> str:
-    app_id = os.environ.get("FORGE_APP_ID", "").strip()
-    if not app_id:
-        raise RuntimeError("FORGE_APP_ID is not set")
+def _ari(app_id: str) -> str:
     return app_id if app_id.startswith("ari:") else f"ari:cloud:ecosystem::app/{app_id}"
+
+
+def app_aris() -> dict[str, str]:
+    """ARIs of our Forge apps, by product. FORGE_APP_ID is the Jira and Confluence app;
+    FORGE_BITBUCKET_APP_ID is the Bitbucket app."""
+    jira = os.environ.get("FORGE_APP_ID", "").strip()
+    if not jira:
+        raise RuntimeError("FORGE_APP_ID is not set")
+    aris = {_ari(jira): "jira"}
+    bitbucket = os.environ.get("FORGE_BITBUCKET_APP_ID", "").strip()
+    if bitbucket:
+        aris[_ari(bitbucket)] = "bitbucket"
+    return aris
+
+
+def app_ari() -> str:
+    return _ari(os.environ["FORGE_APP_ID"].strip())
 
 
 @lru_cache(maxsize=1)
@@ -40,18 +54,23 @@ class ForgeContext:
     account_id: str | None
     module_key: str | None
     claims: dict
+    product: str = "jira"                 # which of our apps was invoked: jira or bitbucket
+    workspace_id: str | None = None       # Bitbucket workspace uuid, for the Bitbucket app
 
 
 def verify_fit(token: str) -> ForgeContext:
     signing_key = _jwks_client().get_signing_key_from_jwt(token)
+    aris = app_aris()
     claims = jwt.decode(
         token, signing_key.key, algorithms=ALLOWED_ALGORITHMS,
-        audience=app_ari(), issuer=ISSUER,
+        audience=list(aris), issuer=ISSUER,
         options={"require": ["exp", "iat", "aud", "iss"]},
     )
     app = claims.get("app") or {}
-    if app.get("id") and app["id"] != app_ari():
-        raise jwt.InvalidTokenError("app.id does not match this backend's app")
+    aud = claims.get("aud")
+    aud = aud[0] if isinstance(aud, list) else aud
+    if app.get("id") and app["id"] != aud:
+        raise jwt.InvalidTokenError("app.id does not match the token audience")
     installation_id = app.get("installationId") or (app.get("installation") or {}).get("id")
     if not installation_id:
         raise jwt.InvalidTokenError("token has no installation id")
@@ -66,6 +85,8 @@ def verify_fit(token: str) -> ForgeContext:
         account_id=account_id,
         module_key=(app.get("module") or {}).get("key"),
         claims=claims,
+        product=aris.get(aud, "jira"),
+        workspace_id=context.get("workspaceId") or (context.get("workspace") or {}).get("uuid"),
     )
 
 

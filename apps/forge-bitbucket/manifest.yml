@@ -1,0 +1,68 @@
+# TestNinja for Bitbucket: forwards pull request events to the TestNinja backend and asks it
+# whether a pull request may merge. All logic lives in the backend (Forge Remote).
+modules:
+  trigger:
+    - key: testninja-pr-events
+      endpoint: testninja-bb-events
+      events:
+        - avi:bitbucket:created:pullrequest
+        - avi:bitbucket:updated:pullrequest
+        - avi:bitbucket:fulfilled:pullrequest
+        - avi:bitbucket:rejected:pullrequest
+        - avi:bitbucket:created:pullrequest-comment
+        - avi:bitbucket:created:build-status
+        - avi:bitbucket:updated:build-status
+  scheduledTrigger:
+    # Keeps a fresh app token on the backend, so it can update PR comments after a run.
+    - key: testninja-token
+      endpoint: testninja-bb-token
+      interval: fiveMinute
+  bitbucket:mergeCheck:
+    - key: testninja-merge-check
+      name: TestNinja approval
+      description: Passes when the pull request's current commit is approved in Jira.
+      endpoint: testninja-bb-merge
+      triggers:
+        - on-code-pushed
+        - on-merge
+  endpoint:
+    # Keys are limited to 23 characters.
+    - key: testninja-bb-events
+      remote: testninja-backend
+      route:
+        path: /forge/bitbucket/events
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: testninja-bb-merge
+      remote: testninja-backend
+      route:
+        path: /forge/bitbucket/merge-check
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: testninja-bb-token
+      remote: testninja-backend
+      route:
+        path: /forge/token-refresh
+      auth:
+        appSystemToken:
+          enabled: true
+remotes:
+  - key: testninja-backend
+    baseUrl: https://testninja-backend-958932356400.us-east4.run.app
+    operations:
+      - compute
+      - storage
+    storage:
+      inScopeEUD: true
+permissions:
+  scopes:
+    - read:pullrequest:bitbucket
+    - write:pullrequest:bitbucket
+    - read:repository:bitbucket
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64

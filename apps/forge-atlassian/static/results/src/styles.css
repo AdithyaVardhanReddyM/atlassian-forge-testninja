@@ -80,8 +80,9 @@ svg { flex-shrink: 0; display: block; }
 .button.large { height: 36px; padding: 0 16px; }
 .button:disabled { cursor: not-allowed; background: var(--ds-background-disabled, #091e4208); color: var(--ds-text-disabled, #091e424f); box-shadow: none; }
 :is(.button, .link, .input, .segmented button, .criterion-row, .history-row, .tile, .chapter):focus-visible {
-  outline: 2px solid var(--tn-ninja); outline-offset: 2px;
+  outline: 2px solid var(--ds-border-focused, #388bff); outline-offset: 2px;
 }
+.tile:focus:not(:focus-visible), .chapter:focus:not(:focus-visible) { outline: none; }
 .link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--ds-link, #0c66e4); font-weight: 500; text-align: left; }
 .link:hover { text-decoration: underline; }
 .link.small { font-size: 12px; line-height: 16px; }
@@ -281,7 +282,7 @@ kbd { font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var
   border: 1px solid var(--tn-border); background: var(--tn-raised); text-align: left; transition: border-color .12s ease, background-color .12s ease;
 }
 .tile:hover { border-color: var(--ds-border-bold, #758195); }
-.tile.on { border-color: var(--tn-ninja); background: var(--tn-ninja-soft); }
+.tile.on { border-color: var(--ds-border-bold, #758195); background: var(--tn-sunken); }
 .tile-top { display: flex; align-items: center; justify-content: space-between; width: 100%; color: var(--tn-subtlest); }
 .tile-count { font-size: 20px; line-height: 24px; font-weight: 700; color: var(--tn-text); }
 .tile.clean .tile-count { color: var(--ds-text-success, #216e4e); }
@@ -367,3 +368,32 @@ kbd { font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var
   .sample { grid-template-columns: 1fr; }
   .sample-cards { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------- pull request */
+.pr { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.pr-head { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: start; }
+.pr-icon { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; background: var(--ds-background-neutral, #091e420f); color: var(--tn-subtle); }
+.pr-title { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pr-title > a { color: var(--tn-text); font-weight: 600; }
+.pr-number { color: var(--tn-subtlest); font-weight: 500; }
+.pr-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; line-height: 16px; color: var(--tn-subtle); }
+.pr-meta > span { display: inline-flex; align-items: center; gap: 4px; }
+.pr-meta svg { width: 12px; height: 12px; color: var(--tn-subtlest); }
+.pr-head .pill { margin-top: 2px; }
+.pr-gate { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; background: var(--tn-sunken); }
+.gate-icon { width: 18px; height: 18px; margin-top: 1px; }
+.gate-text { display: flex; flex-direction: column; gap: 2px; }
+.gate-text strong { font-weight: 653; }
+.gate-text span { font-size: 12px; line-height: 16px; color: var(--tn-subtle); }
+.review-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 18px; }
+.review-note .mark { margin-top: 2px; }
+.review-note .rt, .review-note .rt p { display: inline; }
+.pr-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.review-form { display: flex; flex-direction: column; gap: 10px; }
+.form-error { font-size: 12px; color: var(--ds-text-danger, #ae2e24); }
+@container (max-width: 380px) { .pr-head { grid-template-columns: 28px 1fr; } .pr-head .pill { grid-column: 2; justify-self: start; } }
+
+/* ---------------------------------------------------------------- bitbucket settings */
+.workspace { display: grid; grid-template-columns: 40px 1fr auto; gap: 14px; align-items: center; padding: 14px 16px; }
+.workspace-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: #0c66e4; color: #fff; }
+.workspace-icon svg { width: 20px; height: 20px; }

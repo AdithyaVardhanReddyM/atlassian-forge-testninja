@@ -57,6 +57,20 @@ const accounts = [
 export const mockAccounts = (checking = false) => ({ accounts: accounts.map((a, i) => ({ ...a, checking: checking && i === 0 })) });
 export const isSettingsMock = () => new URLSearchParams(window.location.search).get('mock') === 'settings';
 
+const pullRequests = [{
+  id: 'pr-1', host: 'bitbucket', repo: 'acme/ninja-tasks', number: 7, title: 'Make search ignore case',
+  branch: 'feature/kan-3-search', commit: 'abc123def4567890', state: 'open', draft: false,
+  previewUrl: 'https://ninja-tasks-git-kan-3.vercel.app', authorAccountId: 'acct-author',
+  status: 'Awaiting approval', mergeAllowed: false, currentRunId: 'run-2', approval: null,
+  url: 'https://bitbucket.org/acme/ninja-tasks/pull-requests/7',
+}];
+export const mockReview = (decision, reason) => ({ pullRequests: [{ ...pullRequests[0],
+  status: decision === 'approved' ? 'Approved for commit abc123d' : 'Changes requested on commit abc123d',
+  mergeAllowed: decision === 'approved', approval: { decision, reason, accountId: 'acct-me', at: new Date().toISOString() } }] });
+export const mockWorkspaces = (linked = false) => ({ workspaces: [
+  { installationId: 'bb-1', workspaceUuid: '{4f1c}', name: 'acme', linked, lastSeenAt: iso(3) },
+] });
+
 export function mockState() {
   const mode = new URLSearchParams(window.location.search).get('mock') || 'finished';
   if (mode === 'ready') return { ticket, latestRun: null, history: [], accounts: accounts.map(({ id, label, username, isDefault, lastLoginOkAt }) => ({ id, label, username, isDefault, lastLoginOkAt })) };
@@ -67,6 +81,6 @@ export function mockState() {
       results: results.map((r) => ({ ...r, status: 'could_not_verify', blocker: 'The preview redirects to `/login`. Add a **test account** in TestNinja settings so the agent can sign in.' })) };
     return { ticket, latestRun: blocked, history: [] };
   }
-  return { ticket, latestRun: finished, history: [older] };
+  return { ticket, latestRun: finished, history: [older], pullRequests, accountId: 'acct-me' };
 }
 export const mockRun = (id) => ({ run: { ...older, id } });

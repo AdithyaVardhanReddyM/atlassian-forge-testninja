@@ -34,3 +34,8 @@ export const deleteAccount = async (id) => (DEV ? (await mock).mockAccounts() : 
 export const checkAccount = async (id, previewUrl) => (DEV ? (await mock).mockAccounts(true) : call('/forge/settings/accounts/check', { id, previewUrl }));
 export const listProjects = async () => (DEV ? { projects: [{ key: 'KAN', name: 'First' }, { key: 'WEB', name: 'Website' }] } : call('/forge/settings/projects', {}));
 export const loadSample = async (projectKey) => (DEV ? { tickets: [{ key: 'KAN-2', summary: 'Add tasks with a priority', new: true }, { key: 'KAN-3', summary: 'Search tasks by title', new: true }, { key: 'KAN-4', summary: 'Bulk-archive completed tasks', new: true }], ...(await mock).mockAccounts() } : call('/forge/settings/sample/load', { projectKey }));
+
+// Pull requests: approve or request changes for the current commit; link Bitbucket workspaces.
+export const reviewPullRequest = async (pullRequestId, decision, reason) => (DEV ? (await mock).mockReview(decision, reason) : call('/forge/jira/review', { pullRequestId, decision, reason }));
+export const listWorkspaces = async () => (DEV ? (await mock).mockWorkspaces() : call('/forge/settings/bitbucket/list', {}));
+export const linkWorkspace = async (installationId, link) => (DEV ? (await mock).mockWorkspaces(true) : call('/forge/settings/bitbucket/link', { installationId, link }));
