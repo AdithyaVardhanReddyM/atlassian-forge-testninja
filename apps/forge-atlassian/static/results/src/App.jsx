@@ -1,11 +1,11 @@
 // TestNinja results view on a Jira work item (issue panel and issue context).
 //
-// Three states:
-//   Ready    - nothing run yet: the criteria TestNinja found, where and how it will test.
-//   Run      - a run in progress or finished: verdict, recording with chapters, one row per
-//              criterion with expected and observed, and the evidence the browser collected.
-//   History  - earlier runs, newest first.
-// While a run is queued or running, the view refreshes every 3 seconds.
+// Ready    - nothing run yet: the criteria TestNinja found and the run settings.
+// Run      - the result card (score ring, verdict, summary), the recording with a chapter strip
+//            and a "now playing" line, one card per criterion with expected and observed side by
+//            side, and evidence tiles for console errors, failed requests and what was not tested.
+// History  - earlier runs.
+// While a run is queued or running the view refreshes every 3 seconds.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { view, router } from '@forge/bridge';
 import { cancelRun, getIssueState, getRun, startRun } from './api.js';
@@ -22,9 +22,9 @@ const STATUS = {
   pending: { label: 'Waiting', tone: 'neutral' },
 };
 const SCREENS = [
-  { key: 'desktop', label: 'Desktop', size: '1440 × 900' },
-  { key: 'tablet', label: 'Tablet', size: '820 × 1180' },
-  { key: 'phone', label: 'Phone', size: '390 × 844' },
+  { key: 'desktop', label: 'Desktop', size: '1440 × 900', Icon: I.Desktop },
+  { key: 'tablet', label: 'Tablet', size: '820 × 1180', Icon: I.Tablet },
+  { key: 'phone', label: 'Phone', size: '390 × 844', Icon: I.Phone },
 ];
 
 const clock = (s) => {
@@ -120,7 +120,7 @@ export default function App() {
         </div>
       )}
       {shown
-        ? <Run key={shown.id} run={shown} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
+        ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
         : <Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} />}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
     </div>
@@ -133,6 +133,7 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
+  const [editPreview, setEditPreview] = useState(!ticket.previewUrl);
   const [screen, setScreen] = useState('desktop');
   const [notes, setNotes] = useState('');
   const fallback = (accounts.find((a) => a.isDefault) || accounts[0])?.id || 'none';
@@ -145,24 +146,30 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
   const canRun = criteria.length > 0 && previewOk && !busy;
 
   const source = {
-    section: 'From the Acceptance criteria section of the description.',
-    gwt: 'From the Given / When / Then scenarios in the description.',
-    all_lists: 'No Acceptance criteria heading was found, so these come from lists in the description. Check them before running.',
-    none: 'No acceptance criteria found. Add an Acceptance criteria heading with a list under it, or enter them below.',
+    section: 'From the Acceptance criteria section',
+    gwt: 'From the Given / When / Then scenarios',
+    all_lists: 'No Acceptance criteria heading, so these come from lists in the description. Check them first.',
+    none: 'No acceptance criteria found. Add an Acceptance criteria heading with a list, or write them here.',
   }[ticket.source];
   const warn = ticket.guessed || ticket.source === 'none';
 
   return (
-    <section className={inline ? 'setup inline' : 'setup'}>
-      <div className="setup-head">
-        <h2>{inline ? 'New run' : criteria.length ? `${criteria.length} ${criteria.length === 1 ? 'criterion' : 'criteria'} to test` : 'Nothing to test yet'}</h2>
-        {inline && onClose && <button className="link" onClick={onClose}>Cancel</button>}
+    <section className={inline ? 'card setup inline' : 'card setup hero'}>
+      {!inline && <Brand>Ready when you are</Brand>}
+      <div className="card-head">
+        <div>
+          {inline && <div className="eyebrow">New run</div>}
+          <h2>{criteria.length ? `${criteria.length} acceptance ${criteria.length === 1 ? 'criterion' : 'criteria'}` : 'No criteria yet'}</h2>
+        </div>
+        {inline && onClose
+          ? <button className="button subtle" onClick={onClose}>Cancel</button>
+          : <span className="pill neutral">Not tested</span>}
       </div>
-      {source && !inline && <p className={warn ? 'note warn' : 'note'}>{source}</p>}
+      {source && !inline && <p className={warn ? 'source warn' : 'source'}>{warn ? <I.WarnCircle className="mark tone-warning" width={14} height={14} /> : <I.CheckCircle className="mark tone-success" width={14} height={14} />}{source}</p>}
 
       {!editing && criteria.length > 0 && (
-        <ol className="plain-list">
-          {criteria.map((c, i) => <li key={i}><RichText text={c} /></li>)}
+        <ol className="numbered">
+          {criteria.map((c, i) => <li key={i}><span className="badge-num">{i + 1}</span><RichText text={c} /></li>)}
         </ol>
       )}
       {(editing || criteria.length === 0) && (
@@ -171,49 +178,59 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
       )}
       {criteria.length > 0 && (
         <button className="link small" onClick={() => setEditing(!editing)}>
-          {editing ? 'Use the criteria from the description' : 'Edit for this run'}
+          <I.Pencil /> {editing ? 'Use the criteria from the description' : 'Edit for this run'}
         </button>
       )}
-      {ticket.outOfScope?.length > 0 && !inline && <p className="note">Out of scope, not tested: {ticket.outOfScope.join('; ')}</p>}
+      {ticket.outOfScope?.length > 0 && !inline && (
+        <p className="source"><I.EyeOff width={14} height={14} />Out of scope: {ticket.outOfScope.join('; ')}</p>
+      )}
 
-      <div className="fields">
-        <label className="field">
-          <span className="label">Preview address</span>
-          <input className="input" value={preview} placeholder="https://your-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} />
-          {!ticket.previewUrl && !inline && <span className="help">Add a line such as “Preview: https://…” to the description to fill this in automatically.</span>}
-        </label>
-        <div className="field">
-          <span className="label">Screen</span>
+      <div className="settings-grid">
+        <div className="setting">
+          <span className="setting-label"><I.Globe /> Preview</span>
+          {editPreview ? (
+            <input className="input" value={preview} placeholder="https://your-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} autoFocus={!ticket.previewUrl && !inline} />
+          ) : (
+            <div className="setting-value">
+              <a href={preview} onClick={(e) => open(e, preview)} className="mono-url">{shortUrl(preview, 44)}</a>
+              <button className="button subtle square small" aria-label="Change preview address" title="Change" onClick={() => setEditPreview(true)}><I.Pencil /></button>
+            </div>
+          )}
+        </div>
+        <div className="setting">
+          <span className="setting-label"><I.Desktop /> Screen</span>
           <div className="segmented" role="radiogroup" aria-label="Screen size">
             {SCREENS.map((s) => (
-              <button key={s.key} role="radio" aria-checked={screen === s.key} className={screen === s.key ? 'on' : ''} title={s.size} onClick={() => setScreen(s.key)}>{s.label}</button>
+              <button key={s.key} role="radio" aria-checked={screen === s.key} className={screen === s.key ? 'on' : ''} title={s.size} onClick={() => setScreen(s.key)}>
+                <s.Icon /> {s.label}
+              </button>
             ))}
           </div>
         </div>
         {accounts.length > 0 && (
-          <label className="field">
-            <span className="label">Sign in as</span>
-            <select className="input" value={account} onChange={(e) => setAccount(e.target.value)}>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} ({a.username})</option>)}
+          <div className="setting">
+            <span className="setting-label"><I.Person /> Sign in</span>
+            <select className="input" value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Sign in as">
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} · {a.username}</option>)}
               <option value="none">Don’t sign in</option>
             </select>
-          </label>
+          </div>
         )}
-        <label className="field">
-          <span className="label">Instructions <span className="optional">(optional)</span></span>
-          <input className="input" value={notes} placeholder="For example: test as a signed-out visitor" onChange={(e) => setNotes(e.target.value)} />
-        </label>
+        <div className="setting">
+          <span className="setting-label"><I.Note /> Notes</span>
+          <input className="input" value={notes} placeholder="Optional, e.g. test as a signed-out visitor" onChange={(e) => setNotes(e.target.value)} aria-label="Instructions for the agent" />
+        </div>
       </div>
 
       <div className="setup-foot">
-        <button className="button primary" disabled={!canRun}
+        <button className="button primary large" disabled={!canRun}
           onClick={() => onRun({
             mode: 'run', previewUrl: preview.trim(), viewport: screen, steering: notes.trim() || undefined,
             criteria: editing ? criteria : undefined, testAccountId: accounts.length ? account : undefined,
           })}>
-          {busy ? 'Starting…' : 'Run test'}
+          {busy ? <><span className="spinner small light" /> Starting</> : <><I.Play /> Run test</>}
         </button>
-        <span className="help">Tests in a real browser and records the screen. Usually takes 1–3 minutes.</span>
+        <span className="help">Real browser, screen recorded. Usually 1–3 minutes.</span>
       </div>
     </section>
   );
@@ -221,26 +238,38 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 
 // ------------------------------------------------------------------ run
 
+// TestNinja's voice: short, confident verdicts a reviewer can read at a glance.
 export function verdictOf(run) {
-  if (run.state === 'queued') return { label: 'Queued', tone: 'information' };
-  if (run.state === 'running') return { label: 'Testing', tone: 'information' };
+  if (run.state === 'queued') return { label: 'Getting ready', tone: 'information' };
+  if (run.state === 'running') return { label: 'On it', tone: 'information' };
   if (run.state === 'error') return { label: 'Run failed', tone: 'danger' };
   if (run.state === 'cancelled') return { label: 'Stopped', tone: 'neutral' };
   const c = run.counts || {};
-  if (c.failed) return { label: 'Failed', tone: 'danger' };
-  if (c.could_not_verify) return { label: 'Incomplete', tone: 'warning' };
+  if (c.failed) return { label: 'Needs work', tone: 'danger' };
+  if (c.could_not_verify) return { label: 'Blocked', tone: 'warning' };
   const ok = (c.passed || 0) + (c.overridden || 0);
   const total = Object.values(c).reduce((a, b) => a + b, 0);
-  if (ok > 0 && ok === total) return { label: 'Passed', tone: 'success' };
+  if (ok > 0 && ok === total) return { label: 'All clear', tone: 'success' };
   return { label: 'Nothing tested', tone: 'neutral' };
 }
 
-function Run({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
+function Brand({ children }) {
+  return (
+    <div className="brand">
+      <img src="./ninja.png" alt="" width="20" height="20" />
+      <span className="brand-name">TestNinja</span>
+      {children && <span className="brand-sub">{children}</span>}
+    </div>
+  );
+}
+
+function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel }) {
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
   const verdict = verdictOf(run);
   const total = run.results.length;
   const done = total - run.counts.pending;
+  const passed = run.counts.passed + run.counts.overridden;
   const problems = run.counts.failed + run.counts.could_not_verify;
   const [setup, setSetup] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -257,6 +286,7 @@ function Run({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
   const elapsed = active ? secondsBetween(run.startedAt || run.createdAt, new Date(now).toISOString())
     : secondsBetween(run.startedAt || run.createdAt, run.finishedAt);
   const current = active ? run.results.find((r) => r.status === 'pending')?.position : null;
+  const screen = SCREENS.find((s) => s.key === run.viewport) || SCREENS[0];
 
   const jump = (r) => {
     setFocus(r.position);
@@ -264,44 +294,51 @@ function Run({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
     rows.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
-  const meta = [
-    SCREENS.find((s) => s.key === run.viewport)?.label || run.viewport,
-    run.previewUrl && <a key="u" href={run.previewUrl} onClick={(e) => open(e, run.previewUrl)}>{shortUrl(run.previewUrl, 32)}</a>,
-    run.testAccount && `Signed in as ${run.testAccount}`,
-    when(run.createdAt),
-    elapsed != null && clock(elapsed),
-    run.costUsd > 0 && `$${run.costUsd.toFixed(2)}`,
-    run.commit && <span key="c" className="mono">{run.commit.slice(0, 7)}</span>,
-  ].filter(Boolean);
-
   return (
     <section className="run">
-      <header className="run-head">
-        <div className="verdict">
-          <StatusMark tone={verdict.tone} spinning={active} size={20} />
-          <div className="verdict-text">
-            <span className={`verdict-label tone-${verdict.tone}`}>{verdict.label}</span>
-            {active && <span className="verdict-count">{done} of {total} checked</span>}
+      <div className={`card hero state-${verdict.tone}`}>
+        <Brand>{runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}</Brand>
+        <div className="hero-main">
+          <ScoreRing results={run.results} current={current} label={active ? `${done}/${total}` : `${passed}/${total}`} sub={active ? 'checked' : 'passed'} onPick={jump} />
+          <div className="hero-text">
+            <div className="hero-title">
+              {active && <span className="spinner small" aria-hidden="true" />}
+              <span className={`tone-${verdict.tone}`}>{verdict.label}</span>
+            </div>
+            <div className="hero-summary">
+              {active
+                ? (current ? <>Checking criterion {current}: <RichText text={run.results.find((r) => r.position === current)?.criterion || ''} /></> : 'Starting the browser…')
+                : <RichText text={run.summary} />}
+            </div>
+            <div className="chips">
+              <span className="chip"><screen.Icon /> {screen.label}</span>
+              {run.testAccount && <span className="chip"><I.Person /> {run.testAccount}</span>}
+              {elapsed != null && <span className="chip"><I.Clock /> {clock(elapsed)}</span>}
+              {run.costUsd > 0 && <span className="chip">${run.costUsd.toFixed(2)}</span>}
+            </div>
           </div>
         </div>
-        {isLatest && (
-          <div className="run-actions">
-            {active ? (
-              <button className="button" disabled={busy} onClick={onCancel}>Stop</button>
-            ) : (
-              <>
-                {problems > 0 && <button className="button" disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run failed</button>}
-                <button className="button primary" disabled={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}>Re-run</button>
-                <button className={`button subtle square ${setup ? 'on' : ''}`} title="Change criteria, preview, screen or account" aria-label="Change setup" aria-expanded={setup} onClick={() => setSetup(!setup)}><I.More /></button>
-              </>
-            )}
+        <div className="hero-foot">
+          <div className="hero-meta">
+            {run.previewUrl && <a href={run.previewUrl} onClick={(e) => open(e, run.previewUrl)}><I.Globe /> {shortUrl(run.previewUrl, 34)}</a>}
+            <span>{when(run.createdAt)}</span>
+            {run.commit && <span className="mono">{run.commit.slice(0, 7)}</span>}
           </div>
-        )}
-      </header>
-
-      {(active || !ev.recordingUrl) && <Progress results={run.results} current={current} playing={playing} onPick={jump} />}
-      {!active && <div className="summary"><RichText text={run.summary} /></div>}
-      <div className="meta">{meta.map((m, i) => <React.Fragment key={i}>{i > 0 && <span className="sep" aria-hidden="true">·</span>}<span>{m}</span></React.Fragment>)}</div>
+          {isLatest && (
+            <div className="hero-actions">
+              {active ? (
+                <button className="button" disabled={busy} onClick={onCancel}><I.Stop /> Stop</button>
+              ) : (
+                <>
+                  <button className={`button subtle square ${setup ? 'on' : ''}`} title="Change criteria, preview, screen or account" aria-label="Change setup" aria-expanded={setup} onClick={() => setSetup(!setup)}><I.Sliders /></button>
+                  {problems > 0 && <button className="button" disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run {problems === 1 ? 'failed' : `${problems} failed`}</button>}
+                  <button className="button primary" disabled={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}><I.Refresh /> Re-run</button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       {setup && isLatest && !active && (
         <Ready inline ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId}
@@ -310,8 +347,12 @@ function Run({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
       {run.error && <Message tone="danger" title="The run stopped">{run.error}</Message>}
       {ev.agentNotes && <Message tone="warning" title="Note">{ev.agentNotes}</Message>}
 
-      {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results} onPlaying={setPlaying} onPick={jump} />}
+      {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results} playing={playing} onPlaying={setPlaying} onPick={jump} />}
 
+      <div className="section-title">
+        <h3>Acceptance criteria</h3>
+        <span className="help">{active ? `${done} of ${total} checked` : `${passed} of ${total} passed`}</span>
+      </div>
       <ol className="criteria">
         {run.results.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current}
@@ -326,35 +367,42 @@ function Run({ run, ticket, accounts, isLatest, busy, onRun, onCancel }) {
   );
 }
 
-export function StatusMark({ tone, spinning = false, size = 16 }) {
-  if (spinning) return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
-  const Icon = {
-    success: I.CheckCircle, danger: I.CrossCircle, warning: I.WarnCircle,
-    discovery: I.CheckCircle, information: I.InfoCircle,
-  }[tone] || I.EmptyCircle;
-  return <Icon className={`mark tone-${tone}`} width={size} height={size} />;
-}
-
-function Progress({ results, current, playing, onPick }) {
+// A ring with one arc per criterion, coloured by result: the whole run at a glance.
+function ScoreRing({ results, current, label, sub, onPick }) {
+  const size = 72;
+  const r = 30;
+  const c = 2 * Math.PI * r;
+  const n = Math.max(results.length, 1);
+  const gap = n > 1 ? 3 : 0;
+  const seg = c / n - gap;
   return (
-    <div className="progress" aria-label="Criteria">
-      {results.map((r) => {
-        const tone = r.status === 'pending' ? (r.position === current ? 'active' : 'empty') : STATUS[r.status]?.tone;
-        return (
-          <button key={r.position} className={`seg tone-${tone} ${r.position === playing ? 'playing' : ''}`}
-            title={`${r.position}. ${STATUS[r.status]?.label}`} aria-label={`Criterion ${r.position}: ${STATUS[r.status]?.label}`} onClick={() => onPick(r)} />
-        );
-      })}
+    <div className="ring" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
+          {results.map((res, i) => {
+            const tone = res.status === 'pending' ? (res.position === current ? 'active' : 'empty') : STATUS[res.status]?.tone;
+            return (
+              <circle key={res.position} className={`arc tone-${tone}`} cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth="7"
+                strokeDasharray={`${seg} ${c - seg}`} strokeDashoffset={-(i * (seg + gap))} strokeLinecap="butt"
+                onClick={() => onPick(res)} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}>
+                <title>{`${res.position}. ${STATUS[res.status]?.label}`}</title>
+              </circle>
+            );
+          })}
+        </g>
+      </svg>
+      <div className="ring-label"><strong>{label}</strong><span>{sub}</span></div>
     </div>
   );
 }
 
-const Recording = React.forwardRef(function Recording({ ev, results, onPlaying, onPick }, ref) {
+const Recording = React.forwardRef(function Recording({ ev, results, playing, onPlaying, onPick }, ref) {
   const video = useRef(null);
   const [t, setT] = useState(0);
   const duration = ev.recordingSeconds || 0;
   const chapters = useMemo(() => results.filter((r) => r.startedAt != null && r.judgedAt != null), [results]);
   const firstProblem = chapters.find((r) => r.status === 'failed' || r.status === 'could_not_verify');
+  const onScreen = chapters.find((c) => t >= c.startedAt && t <= c.judgedAt + 0.5);
 
   React.useImperativeHandle(ref, () => ({
     seek: (s) => {
@@ -383,26 +431,35 @@ const Recording = React.forwardRef(function Recording({ ev, results, onPlaying, 
   };
 
   return (
-    <figure className="recording">
+    <figure className="card recording">
       <div className="video">
         <video ref={video} src={ev.recordingUrl} controls preload="metadata" playsInline
           onTimeUpdate={tick} onPlay={tick} onPause={() => onPlaying(null)}
-          onLoadedMetadata={() => { if (firstProblem && video.current) video.current.currentTime = firstProblem.startedAt; }} />
+          onLoadedMetadata={() => { if (firstProblem && video.current) { video.current.currentTime = firstProblem.startedAt; setT(firstProblem.startedAt); } }} />
       </div>
-      {duration > 0 && chapters.length > 0 && (
-        <div className="chapters" aria-label="Chapters">
-          {chapters.map((c) => (
-            <button key={c.position} className={`chapter tone-${STATUS[c.status]?.tone}`}
-              style={{ left: `${(100 * c.startedAt) / duration}%`, width: `calc(${Math.max(1, (100 * (c.judgedAt - c.startedAt)) / duration)}% - 2px)` }}
-              title={`${c.position}. ${STATUS[c.status]?.label} · ${clock(c.startedAt)}`} aria-label={`Play criterion ${c.position}`} onClick={() => onPick(c)} />
-          ))}
-          <span className="playhead" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
+      <div className="player-bar">
+        <div className="now">
+          {onScreen ? (
+            <>
+              <span className={`badge-num tone-${STATUS[onScreen.status]?.tone}`}>{onScreen.position}</span>
+              <span className="now-text"><RichText text={onScreen.criterion} /></span>
+              <span className={`pill ${STATUS[onScreen.status]?.tone}`}>{STATUS[onScreen.status]?.label}</span>
+            </>
+          ) : <span className="help">Recording · {clock(duration)} · press N or P to step through criteria</span>}
         </div>
-      )}
-      <figcaption className="help">
-        {firstProblem ? `Starts at criterion ${firstProblem.position}, the first problem. ` : ''}
-        Press <kbd>N</kbd> or <kbd>P</kbd> to move between criteria.
-      </figcaption>
+        {duration > 0 && chapters.length > 0 && (
+          <div className="strip" aria-label="Chapters">
+            {chapters.map((c) => (
+              <button key={c.position} className={`strip-seg tone-${STATUS[c.status]?.tone} ${onScreen?.position === c.position ? 'on' : ''}`}
+                style={{ left: `${(100 * c.startedAt) / duration}%`, width: `calc(${Math.max(2, (100 * (c.judgedAt - c.startedAt)) / duration)}% - 3px)` }}
+                title={`${c.position}. ${STATUS[c.status]?.label} · ${clock(c.startedAt)}`} aria-label={`Play criterion ${c.position}`} onClick={() => onPick(c)}>
+                <span>{c.position}</span>
+              </button>
+            ))}
+            <span className="playhead" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
+          </div>
+        )}
+      </div>
     </figure>
   );
 });
@@ -413,33 +470,35 @@ function Criterion({ r, live, current, highlighted, onJump, refFn }) {
   const pending = r.status === 'pending';
   const [expanded, setExpanded] = useState(problem);
   useEffect(() => { if (problem) setExpanded(true); }, [problem]);
-  const label = pending ? (live && current ? 'Testing' : live ? 'Waiting' : s.label) : s.label;
+  const label = pending ? (live && current ? 'Testing now' : live ? 'Up next' : s.label) : s.label;
+  const tone = pending ? (live && current ? 'information' : 'neutral') : s.tone;
 
   return (
-    <li ref={refFn} className={`criterion ${highlighted ? 'highlighted' : ''} ${pending ? 'pending' : ''}`}>
+    <li ref={refFn} className={`criterion state-${tone} ${highlighted ? 'highlighted' : ''} ${pending ? 'pending' : ''} ${expanded ? 'expanded' : ''}`}>
       <button className="criterion-row" onClick={() => !pending && setExpanded(!expanded)} aria-expanded={expanded} disabled={pending}>
-        <StatusMark tone={pending ? 'empty' : s.tone} spinning={pending && live && current} />
+        <span className={`badge-num tone-${tone}`}>{live && current && pending ? <span className="spinner tiny light" /> : r.position}</span>
         <span className="criterion-text"><RichText text={r.criterion} /></span>
-        <span className={`criterion-status tone-${pending ? 'neutral' : s.tone}`}>{label}</span>
-        {!pending && <I.Chevron className={`chevron ${expanded ? 'open' : ''}`} />}
+        <span className={`pill ${tone}`}>{label}</span>
       </button>
       {expanded && !pending && (
         <div className="criterion-detail">
-          {r.expected && <Finding label="Expected" text={r.expected} />}
-          <Finding label={r.status === 'could_not_verify' ? 'What blocked it' : 'Observed'} tone={problem ? s.tone : null}
-            text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
+          <div className="compare">
+            {r.expected && <Finding label="Expected" text={r.expected} />}
+            <Finding label={r.status === 'could_not_verify' ? 'What blocked it' : 'Observed'} tone={s.tone}
+              text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
+          </div>
           {r.overrideReason && <Finding label="Accepted because" text={r.overrideReason} />}
-          {r.screenshotUrl && (
-            <a className="screenshot" href={r.screenshotUrl} onClick={(e) => open(e, r.screenshotUrl)} title="Open full size">
-              <img src={r.screenshotUrl} alt={`The page when criterion ${r.position} was judged`} loading="lazy" />
-            </a>
-          )}
-          {(onJump || r.attempts > 1) && (
-            <div className="criterion-foot">
-              {onJump && <button className="link small" onClick={onJump}><I.Play /> Watch from {clock(r.startedAt)}</button>}
+          <div className="criterion-foot">
+            {r.screenshotUrl && (
+              <a className="screenshot" href={r.screenshotUrl} onClick={(e) => open(e, r.screenshotUrl)} title="Open full size">
+                <img src={r.screenshotUrl} alt={`The page when criterion ${r.position} was judged`} loading="lazy" />
+              </a>
+            )}
+            <div className="criterion-actions">
+              {onJump && <button className="button small" onClick={onJump}><I.Play /> Watch from {clock(r.startedAt)}</button>}
               {r.attempts > 1 && <span className="help">Checked {r.attempts} times before reporting</span>}
             </div>
-          )}
+          </div>
         </div>
       )}
     </li>
@@ -460,36 +519,34 @@ function Evidence({ ev }) {
   const errors = ev.consoleErrors || [];
   const requests = ev.failedRequests || [];
   const notTested = ev.notTested || [];
-  const tabs = [
-    { key: 'console', label: 'Console errors', count: errors.length },
-    { key: 'network', label: 'Failed requests', count: requests.length },
-    ...(notTested.length ? [{ key: 'skipped', label: 'Not tested', count: notTested.length, neutral: true }] : []),
-    ...(ev.contactSheetUrl ? [{ key: 'frames', label: 'Screen changes' }] : []),
+  const tiles = [
+    { key: 'console', label: 'Console errors', count: errors.length, Icon: I.Terminal, bad: errors.length > 0 },
+    { key: 'network', label: 'Failed requests', count: requests.length, Icon: I.Network, bad: requests.length > 0 },
+    { key: 'skipped', label: 'Not tested', count: notTested.length, Icon: I.EyeOff, bad: false },
   ];
   const [tab, setTab] = useState(null);
   if (!ev.recordingUrl && !errors.length && !requests.length && !notTested.length) return null;
   return (
     <div className="evidence">
-      <div className="tabs" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(tab === t.key ? null : t.key)}>
-            {t.label}
-            {t.count !== undefined && <span className={`count ${t.count && !t.neutral ? 'bad' : ''}`}>{t.count}</span>}
+      <div className="section-title"><h3>Evidence</h3>{ev.contactSheetUrl && <a className="link small" href={ev.contactSheetUrl} onClick={(e) => open(e, ev.contactSheetUrl)}><I.External /> Every screen change</a>}</div>
+      <div className="tiles">
+        {tiles.map((t) => (
+          <button key={t.key} className={`tile ${tab === t.key ? 'on' : ''} ${t.bad ? 'bad' : t.count === 0 ? 'clean' : ''}`} aria-expanded={tab === t.key}
+            onClick={() => setTab(tab === t.key ? null : t.key)}>
+            <span className="tile-top"><t.Icon /><span className="tile-count">{t.count}</span></span>
+            <span className="tile-label">{t.label}</span>
           </button>
         ))}
       </div>
       {tab === 'console' && (errors.length
         ? <ul className="log mono">{errors.map((e, i) => <li key={i}><span className="log-kind">{e.kind === 'uncaught' ? 'Uncaught' : 'Error'}</span><span>{e.text}</span></li>)}</ul>
-        : <p className="empty">No errors in the browser console during the run.</p>)}
+        : <p className="empty"><I.CheckCircle className="mark tone-success" width={14} height={14} /> No errors in the browser console during the run.</p>)}
       {tab === 'network' && (requests.length
         ? <ul className="log mono">{requests.map((q, i) => <li key={i}><span className="log-kind">{q.status}</span><span>{q.method} {shortUrl(q.url, 80)}</span></li>)}</ul>
-        : <p className="empty">Every request the page made succeeded.</p>)}
-      {tab === 'skipped' && <ul className="log">{notTested.map((n, i) => <li key={i}><RichText text={`**${n.what}**: ${n.why}`} /></li>)}</ul>}
-      {tab === 'frames' && (
-        <a href={ev.contactSheetUrl} onClick={(e) => open(e, ev.contactSheetUrl)}>
-          <img className="frames" src={ev.contactSheetUrl} alt="Every visual change during the run" loading="lazy" />
-        </a>
-      )}
+        : <p className="empty"><I.CheckCircle className="mark tone-success" width={14} height={14} /> Every request the page made succeeded.</p>)}
+      {tab === 'skipped' && (notTested.length
+        ? <ul className="log">{notTested.map((n, i) => <li key={i}><RichText text={`**${n.what}**: ${n.why}`} /></li>)}</ul>
+        : <p className="empty">Everything in scope was exercised.</p>)}
     </div>
   );
 }
@@ -497,14 +554,19 @@ function Evidence({ ev }) {
 function History({ runs, current, onOpen }) {
   return (
     <section className="history">
-      <h3>History</h3>
-      <ul>
+      <div className="section-title"><h3>History</h3><span className="help">{runs.length} runs</span></div>
+      <ul className="card list">
         {runs.map((r) => {
           const v = verdictOf(r);
+          const counts = r.counts || {};
           return (
             <li key={r.id}>
               <button className={`history-row ${r.id === current ? 'on' : ''}`} onClick={() => onOpen(r.id)}>
-                <StatusMark tone={v.tone} size={14} />
+                <span className="mini-bar" aria-hidden="true">
+                  {['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'].flatMap((k) =>
+                    Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className={`tone-${STATUS[k].tone}`} />))}
+                </span>
+                <span className={`history-verdict tone-${v.tone}`}>{v.label}</span>
                 <span className="history-line">{r.statusLine}</span>
                 <span className="history-when">{when(r.createdAt)}</span>
               </button>
@@ -514,6 +576,15 @@ function History({ runs, current, onOpen }) {
       </ul>
     </section>
   );
+}
+
+export function StatusMark({ tone, spinning = false, size = 16 }) {
+  if (spinning) return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
+  const Icon = {
+    success: I.CheckCircle, danger: I.CrossCircle, warning: I.WarnCircle,
+    discovery: I.CheckCircle, information: I.InfoCircle,
+  }[tone] || I.EmptyCircle;
+  return <Icon className={`mark tone-${tone}`} width={size} height={size} />;
 }
 
 export function Message({ tone, title, children, onClose }) {
@@ -530,5 +601,10 @@ export function Message({ tone, title, children, onClose }) {
 }
 
 export function Loading() {
-  return <div className="loading"><span className="spinner" aria-hidden="true" /> Loading TestNinja</div>;
+  return (
+    <div className="card skeleton" aria-label="Loading TestNinja">
+      <div className="sk-ring" />
+      <div className="sk-lines"><div className="sk w40" /><div className="sk w80" /><div className="sk w60" /></div>
+    </div>
+  );
 }

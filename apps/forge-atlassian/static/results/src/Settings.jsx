@@ -20,6 +20,9 @@ const ago = (iso) => {
   return `${Math.round(m / 1440)} days ago`;
 };
 const initials = (label) => label.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+// Stable colour per account, from Jira's avatar palette.
+const AVATAR = ['#1f845a', '#0c66e4', '#6e5dc6', '#c4420a', '#ae2e24', '#206a83', '#5b7f24', '#943d73'];
+const avatarColor = (label) => AVATAR[[...label].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % AVATAR.length];
 
 export default function Settings() {
   const [accounts, setAccounts] = useState(null);
@@ -83,11 +86,11 @@ export default function Settings() {
             <ul className="rows">
               {accounts.map((a) => (
                 <li key={a.id} className="account">
-                  <div className="avatar" aria-hidden="true">{initials(a.label)}</div>
+                  <div className="avatar" aria-hidden="true" style={{ background: avatarColor(a.label) }}>{initials(a.label)}</div>
                   <div className="account-main">
                     <div className="account-title">
                       {a.label}
-                      {a.isDefault && <span className="lozenge discovery">Default</span>}
+                      {a.isDefault && <span className="lozenge">Default</span>}
                     </div>
                     <div className="account-sub">
                       <span className="mono">{a.username}</span>
@@ -181,12 +184,24 @@ function SampleProject({ onLoaded }) {
   };
   return (
     <section className="section">
-      <div className="section-head"><h2>Sample project</h2></div>
+      <div className="section-head"><div><h2>Sample project</h2><p>See TestNinja work end to end before pointing it at your own app.</p></div></div>
       <div className="box padded">
         <div className="sample">
           <div className="sample-text">
             <strong>Ninja Tasks demo app</strong>
-            <span>Adds its test account and three tickets: one that passes, one with a real bug, and one behind a feature flag that is switched off.</span>
+            <span>Adds the demo app’s test account and three tickets, each built to show a different result.</span>
+            <div className="sample-cards">
+              {[
+                ['Add tasks with a priority', 'success', 'All clear'],
+                ['Search tasks by title', 'danger', 'Needs work'],
+                ['Bulk-archive completed tasks', 'warning', 'Blocked'],
+              ].map(([title, tone, verdict]) => (
+                <div key={title} className="mini-card">
+                  <span>{title}</span>
+                  <span className={`pill ${tone}`} style={{ alignSelf: 'flex-start' }}>{verdict}</span>
+                </div>
+              ))}
+            </div>
           </div>
           <div className="sample-actions">
             {projects.length > 0 && (
@@ -194,8 +209,8 @@ function SampleProject({ onLoaded }) {
                 {projects.map((p) => <option key={p.key} value={p.key}>{p.name} ({p.key})</option>)}
               </select>
             )}
-            <button className="button" disabled={!project || state.phase === 'loading'} onClick={load}>
-              {state.phase === 'loading' ? 'Adding…' : state.phase === 'done' ? 'Add again' : 'Add sample'}
+            <button className="button primary" disabled={!project || state.phase === 'loading'} onClick={load}>
+              {state.phase === 'loading' ? <><span className="spinner small light" /> Adding</> : state.phase === 'done' ? 'Add again' : 'Add sample project'}
             </button>
           </div>
         </div>
