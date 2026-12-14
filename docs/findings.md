@@ -74,6 +74,10 @@ Script: `spikes/cursor_gestures.py` (no model calls).
   `dig <frame host>` against the local resolver.
 - Moved `@forge/react` and `@forge/bridge` off the template's `-next` prereleases to the stable
   12.6.1 and 7.5.0.
+- The issue panel icon comes from the app's own resources: `icon: resource:icon;testninja-icon.svg`
+  with a resource `icon` at `static/icon` holding only the SVG (copied from `assets/icon/`, where
+  `build_icon.py` generates it). Shows in the issue's Apps menu after a plain deploy (3.2.0), no
+  reinstall.
 - With Chrome on Secure DNS (Cloudflare), KAN-1 shows "Not tested" and "Service connected,
   backend 0.1.0, development"; Cloud Run logged `POST /forge/jira/issue-panel` 200 and Neon
   `installations` holds the opensoftware.atlassian.net row.

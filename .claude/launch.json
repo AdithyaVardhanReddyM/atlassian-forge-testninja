@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "results-panel",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["--prefix", "apps/forge-atlassian/static/results", "vite", "apps/forge-atlassian/static/results", "--port", "5179", "--strictPort"],
+      "port": 5179
+    }
+  ]
+}

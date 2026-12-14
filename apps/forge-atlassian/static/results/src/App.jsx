@@ -1,46 +1,59 @@
 // TestNinja results panel on a Jira work item.
 //
-// Three states: nothing run yet (shows what would be tested), a run in progress (criteria fill
-// in live), and a finished run (summary, recording chaptered by criterion, evidence, history).
+// Layout, top to bottom:
+//   Briefing  - before the first run: what will be tested, where, on which screen.
+//   Debrief   - a run: the "headband" verdict card, the recording with a chapter rail that
+//               follows playback, the mission log (one step per criterion), and the evidence.
+//   History   - earlier runs as compact strips.
+// The panel polls the backend every 3 s while a run is queued or running.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { view, router } from '@forge/bridge';
 import { cancelRun, getIssueState, getRun, startRun } from './api.js';
+import RichText, { shortUrl } from './RichText.jsx';
+import * as I from './icons.jsx';
 
 const ACTIVE = ['queued', 'running'];
 const STATUS = {
-  passed: { label: 'Passed', tone: 'success', icon: '✓' },
-  failed: { label: 'Failed', tone: 'danger', icon: '✕' },
-  could_not_verify: { label: 'Could not verify', tone: 'warning', icon: '!' },
-  not_tested: { label: 'Not tested', tone: 'neutral', icon: '–' },
-  overridden: { label: 'Accepted', tone: 'discovery', icon: '✓' },
-  pending: { label: 'Waiting', tone: 'neutral', icon: '·' },
+  passed: { label: 'Passed', tone: 'success', Icon: I.Check },
+  failed: { label: 'Failed', tone: 'danger', Icon: I.Cross },
+  could_not_verify: { label: 'Could not verify', tone: 'warning', Icon: I.Alert },
+  not_tested: { label: 'Not tested', tone: 'neutral', Icon: I.Dash },
+  overridden: { label: 'Accepted', tone: 'discovery', Icon: I.Check },
+  pending: { label: 'Up next', tone: 'neutral', Icon: I.Dash },
 };
-const VIEWPORTS = { desktop: 'Desktop', tablet: 'Tablet', phone: 'Phone' };
+const SCREENS = [
+  { key: 'desktop', label: 'Desktop', Icon: I.Desktop, size: '1440 × 900' },
+  { key: 'tablet', label: 'Tablet', Icon: I.Tablet, size: '820 × 1180' },
+  { key: 'phone', label: 'Phone', Icon: I.Phone, size: '390 × 844' },
+];
 
-const fmtTime = (s) => {
+const fmtClock = (s) => {
   if (s == null) return '';
   const t = Math.max(0, Math.round(s));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 };
-const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString(undefined, {
-  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-const duration = (a, b) => {
-  if (!a || !b) return '';
-  const s = Math.round((new Date(b) - new Date(a)) / 1000);
-  return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+const fmtWhen = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const mins = Math.round((Date.now() - d) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
+const seconds = (a, b) => (a && b ? Math.max(0, (new Date(b) - new Date(a)) / 1000) : null);
+const openExternal = (e, url) => { e.preventDefault(); router.open(url).catch(() => {}); };
 
 export default function App() {
   const [issueKey, setIssueKey] = useState(null);
-  const [data, setData] = useState(null);       // issue-state response
-  const [viewRun, setViewRun] = useState(null); // an older run picked from history
+  const [data, setData] = useState(null);
+  const [pinned, setPinned] = useState(null); // an older run opened from history
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (key) => {
     try {
-      const next = await getIssueState(key);
-      setData(next);
+      setData(await getIssueState(key));
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -48,29 +61,26 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    view.getContext().then((ctx) => {
+    const context = import.meta.env.DEV ? Promise.resolve({ extension: { issue: { key: 'KAN-1' } } }) : view.getContext();
+    context.then((ctx) => {
       const key = ctx?.extension?.issue?.key;
       setIssueKey(key);
       load(key);
     }).catch((err) => setError(err.message));
   }, [load]);
 
-  const run = data?.latestRun;
-  const active = run && ACTIVE.includes(run.state);
-
-  // Live progress: poll while a run is queued or running.
+  const latest = data?.latestRun;
+  const active = latest && ACTIVE.includes(latest.state);
   useEffect(() => {
     if (!active || !issueKey) return undefined;
     const id = setInterval(() => load(issueKey), 3000);
     return () => clearInterval(id);
   }, [active, issueKey, load]);
 
-  const start = async (payload) => {
+  const act = async (fn) => {
     setBusy(true);
-    setViewRun(null);
     try {
-      const res = await startRun({ issueKey, ...payload });
-      setData((d) => ({ ...d, latestRun: res.run }));
+      await fn();
       setError(null);
       await load(issueKey);
     } catch (err) {
@@ -79,311 +89,386 @@ export default function App() {
       setBusy(false);
     }
   };
-
-  const cancel = async () => {
-    setBusy(true);
-    try {
-      await cancelRun(run.id);
-      await load(issueKey);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+  const start = (payload) => act(async () => {
+    setPinned(null);
+    const res = await startRun({ issueKey, ...payload });
+    setData((d) => ({ ...d, latestRun: res.run }));
+  });
+  const cancel = () => act(() => cancelRun(latest.id));
+  const openRun = async (id) => {
+    if (id === latest?.id) return setPinned(null);
+    try { setPinned((await getRun(id)).run); } catch (err) { setError(err.message); }
+    return null;
   };
 
-  const openHistory = async (id) => {
-    try {
-      setViewRun((await getRun(id)).run);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
+  if (!data && !error) return <Skeleton />;
+  if (!data) return <div className="tn"><Notice tone="danger" title="TestNinja could not load">{error}</Notice></div>;
 
-  if (!data && !error) {
-    return <div className="tn loading"><span className="spinner" /> Loading TestNinja…</div>;
-  }
-  if (!data) {
-    return <div className="tn"><Banner tone="danger" title="TestNinja could not load">{error}</Banner></div>;
-  }
-
-  const shown = viewRun || run;
+  const shown = pinned || latest;
+  const allRuns = [...(latest ? [latest] : []), ...(data.history || [])];
   return (
     <div className="tn">
-      {error && <Banner tone="danger" title="Something went wrong" onClose={() => setError(null)}>{error}</Banner>}
-      {viewRun && (
-        <div className="viewing-old">
-          Viewing an earlier run from {fmtDate(viewRun.createdAt)}.{' '}
-          <button className="link" onClick={() => setViewRun(null)}>Back to latest</button>
+      {error && <Notice tone="danger" title="That did not work" onClose={() => setError(null)}>{error}</Notice>}
+      {pinned && (
+        <div className="pinned-bar">
+          <I.Clock /> Earlier run, {fmtWhen(pinned.createdAt)}
+          <button className="btn-link" onClick={() => setPinned(null)}>Back to latest</button>
         </div>
       )}
-      {!shown && <ReadyView ticket={data.ticket} onRun={start} busy={busy} />}
-      {shown && (
-        <RunView
-          run={shown}
-          ticket={data.ticket}
-          isLatest={!viewRun}
-          busy={busy}
-          onRun={start}
-          onCancel={cancel}
-        />
-      )}
-      {data.history?.length > 0 && (
-        <History runs={[...(run ? [run] : []), ...data.history]} current={shown?.id} onOpen={(id) => (id === run?.id ? setViewRun(null) : openHistory(id))} />
-      )}
+      {shown
+        ? <Debrief key={shown.id} run={shown} ticket={data.ticket} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} />
+        : <Briefing ticket={data.ticket} busy={busy} onRun={start} />}
+      {allRuns.length > 1 && <History runs={allRuns} current={shown?.id} onOpen={openRun} />}
     </div>
   );
 }
 
-// ------------------------------------------------------------------ before the first run
+// ------------------------------------------------------------------ briefing (before a run)
 
-function ReadyView({ ticket, onRun, busy, initialOpen = true }) {
+function Briefing({ ticket, busy, onRun, compact = false, onClose }) {
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(ticket.criteria.join('\n'));
+  const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
-  const [viewport, setViewport] = useState('desktop');
+  const [editPreview, setEditPreview] = useState(!ticket.previewUrl);
+  const [screen, setScreen] = useState('desktop');
   const [steering, setSteering] = useState('');
-  const criteria = editing ? text.split('\n').map((s) => s.trim()).filter(Boolean) : ticket.criteria;
-  const canRun = criteria.length > 0 && /^https?:\/\//.test(preview.trim()) && !busy;
+  const criteria = editing ? draft.split('\n').map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean) : ticket.criteria;
+  const validPreview = /^https?:\/\/\S+\.\S+/.test(preview.trim());
+  const canRun = criteria.length > 0 && validPreview && !busy;
 
-  const sourceNote = {
-    section: 'Read from the Acceptance criteria section of the description.',
-    gwt: 'Read from the Given / When / Then scenarios in the description.',
-    all_lists: 'No "Acceptance criteria" heading found, so these come from the lists in the description. Check them before running.',
-    none: 'No acceptance criteria found. Add an "Acceptance criteria" heading with a list under it, or type them here.',
-  }[ticket.source];
+  const source = {
+    section: { tone: 'ok', text: 'From the **Acceptance criteria** section' },
+    gwt: { tone: 'ok', text: 'From the **Given / When / Then** scenarios' },
+    all_lists: { tone: 'warn', text: 'No *Acceptance criteria* heading, so these come from the lists in the description. Check them first.' },
+    none: { tone: 'warn', text: 'No acceptance criteria found. Add an **Acceptance criteria** heading with a list under it, or write them below.' },
+  }[ticket.source] || { tone: 'ok', text: '' };
 
   return (
-    <section className="card">
-      <div className="row space">
-        <h3>Ready to test</h3>
-        <span className="lozenge neutral">Not tested</span>
-      </div>
-      <p className={`muted ${ticket.guessed || ticket.source === 'none' ? 'warn-text' : ''}`}>{sourceNote}</p>
+    <section className={`card briefing ${compact ? 'compact' : ''}`}>
+      {!compact && (
+        <header className="brief-head">
+          <div>
+            <div className="eyebrow">Ready to test</div>
+            <h2 className="display">{criteria.length || 'No'} {criteria.length === 1 ? 'criterion' : 'criteria'}</h2>
+          </div>
+          <span className="tag neutral">Not tested yet</span>
+        </header>
+      )}
+      {compact && (
+        <header className="brief-head small">
+          <div className="eyebrow">New run</div>
+          {onClose && <button className="btn-link" onClick={onClose}>Close</button>}
+        </header>
+      )}
+
+      <div className={`source ${source.tone}`}><RichText text={source.text} /></div>
 
       {!editing && criteria.length > 0 && (
-        <ol className="criteria-plain">
-          {criteria.map((c, i) => <li key={i}>{c}</li>)}
+        <ol className="brief-list">
+          {criteria.map((c, i) => (
+            <li key={i} style={{ '--i': i }}><span className="num">{i + 1}</span><RichText text={c} /></li>
+          ))}
         </ol>
       )}
       {(editing || criteria.length === 0) && (
         <textarea
-          className="input"
-          rows={Math.max(4, text.split('\n').length + 1)}
-          value={text}
-          placeholder="One criterion per line"
-          onChange={(e) => { setText(e.target.value); setEditing(true); }}
+          className="field-input mono-ish"
+          rows={Math.max(4, draft.split('\n').length + 1)}
+          value={draft}
+          placeholder={'One criterion per line, for example:\nA user can add a todo by pressing Enter'}
+          onChange={(e) => { setDraft(e.target.value); setEditing(true); }}
+          autoFocus={editing}
         />
       )}
       {criteria.length > 0 && (
-        <button className="link small" onClick={() => setEditing(!editing)}>
-          {editing ? 'Use the criteria from the description' : 'Edit criteria for this run'}
+        <button className="btn-link small" onClick={() => setEditing(!editing)}>
+          <I.Pencil /> {editing ? 'Use the criteria from the description' : 'Adjust for this run'}
         </button>
       )}
 
       {ticket.outOfScope?.length > 0 && (
-        <p className="muted small">Out of scope, will not be tested: {ticket.outOfScope.join('; ')}</p>
+        <div className="oos"><I.EyeOff /><span>Skipping: {ticket.outOfScope.join(' · ')}</span></div>
       )}
 
-      <label className="field">
-        <span>Preview address</span>
-        <input className="input" value={preview} placeholder="https://your-app-git-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} />
-        {!ticket.previewUrl && <small className="muted">Tip: add a line "Preview: https://…" to the description and TestNinja picks it up.</small>}
-      </label>
+      <div className="target">
+        <div className="target-label">Target</div>
+        {editPreview ? (
+          <input className="field-input" value={preview} autoFocus={!ticket.previewUrl && !compact}
+            placeholder="https://your-app-git-branch.vercel.app"
+            onChange={(e) => setPreview(e.target.value)} />
+        ) : (
+          <div className="url-pill">
+            <I.Globe />
+            <a href={preview} onClick={(e) => openExternal(e, preview)}>{shortUrl(preview, 56)}</a>
+            <button className="icon-btn" onClick={() => setEditPreview(true)} title="Change the preview address"><I.Pencil /></button>
+          </div>
+        )}
+        {!ticket.previewUrl && !compact && <div className="hint">Tip: a line like <code className="rt-code">Preview: https://…</code> in the description is picked up automatically.</div>}
 
-      <div className="row gap wrap">
-        <label className="field inline">
-          <span>Screen</span>
-          <select className="input" value={viewport} onChange={(e) => setViewport(e.target.value)}>
-            {Object.entries(VIEWPORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
-        <label className="field grow">
-          <span>Extra instructions (optional)</span>
-          <input className="input" value={steering} placeholder="For example: test as a logged-out visitor" onChange={(e) => setSteering(e.target.value)} />
-        </label>
+        <div className="target-label">Screen</div>
+        <div className="segmented" role="radiogroup" aria-label="Screen size">
+          {SCREENS.map(({ key, label, Icon, size }) => (
+            <button key={key} role="radio" aria-checked={screen === key} className={screen === key ? 'on' : ''} onClick={() => setScreen(key)} title={size}>
+              <Icon /> {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="target-label">Notes</div>
+        <input className="field-input" value={steering} placeholder="Optional, e.g. test as a logged-out visitor" onChange={(e) => setSteering(e.target.value)} />
       </div>
 
-      <div className="row gap">
+      <div className="launch">
         <button
-          className="button primary"
+          className="btn-primary"
           disabled={!canRun}
           onClick={() => onRun({
-            mode: 'run', previewUrl: preview.trim(), viewport,
-            steering: steering.trim() || undefined,
-            criteria: editing ? criteria : undefined,
+            mode: 'run', previewUrl: preview.trim(), viewport: screen,
+            steering: steering.trim() || undefined, criteria: editing ? criteria : undefined,
           })}
         >
-          {busy ? 'Starting…' : `Test ${criteria.length} ${criteria.length === 1 ? 'criterion' : 'criteria'}`}
+          {busy ? <><span className="spin" /> Starting</> : <><I.Play /> Start test run</>}
         </button>
-        <span className="muted small">Runs in a real browser and records the screen. Usually 1–3 minutes.</span>
+        <span className="hint">Real browser, screen recorded. Usually 1 to 3 minutes.</span>
       </div>
     </section>
   );
 }
 
-// ------------------------------------------------------------------ a run
+// ------------------------------------------------------------------ debrief (a run)
 
-function RunView({ run, ticket, isLatest, busy, onRun, onCancel }) {
+function verdictOf(run) {
+  if (ACTIVE.includes(run.state)) return { word: run.state === 'queued' ? 'Queued' : 'Testing', tone: 'live' };
+  if (run.state === 'error') return { word: 'Run failed', tone: 'danger' };
+  if (run.state === 'cancelled') return { word: 'Cancelled', tone: 'neutral' };
+  const c = run.counts;
+  if (c.failed) return { word: 'Needs work', tone: 'danger' };
+  if (c.could_not_verify) return { word: 'Blocked', tone: 'warning' };
+  if (c.passed + c.overridden > 0 && c.passed + c.overridden === run.results.length) return { word: 'All clear', tone: 'success' };
+  return { word: 'Nothing tested', tone: 'neutral' };
+}
+
+function Debrief({ run, ticket, isLatest, busy, onRun, onCancel }) {
   const active = ACTIVE.includes(run.state);
-  const videoRef = useRef(null);
-  const [selected, setSelected] = useState(null);
-  const [showNew, setShowNew] = useState(false);
   const ev = run.evidence || {};
-  const hasFailures = run.counts.failed + run.counts.could_not_verify > 0;
-  const chapters = run.results.filter((r) => r.judgedAt != null);
+  const verdict = verdictOf(run);
+  const total = run.results.length;
+  const passed = run.counts.passed + run.counts.overridden;
+  const problems = run.counts.failed + run.counts.could_not_verify;
+  const [showNew, setShowNew] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [playing, setPlaying] = useState(null);   // criterion position under the playhead
+  const [focus, setFocus] = useState(null);       // criterion the reviewer jumped to
+  const player = useRef(null);
+  const rowRefs = useRef({});
 
-  const firstProblem = useMemo(
-    () => run.results.find((r) => ['failed', 'could_not_verify'].includes(r.status) && r.startedAt != null),
-    [run.results],
-  );
+  // Elapsed timer while live.
+  useEffect(() => {
+    if (!active) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  const elapsed = active ? seconds(run.startedAt || run.createdAt, new Date(now).toISOString())
+    : seconds(run.startedAt || run.createdAt, run.finishedAt);
+  const currentPos = active ? run.results.find((r) => r.status === 'pending')?.position : null;
 
-  const seek = (result, play = true) => {
-    setSelected(result.position);
-    const v = videoRef.current;
-    if (!v || result.startedAt == null) return;
-    v.currentTime = result.startedAt;
-    if (play) v.play().catch(() => {});
+  const jump = (r) => {
+    setFocus(r.position);
+    player.current?.seek(r.startedAt ?? 0);
+    rowRefs.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
-  // Keyboard: n / p (or j / k) move between criteria in the recording.
+  return (
+    <section className="card debrief">
+      <div className={`headband ${verdict.tone}`}>
+        <span className="hb-dot" />
+        <span className="hb-word">{verdict.word}</span>
+        <span className="hb-meta">
+          {elapsed != null && <><I.Clock /> {fmtClock(elapsed)}</>}
+          {run.costUsd > 0 && <> · ${run.costUsd.toFixed(2)}</>}
+        </span>
+        <span className="hb-tails" aria-hidden="true"><i /><i /></span>
+      </div>
+
+      <div className="score-row">
+        <div className="score">
+          <span className={`score-num ${problems ? 'bad' : passed ? 'good' : ''}`}>{active ? total - run.counts.pending : passed}</span>
+          <span className="score-den">/{total}</span>
+          <div className="score-cap">{active ? 'checked' : 'passed'}</div>
+        </div>
+        <div className="score-body">
+          <div className="pips" aria-hidden="true">
+            {run.results.map((r) => (
+              <button key={r.position} className={`pip ${STATUS[r.status]?.tone} ${r.position === currentPos ? 'now' : ''} ${r.position === playing ? 'playing' : ''}`}
+                title={`${r.position}. ${STATUS[r.status]?.label}`} onClick={() => jump(r)} />
+            ))}
+          </div>
+          <div className="summary"><RichText text={run.summary} /></div>
+          <div className="context-line">
+            <span><SceneIcon screen={run.viewport} /> {SCREENS.find((s) => s.key === run.viewport)?.label || run.viewport}</span>
+            {run.previewUrl && <a href={run.previewUrl} onClick={(e) => openExternal(e, run.previewUrl)}><I.Globe /> {shortUrl(run.previewUrl, 34)}</a>}
+            <span>{fmtWhen(run.createdAt)}</span>
+            {run.commit && <span className="mono">{run.commit.slice(0, 7)}</span>}
+          </div>
+        </div>
+      </div>
+
+      {isLatest && (
+        <div className="actions">
+          {active ? (
+            <button className="btn" disabled={busy} onClick={onCancel}><I.Stop /> Stop run</button>
+          ) : (
+            <>
+              <button className="btn-primary" disabled={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}><I.Refresh /> Re-run</button>
+              {problems > 0 && <button className="btn" disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run {problems} {problems === 1 ? 'problem' : 'problems'}</button>}
+              <button className={`btn ghost ${showNew ? 'on' : ''}`} onClick={() => setShowNew(!showNew)}><I.Pencil /> Change setup</button>
+            </>
+          )}
+        </div>
+      )}
+      {showNew && isLatest && !active && (
+        <Briefing compact ticket={{ ...ticket, previewUrl: run.previewUrl }} busy={busy} onClose={() => setShowNew(false)}
+          onRun={(p) => { setShowNew(false); onRun(p); }} />
+      )}
+
+      {run.error && <Notice tone="danger" title="The run stopped">{run.error}</Notice>}
+      {ev.agentNotes && <Notice tone="warning" title="Note">{ev.agentNotes}</Notice>}
+
+      {ev.recordingUrl && (
+        <Recording ref={player} ev={ev} results={run.results} focus={focus}
+          onPlaying={setPlaying} onPick={(r) => jump(r)} />
+      )}
+
+      <ol className="log">
+        {run.results.map((r) => (
+          <Step key={r.position} r={r} live={active} now={r.position === currentPos}
+            playing={r.position === playing} focused={r.position === focus}
+            refFn={(el) => { rowRefs.current[r.position] = el; }}
+            onJump={ev.recordingUrl && r.startedAt != null ? () => jump(r) : null} />
+        ))}
+      </ol>
+
+      {!active && <Evidence ev={ev} />}
+    </section>
+  );
+}
+
+function SceneIcon({ screen }) {
+  const Icon = SCREENS.find((s) => s.key === screen)?.Icon || I.Desktop;
+  return <Icon />;
+}
+
+// The recording, plus a chapter rail that follows playback and lets you jump between criteria.
+const Recording = React.forwardRef(function Recording({ ev, results, onPlaying, onPick }, ref) {
+  const video = useRef(null);
+  const [t, setT] = useState(0);
+  const dur = ev.recordingSeconds || video.current?.duration || 0;
+  const chapters = useMemo(() => results.filter((r) => r.startedAt != null && r.judgedAt != null), [results]);
+  const firstProblem = chapters.find((r) => ['failed', 'could_not_verify'].includes(r.status));
+
+  React.useImperativeHandle(ref, () => ({
+    seek: (s) => {
+      if (!video.current) return;
+      video.current.currentTime = s;
+      video.current.play().catch(() => {});
+    },
+  }));
+
+  // Keyboard: n / p move between criteria.
   useEffect(() => {
     const onKey = (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-      if (!chapters.length) return;
-      const idx = chapters.findIndex((c) => c.position === selected);
-      if (e.key === 'n' || e.key === 'j') seek(chapters[Math.min(chapters.length - 1, idx + 1)]);
-      if (e.key === 'p' || e.key === 'k') seek(chapters[Math.max(0, idx - 1)]);
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || !chapters.length) return;
+      const idx = chapters.findIndex((c) => t >= c.startedAt && t < c.judgedAt + 0.5);
+      if (e.key === 'n') onPick(chapters[Math.min(chapters.length - 1, idx + 1)]);
+      if (e.key === 'p') onPick(chapters[Math.max(0, idx - 1)]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const overall = active ? 'running'
-    : run.state === 'error' ? 'error'
-      : run.state === 'cancelled' ? 'cancelled'
-        : run.counts.failed ? 'failed'
-          : run.counts.could_not_verify ? 'warning'
-            : (run.counts.passed + run.counts.overridden) > 0 ? 'passed' : 'neutral';
-  const tone = { running: 'information', error: 'danger', cancelled: 'neutral', failed: 'danger', warning: 'warning', passed: 'success', neutral: 'neutral' }[overall];
+  const onTime = () => {
+    const now = video.current.currentTime;
+    setT(now);
+    const c = chapters.find((r) => now >= r.startedAt && now <= r.judgedAt + 0.5);
+    onPlaying(c && !video.current.paused ? c.position : null);
+  };
 
   return (
-    <section className="card">
-      <div className="row space wrap">
-        <div className="row gap">
-          <span className={`lozenge ${tone}`}>{active && <span className="spinner tiny" />} {run.statusLine}</span>
-          <span className="muted small">{fmtDate(run.createdAt)} · {VIEWPORTS[run.viewport] || run.viewport}</span>
+    <figure className="recording">
+      <div className="screen">
+        <video ref={video} src={ev.recordingUrl} controls preload="metadata" playsInline
+          onTimeUpdate={onTime} onPause={() => onPlaying(null)} onPlay={onTime}
+          onLoadedMetadata={() => { if (firstProblem && video.current) video.current.currentTime = firstProblem.startedAt; }} />
+      </div>
+      {dur > 0 && chapters.length > 0 && (
+        <div className="rail" role="group" aria-label="Chapters, one per criterion">
+          {chapters.map((c) => (
+            <button key={c.position} className={`seg ${STATUS[c.status]?.tone}`}
+              style={{ left: `${(100 * c.startedAt) / dur}%`, width: `${Math.max(1.5, (100 * (c.judgedAt - c.startedAt)) / dur)}%` }}
+              title={`${c.position}. ${STATUS[c.status]?.label}, ${fmtClock(c.startedAt)}`} onClick={() => onPick(c)}>
+              <span>{c.position}</span>
+            </button>
+          ))}
+          <span className="playhead" style={{ left: `${Math.min(100, (100 * t) / dur)}%` }} />
         </div>
-        {isLatest && (
-          <div className="row gap">
-            {active ? (
-              <button className="button" disabled={busy} onClick={onCancel}>Cancel run</button>
-            ) : (
-              <>
-                {hasFailures && <button className="button" disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run failed</button>}
-                <button className="button primary" disabled={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}>Re-run</button>
-                <button className="button subtle" onClick={() => setShowNew(!showNew)} title="Change criteria, preview or screen">⋯</button>
-              </>
+      )}
+      <figcaption className="hint">
+        {firstProblem ? <>Starts at criterion {firstProblem.position}, the first problem. </> : null}
+        Press <kbd>n</kbd> / <kbd>p</kbd> to step through criteria.
+      </figcaption>
+    </figure>
+  );
+});
+
+function Step({ r, live, now, playing, focused, onJump, refFn }) {
+  const s = STATUS[r.status] || STATUS.pending;
+  const problem = r.status === 'failed' || r.status === 'could_not_verify';
+  const pending = r.status === 'pending';
+  const [open, setOpen] = useState(problem);
+  useEffect(() => { if (problem) setOpen(true); }, [problem]);
+  const state = pending ? (live && now ? 'now' : 'queued') : s.tone;
+  const Icon = s.Icon;
+
+  return (
+    <li ref={refFn} className={`step ${state} ${playing ? 'playing' : ''} ${focused ? 'focused' : ''}`}>
+      <div className="node">{pending ? (now && live ? <span className="pulse" /> : <span className="num">{r.position}</span>) : <Icon />}</div>
+      <div className="step-body">
+        <button className="step-head" onClick={() => !pending && setOpen(!open)} aria-expanded={open} disabled={pending}>
+          <span className="step-title"><RichText text={r.criterion} /></span>
+          <span className={`tag ${pending ? (now && live ? 'live' : 'neutral') : s.tone}`}>
+            {pending ? (now && live ? 'Testing now' : live ? 'Up next' : s.label) : s.label}
+          </span>
+        </button>
+        {(onJump || playing || r.attempts > 1) && !pending && (
+          <div className="step-meta">
+            {onJump && <button className="chip" onClick={onJump}><I.Play /> {fmtClock(r.startedAt)}</button>}
+            {playing && <span className="chip live">Playing</span>}
+            {r.attempts > 1 && <span className="chip">Checked {r.attempts}×</span>}
+          </div>
+        )}
+        {open && !pending && (
+          <div className="findings">
+            {r.expected && (
+              <div className="finding expected">
+                <div className="f-label">Expected</div>
+                <RichText text={r.expected} />
+              </div>
+            )}
+            <div className={`finding observed ${s.tone}`}>
+              <div className="f-label">{r.status === 'could_not_verify' ? 'Blocked by' : 'Observed'}</div>
+              <RichText text={r.status === 'could_not_verify' ? (r.blocker || r.observed) : r.observed} />
+            </div>
+            {r.overrideReason && (
+              <div className="finding"><div className="f-label">Accepted because</div><RichText text={r.overrideReason} /></div>
+            )}
+            {r.screenshotUrl && (
+              <a className="shot" href={r.screenshotUrl} onClick={(e) => openExternal(e, r.screenshotUrl)} title="Open full size">
+                <img src={r.screenshotUrl} alt={`The page when criterion ${r.position} was judged`} loading="lazy" />
+              </a>
             )}
           </div>
         )}
       </div>
-
-      <p className="summary">{run.summary}</p>
-      {run.error && <Banner tone="danger" title="The run did not finish">{run.error}</Banner>}
-      {ev.agentNotes && <p className="muted small">{ev.agentNotes}</p>}
-
-      {showNew && isLatest && !active && (
-        <div className="nested"><ReadyView ticket={{ ...ticket, previewUrl: run.previewUrl }} onRun={(p) => { setShowNew(false); onRun(p); }} busy={busy} /></div>
-      )}
-
-      {ev.recordingUrl && (
-        <div className="recording">
-          <video
-            ref={videoRef}
-            src={ev.recordingUrl}
-            controls
-            preload="metadata"
-            onLoadedMetadata={() => {
-              if (firstProblem && videoRef.current) {
-                videoRef.current.currentTime = firstProblem.startedAt;
-                setSelected(firstProblem.position);
-              }
-            }}
-          />
-          {chapters.length > 0 && ev.recordingSeconds > 0 && (
-            <div className="chapters" aria-label="Chapters">
-              {chapters.map((c) => (
-                <button
-                  key={c.position}
-                  className={`chapter ${STATUS[c.status]?.tone} ${selected === c.position ? 'selected' : ''}`}
-                  style={{ left: `${(100 * (c.startedAt || 0)) / ev.recordingSeconds}%`, width: `${Math.max(2, (100 * ((c.judgedAt || 0) - (c.startedAt || 0))) / ev.recordingSeconds)}%` }}
-                  title={`${c.position}. ${c.criterion}`}
-                  onClick={() => seek(c)}
-                />
-              ))}
-            </div>
-          )}
-          <p className="muted small">
-            {firstProblem ? `Opens at the first problem (criterion ${firstProblem.position}). ` : ''}
-            Press n and p to move between criteria.
-          </p>
-        </div>
-      )}
-
-      <ol className="results">
-        {run.results.map((r) => (
-          <ResultRow key={r.position} r={r} active={active} selected={selected === r.position} onSeek={ev.recordingUrl ? () => seek(r) : null} />
-        ))}
-      </ol>
-
-      {!active && <Evidence ev={ev} />}
-
-      <p className="muted small context">
-        {run.previewUrl && <>Tested <a href={run.previewUrl} onClick={(e) => { e.preventDefault(); router.open(run.previewUrl); }}>{shortUrl(run.previewUrl)}</a></>}
-        {run.finishedAt && <> · took {duration(run.startedAt || run.createdAt, run.finishedAt)}</>}
-        {run.browserActions > 0 && <> · {run.browserActions} browser actions</>}
-        {run.costUsd > 0 && <> · ${run.costUsd.toFixed(2)}</>}
-        {run.commit && <> · commit {run.commit.slice(0, 7)}</>}
-      </p>
-    </section>
-  );
-}
-
-function ResultRow({ r, active, selected, onSeek }) {
-  const s = STATUS[r.status] || STATUS.pending;
-  const problem = r.status === 'failed' || r.status === 'could_not_verify';
-  const [open, setOpen] = useState(problem);
-  // Rows mount while the run is still pending; open a problem as soon as it is judged.
-  useEffect(() => { if (problem) setOpen(true); }, [problem]);
-  const waiting = r.status === 'pending';
-  return (
-    <li className={`result ${s.tone} ${selected ? 'selected' : ''}`}>
-      <div className="row space top">
-        <button className="result-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-          <span className={`badge ${s.tone}`}>{waiting && active ? <span className="spinner tiny" /> : s.icon}</span>
-          <span className="criterion"><b>{r.position}.</b> {r.criterion}</span>
-        </button>
-        <div className="row gap nowrap">
-          <span className={`lozenge ${s.tone}`}>{waiting && active ? 'Testing…' : s.label}</span>
-          {onSeek && r.startedAt != null && <button className="link small" onClick={onSeek}>▶ {fmtTime(r.startedAt)}</button>}
-        </div>
-      </div>
-      {open && !waiting && (
-        <div className="detail">
-          {r.expected && <p><span className="k">Expected</span> {r.expected}</p>}
-          {r.status === 'could_not_verify'
-            ? <p><span className="k">Blocked by</span> {r.blocker || r.observed}</p>
-            : r.observed && <p><span className="k">Observed</span> {r.observed}</p>}
-          {r.overrideReason && <p><span className="k">Accepted because</span> {r.overrideReason}</p>}
-          {r.attempts > 1 && <p className="muted small">Checked {r.attempts} times; this is the last result.</p>}
-          {r.screenshotUrl && (
-            <a href={r.screenshotUrl} onClick={(e) => { e.preventDefault(); router.open(r.screenshotUrl); }}>
-              <img className="shot" src={r.screenshotUrl} alt={`Screen when criterion ${r.position} was judged`} />
-            </a>
-          )}
-        </div>
-      )}
     </li>
   );
 }
@@ -392,24 +477,37 @@ function Evidence({ ev }) {
   const errors = ev.consoleErrors || [];
   const requests = ev.failedRequests || [];
   const notTested = ev.notTested || [];
-  if (!errors.length && !requests.length && !notTested.length && !ev.contactSheetUrl) return null;
+  const tabs = [
+    { key: 'console', label: 'Console', Icon: I.Terminal, count: errors.length },
+    { key: 'network', label: 'Network', Icon: I.Globe, count: requests.length },
+    ...(notTested.length ? [{ key: 'skipped', label: 'Not tested', Icon: I.EyeOff, count: notTested.length, neutral: true }] : []),
+    ...(ev.contactSheetUrl ? [{ key: 'frames', label: 'Frames', Icon: I.Frames }] : []),
+  ];
+  const [tab, setTab] = useState(null);
+  if (!ev.recordingUrl && !errors.length && !requests.length && !notTested.length) return null;
   return (
     <div className="evidence">
-      <Collapsible title={`Browser errors (${errors.length})`} empty="No errors in the browser console.">
-        {errors.length > 0 && <ul className="mono">{errors.map((e, i) => <li key={i}><span className="k">{e.kind}</span> {e.text}</li>)}</ul>}
-      </Collapsible>
-      <Collapsible title={`Failed requests (${requests.length})`} empty="Every request succeeded.">
-        {requests.length > 0 && <ul className="mono">{requests.map((q, i) => <li key={i}><span className="k">{q.status}</span> {q.method} {shortUrl(q.url, 90)}</li>)}</ul>}
-      </Collapsible>
-      {notTested.length > 0 && (
-        <Collapsible title={`Not tested (${notTested.length})`} defaultOpen>
-          <ul>{notTested.map((n, i) => <li key={i}><b>{n.what}</b>: {n.why}</li>)}</ul>
-        </Collapsible>
+      <div className="ev-tabs" role="tablist">
+        {tabs.map(({ key, label, Icon, count, neutral }) => (
+          <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'on' : ''} onClick={() => setTab(tab === key ? null : key)}>
+            <Icon /> {label}
+            {count !== undefined && <span className={`count ${count === 0 ? 'clean' : neutral ? '' : 'bad'}`}>{count === 0 ? <I.Check /> : count}</span>}
+          </button>
+        ))}
+      </div>
+      {tab === 'console' && (errors.length ? (
+        <ul className="ev-list mono">{errors.map((e, i) => <li key={i}><span className="ev-kind">{e.kind === 'uncaught' ? 'Uncaught' : 'Error'}</span>{e.text}</li>)}</ul>
+      ) : <div className="ev-clean"><I.Check /> No errors in the browser console during the run.</div>)}
+      {tab === 'network' && (requests.length ? (
+        <ul className="ev-list mono">{requests.map((q, i) => <li key={i}><span className="ev-kind">{q.status}</span>{q.method} {shortUrl(q.url, 80)}</li>)}</ul>
+      ) : <div className="ev-clean"><I.Check /> Every request the page made succeeded.</div>)}
+      {tab === 'skipped' && (
+        <ul className="ev-list">{notTested.map((n, i) => <li key={i}><RichText text={`**${n.what}** — ${n.why}`} /></li>)}</ul>
       )}
-      {ev.contactSheetUrl && (
-        <Collapsible title="Every screen change">
-          <img className="sheet" src={ev.contactSheetUrl} alt="Contact sheet of every visual change during the run" />
-        </Collapsible>
+      {tab === 'frames' && (
+        <a href={ev.contactSheetUrl} onClick={(e) => openExternal(e, ev.contactSheetUrl)}>
+          <img className="frames" src={ev.contactSheetUrl} alt="Every visual change during the run" loading="lazy" />
+        </a>
       )}
     </div>
   );
@@ -418,12 +516,18 @@ function Evidence({ ev }) {
 function History({ runs, current, onOpen }) {
   return (
     <section className="history">
-      <h4>Run history</h4>
+      <div className="eyebrow">Run history</div>
       <ul>
         {runs.map((r) => (
-          <li key={r.id} className={r.id === current ? 'current' : ''}>
-            <button className="link" onClick={() => onOpen(r.id)}>{fmtDate(r.createdAt)}</button>
-            <span className="muted small"> · {r.statusLine}{r.trigger !== 'run' ? ` · ${r.trigger.replace('_', ' ')}` : ''}</span>
+          <li key={r.id}>
+            <button className={`hist ${r.id === current ? 'on' : ''}`} onClick={() => onOpen(r.id)}>
+              <span className="hist-strip">
+                {['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'].flatMap((k) =>
+                  Array.from({ length: r.counts?.[k] || 0 }, (_, i) => <i key={`${k}${i}`} className={STATUS[k].tone} />))}
+              </span>
+              <span className="hist-line">{r.statusLine}</span>
+              <span className="hist-when">{fmtWhen(r.createdAt)}{r.trigger !== 'run' ? ` · ${r.trigger.replace('_', ' ')}` : ''}</span>
+            </button>
           </li>
         ))}
       </ul>
@@ -431,34 +535,24 @@ function History({ runs, current, onOpen }) {
   );
 }
 
-function Collapsible({ title, children, empty, defaultOpen = false }) {
-  const [open, setOpen] = useState(defaultOpen);
+function Notice({ tone, title, children, onClose }) {
   return (
-    <div className="collapsible">
-      <button className="link" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? '▾' : '▸'} {title}</button>
-      {open && <div className="collapsible-body">{children || <p className="muted small">{empty}</p>}</div>}
+    <div className={`notice ${tone}`} role="alert">
+      <div className="notice-head"><strong>{title}</strong>{onClose && <button className="btn-link small" onClick={onClose}>Dismiss</button>}</div>
+      <RichText text={typeof children === 'string' ? children : String(children ?? '')} />
     </div>
   );
 }
 
-function Banner({ tone, title, children, onClose }) {
+function Skeleton() {
   return (
-    <div className={`banner ${tone}`} role="alert">
-      <div className="row space top">
-        <b>{title}</b>
-        {onClose && <button className="link small" onClick={onClose}>Dismiss</button>}
+    <div className="tn">
+      <div className="skeleton">
+        <div className="sk sk-band" />
+        <div className="sk sk-line w60" />
+        <div className="sk sk-line w90" />
+        <div className="sk sk-line w75" />
       </div>
-      <div>{children}</div>
     </div>
   );
-}
-
-function shortUrl(url, max = 60) {
-  try {
-    const u = new URL(url);
-    const s = u.host + (u.pathname === '/' ? '' : u.pathname);
-    return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-  } catch {
-    return url;
-  }
 }

@@ -40,6 +40,10 @@ How to work:
   could remove it.
 - `expected` is what the criterion says should happen, in concrete terms for this page.
   `observed` must quote what you saw on the page (texts, counts, states), not intentions.
+- Write `expected` and `observed` as short Markdown for a reviewer who reads the ticket, not
+  the code: quote exact page text in double quotes ("2 items left"), put selectors, URLs and
+  values in backticks (`.todo-count`), bold the control you used (**Clear completed**), and use
+  a short "- " list when you observed several separate facts. Two or three sentences at most.
 - If you notice something relevant that you deliberately did not exercise (another page,
   a destructive action, a payment), call `note_not_tested` once for it with the reason.
 - Act like a real user: hover over menus and tooltips, drag items where the UI is

@@ -1,0 +1,63 @@
+// Development-only fixtures so the panel can be designed in a normal browser (npm run dev).
+// Never bundled in production builds: api.js imports this only when import.meta.env.DEV.
+const ticket = {
+  id: '10001', key: 'KAN-1', summary: 'Todo list: add and complete todos', type: 'Story',
+  criteria: [
+    'A user can add a todo by typing it in the input and pressing Enter; it appears in the list.',
+    'Marking a todo as complete lowers the "items left" counter by one.',
+    'A completed todo is removed from the list automatically right after it is checked.',
+  ],
+  source: 'section', previewUrl: 'https://demo.playwright.dev/todomvc/', outOfScope: ['Editing a todo in place'],
+  loomLinks: [], guessed: false,
+};
+const iso = (minsAgo) => new Date(Date.now() - minsAgo * 60000).toISOString();
+const results = [
+  { position: 1, criterion: ticket.criteria[0], status: 'passed', attempts: 1, startedAt: 0, judgedAt: 29,
+    expected: 'Typing **Buy milk** into the `.new-todo` input and pressing Enter adds it to the list.',
+    observed: 'Typed "Buy milk", pressed Enter. The list now shows one item, "Buy milk", and the counter reads "1 item left".',
+    screenshotUrl: 'https://placehold.co/1440x900/f4f5f7/172b4d?text=TodoMVC+%E2%80%94+Buy+milk' },
+  { position: 2, criterion: ticket.criteria[1], status: 'passed', attempts: 1, startedAt: 29, judgedAt: 39,
+    expected: 'Checking the todo changes the counter from `1 item left` to `0 items left`.',
+    observed: 'Clicked the **Toggle Todo** checkbox. Counter changed from "1 item left" to "0 items left".' },
+  { position: 3, criterion: ticket.criteria[2], status: 'failed', attempts: 2, startedAt: 39, judgedAt: 64,
+    expected: 'After checking its **Toggle Todo** checkbox, the completed todo is removed from the list without clicking *Clear completed*.',
+    observed: 'Checked "Buy milk". It stayed visible in `.todo-list`, struck through:\n- `checked=true` on the checkbox\n- counter shows "0 items left"\n- a "Clear completed" button appeared instead',
+    screenshotUrl: 'https://placehold.co/1440x900/fff1ec/ae2e24?text=Still+in+the+list' },
+];
+const finished = {
+  id: 'run-2', issueKey: 'KAN-1', state: 'finished', trigger: 'run', viewport: 'desktop',
+  previewUrl: ticket.previewUrl, commit: null, error: null,
+  summary: '2 of 3 criteria passed, 1 failed.', statusLine: '1 failed · 2 of 3 passed',
+  counts: { passed: 2, failed: 1, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 },
+  createdAt: iso(4), startedAt: iso(4), finishedAt: iso(2.9), model: 'gemini', modelCalls: 14, costUsd: 0.087,
+  browserActions: 27, results,
+  evidence: {
+    recordingUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm', recordingSeconds: 65,
+    consoleErrors: [{ kind: 'console.error', text: 'Warning: Each child in a list should have a unique "key" prop.' }],
+    failedRequests: [], notTested: [{ what: 'Editing a todo in place', why: 'Listed as out of scope on the ticket' }],
+    contactSheetUrl: null, agentNotes: null,
+  },
+};
+const running = {
+  ...finished, id: 'run-3', state: 'running', summary: 'Testing: 1 of 3 criteria checked so far.', statusLine: 'Testing 1/3',
+  createdAt: iso(0.6), startedAt: iso(0.6), finishedAt: null, costUsd: 0.02,
+  counts: { passed: 1, failed: 0, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 2 },
+  results: results.map((r, i) => (i === 0 ? r : { ...r, status: 'pending', expected: null, observed: null, startedAt: null, judgedAt: null })),
+  evidence: null,
+};
+const older = { ...finished, id: 'run-1', createdAt: iso(60 * 5), statusLine: '3 of 3 passed', trigger: 'rerun',
+  counts: { passed: 3, failed: 0, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 } };
+
+export function mockState() {
+  const mode = new URLSearchParams(window.location.search).get('mock') || 'finished';
+  if (mode === 'ready') return { ticket, latestRun: null, history: [] };
+  if (mode === 'running') return { ticket, latestRun: running, history: [finished, older] };
+  if (mode === 'blocked') {
+    const blocked = { ...finished, summary: 'Nothing could be verified (the preview asks for a login).', statusLine: '0 of 3 passed · 3 unverified',
+      counts: { passed: 0, failed: 0, could_not_verify: 3, not_tested: 0, overridden: 0, pending: 0 },
+      results: results.map((r) => ({ ...r, status: 'could_not_verify', blocker: 'The preview redirects to `/login`. Add a **test account** in TestNinja settings so the agent can sign in.' })) };
+    return { ticket, latestRun: blocked, history: [] };
+  }
+  return { ticket, latestRun: finished, history: [older] };
+}
+export const mockRun = (id) => ({ run: { ...older, id } });

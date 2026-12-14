@@ -5,7 +5,8 @@ modules:
       resolver:
         endpoint: testninja-remote
       title: TestNinja
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      # App icon, served from the 'icon' resource below (source: assets/icon/build_icon.py).
+      icon: resource:icon;testninja-icon.svg
   endpoint:
     # Keys are limited to 23 characters (see docs/findings.md).
     - key: testninja-remote
@@ -17,6 +18,9 @@ resources:
   # Custom UI (React, Vite). Build with: npm --prefix static/results run build
   - key: results
     path: static/results/dist
+  # Only the icon SVG, copied from assets/icon/ so the build script and large PNGs are not uploaded.
+  - key: icon
+    path: static/icon
 remotes:
   - key: testninja-backend
     baseUrl: https://testninja-backend-958932356400.us-east4.run.app
