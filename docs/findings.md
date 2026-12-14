@@ -102,3 +102,27 @@ Script: `spikes/cursor_gestures.py` (no model calls).
 - Custom UI plays a WebM from a signed Cloud Storage link inline once
   `permissions.external.media` lists `https://storage.googleapis.com` (risk check answered).
 - Live progress by polling every 3 s works; Forge Realtime not needed yet.
+
+## Phase 1 done: three seeded tickets, three identical runs each (15 Dec 2026)
+
+Sample app Ninja Tasks (`demo/sample-app`, https://ninja-tasks.vercel.app) with a login; tickets
+created by Settings > Load sample project, signed in with the saved test account.
+
+| Ticket | Expected | Runs 1-3 (after the fixes below) | Time | Cost |
+|---|---|---|---|---|
+| KAN-2 Add tasks with a priority | passes | 3 of 3 passed, all three runs | 54-82 s | $0.07-0.09 |
+| KAN-3 Search tasks by title | seeded bug | criterion 2 (case-insensitive) failed after 2 attempts, all three | 82-148 s | $0.12-0.22 |
+| KAN-4 Bulk-archive completed tasks | flag off | nothing could be verified (feature flag bulk-archive is off), all three | 51-89 s | $0.08-0.09 |
+
+What the first runs taught, and the fixes:
+- The agent only saw the criteria, so a feature described as flagged looked like a failure.
+  Runs now carry the ticket summary and the rest of the description as context (the criteria
+  section, which may hold reviewer notes, stays out).
+- Strikethrough and other visual states are not in the accessibility tree; the agent marked
+  them could-not-verify. A `computed_style` tool now reads computed CSS.
+- ADK runs parallel tool calls concurrently: a click landed before the form was filled. Browser
+  actions now go through a lock, in the order the model asked for them.
+- Issue panels appear only on tickets where someone added them. A `jira:issueContext` module now
+  shows TestNinja, collapsed, on every work item.
+- Neon closes idle connections; the pool now checks connections before use.
+- Sign-in with a saved account works; the password never reaches the model or any log.
