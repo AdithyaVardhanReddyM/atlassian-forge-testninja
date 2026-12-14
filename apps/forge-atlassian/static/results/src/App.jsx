@@ -352,7 +352,10 @@ function RunView({ run, ticket, isLatest, busy, onRun, onCancel }) {
 
 function ResultRow({ r, active, selected, onSeek }) {
   const s = STATUS[r.status] || STATUS.pending;
-  const [open, setOpen] = useState(r.status === 'failed' || r.status === 'could_not_verify');
+  const problem = r.status === 'failed' || r.status === 'could_not_verify';
+  const [open, setOpen] = useState(problem);
+  // Rows mount while the run is still pending; open a problem as soon as it is judged.
+  useEffect(() => { if (problem) setOpen(true); }, [problem]);
   const waiting = r.status === 'pending';
   return (
     <li className={`result ${s.tone} ${selected ? 'selected' : ''}`}>

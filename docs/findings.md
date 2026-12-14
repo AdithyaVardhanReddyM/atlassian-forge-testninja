@@ -77,3 +77,24 @@ Script: `spikes/cursor_gestures.py` (no model calls).
 - With Chrome on Secure DNS (Cloudflare), KAN-1 shows "Not tested" and "Service connected,
   backend 0.1.0, development"; Cloud Run logged `POST /forge/jira/issue-panel` 200 and Neon
   `installations` holds the opensoftware.atlassian.net row.
+
+## Phase 1 testing loop on a Jira ticket — first run end to end (15 Dec 2026)
+
+- KAN-1 run from the Custom UI panel: criteria and preview read from the real ADF description;
+  Cloud Run Job `testninja-runner` (us-east4, 1 vCPU, 1 GiB, 30 min task timeout, no retries)
+  tested 3 criteria in 68 s for about $0.09 (27 browser actions). Results: passed, passed,
+  failed (the deliberately false criterion), retried once before being reported. Recording
+  65 s, chaptered per criterion, opened at the failure; screenshot per criterion.
+- The backend starts each run with the Cloud Run Admin API (`jobs:run` with env overrides:
+  run id, per-run HMAC token, backend URL). The runner never touches the database; it reads
+  its inputs from `/runner/runs/{id}` and reports to `/runner/runs/{id}/events`.
+- Evidence lives in `gs://testninja-evidence-testninjs` (uniform access, public access
+  prevented) under `<installation>/runs/<run>/`. The panel gets 60-minute V4 signed links,
+  signed through the IAM signBlob API (the compute service account has Token Creator on itself).
+- Forge Remote sends the app's Jira token when the endpoint module has
+  `auth.appSystemToken.enabled: true`; the backend reads the ticket with it from
+  `api.atlassian.com/ex/jira/<cloudId>`. Adding `read:jira-work` and the media and image
+  egress made this a major version; `forge install --upgrade` went through without a prompt.
+- Custom UI plays a WebM from a signed Cloud Storage link inline once
+  `permissions.external.media` lists `https://storage.googleapis.com` (risk check answered).
+- Live progress by polling every 3 s works; Forge Realtime not needed yet.
