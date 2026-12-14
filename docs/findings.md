@@ -45,7 +45,7 @@ Script: `spikes/cursor_gestures.py` (no model calls).
   (a case many tools fail); page and horizontal scroll worked. 14 s for the whole check.
 - The agent now has `hover`, `drag`, `double_click`, `scroll` and `select_option` tools.
 
-## Forge Remote from Jira to the Cloud Run backend — deployed, panel blocked by local DNS
+## Forge Remote from Jira to the Cloud Run backend — working end to end
 
 - Forge app `TestNinja`, id `96424488-2630-4fe7-8071-39121ca49ec1`, Developer Space "TestNinja".
   Installed (development) on opensoftware.atlassian.net. Forge CLI stays on 14.2.0: 16.x needs
@@ -74,3 +74,6 @@ Script: `spikes/cursor_gestures.py` (no model calls).
   `dig <frame host>` against the local resolver.
 - Moved `@forge/react` and `@forge/bridge` off the template's `-next` prereleases to the stable
   12.6.1 and 7.5.0.
+- With Chrome on Secure DNS (Cloudflare), KAN-1 shows "Not tested" and "Service connected,
+  backend 0.1.0, development"; Cloud Run logged `POST /forge/jira/issue-panel` 200 and Neon
+  `installations` holds the opensoftware.atlassian.net row.
