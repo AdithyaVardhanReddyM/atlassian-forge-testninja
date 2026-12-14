@@ -63,3 +63,6 @@ Script: `spikes/cursor_gestures.py` (no model calls).
   `&hostaddr=<ip>` to `DATABASE_URL` (resolve with `dig @1.1.1.1`) or switch the Mac to public DNS.
   Cloud Run resolves Neon normally.
 - Sample ticket KAN-1 holds the TodoMVC criteria used in the agent check.
+- Endpoint module keys are limited to 23 characters (`^[a-zA-Z0-9_-]+$`); `forge lint` does
+  not catch a longer one. Our first key (26 characters) left the panel on Jira's loading
+  skeleton with no request reaching the backend. Renamed to `testninja-remote`.

@@ -3,12 +3,12 @@ modules:
     - key: testninja-issue-panel
       resource: main
       resolver:
-        endpoint: testninja-backend-endpoint
+        endpoint: testninja-remote
       render: native
       title: TestNinja
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   endpoint:
-    - key: testninja-backend-endpoint
+    - key: testninja-remote
       remote: testninja-backend
 resources:
   - key: main
