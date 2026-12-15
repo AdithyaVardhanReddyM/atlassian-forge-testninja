@@ -175,7 +175,7 @@ TestNinja keeps its own copy of every recording regardless. No Marketplace app f
 | | GitHub | Bitbucket |
 |---|---|---|
 | Result on the pull request | Required check | Merge check (blocking needs the Premium plan) |
-| Finding the preview | Deployment records, then comments | Build statuses, then comments |
+| Finding the preview | Deployment records, the TestNinja step, address rules, then comments | The TestNinja step, build statuses, Vercel, address rules, then comments |
 | Connecting to Jira | Jira admin installs TestNinja, GitHub owner installs the GitHub app | Jira admin installs TestNinja, workspace admin installs the Bitbucket app |
 
 The same backend design extends to GitLab and Azure DevOps later.

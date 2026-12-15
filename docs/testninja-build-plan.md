@@ -170,10 +170,25 @@ No code host yet. A person pastes a preview address on the ticket and presses Ru
 
 **Done when** the full demo works on Bitbucket: open a pull request with the seeded bug, the ticket shows a failed criterion and the merge is blocked; push a fix, the old results are marked outdated, the new run passes, someone approves, and the merge goes through.
 
+## Phase 2b — Previews on any hosting
+
+Done before phase 3, so GitHub plugs into the same design. Code: `services/backend/src/testninja_backend/previews.py`, the runner's `access.py`, `integrations/`, and the Previews section of the settings page.
+
+- One record of which commit runs at which address (`deployments`). Every source writes to it: the TestNinja step, build statuses, Vercel, address rules, links in comments. A later report of another commit at the same address supersedes the earlier one, so a shared server is never tested as running a commit it no longer runs.
+- The TestNinja step: `POST /report/deployment` with a key per Jira site (only its hash is stored). A curl snippet for Bitbucket Pipelines and any CI, a Bitbucket Pipe and a GitHub Action in `integrations/`. The step never fails the team's build unless asked to.
+- The team's own addresses (`*.preview.acme.com`): links on them are trusted anywhere, they choose the preview when a commit has several (monorepos), and test passwords are typed only on them, on a trusted preview's own address and on each account's sign-in address. Patterns that would match strangers' sites (`*.vercel.app`) are refused.
+- Address rules (`https://pr-{pr}.preview.acme.com`): used once the commit's builds pass; with a version page, only once it shows the commit. Waiting pull requests are checked again every five minutes.
+- Preview access: Vercel protection bypass, username and password, or any header (Cloudflare Access), sent by the browser only to the addresses each is saved for.
+- Waiting notes on the pull request and the Jira card: what was found on the commit and the one thing to change. "Preview build failed" when the build failed.
+- The runner waits up to three minutes for a fresh preview to answer, and names a login wall (Vercel, Cloudflare Access, a password, an IP allowlist) instead of failing every criterion vaguely.
+- "Check my setup" on the settings page: where the latest open pull requests would be tested, and whether the browser can get in.
+
+Later, from the same record: testing after merge on staging, fixed outbound addresses and an SSH tunnel for private networks, and running the build in a TestNinja sandbox when a team has no preview at all.
+
 ## Phase 3 — GitHub
 
 - GitHub App with installation linked to the Jira site, following the same pairing step.
-- Preview from deployment statuses, then from comments; Vercel and Netlify tested.
+- GitHub deployment records as one more source for `previews.discover`, then the same sources as Bitbucket; the GitHub Action for the TestNinja step; Vercel and Netlify tested.
 - Required check through the Checks API with the same status text.
 - The same single comment and comment commands.
 
@@ -233,6 +248,8 @@ This is the first complete product. **Stop here, use it on the sample app for a 
 - Optional spoken summary so Loom can generate chapters and a summary.
 
 ## Phase 9 — Mobile apps
+
+Needs its own infrastructure, separate from the web browser runs: cloud Android emulators and iOS simulators, with the provider chosen at the start of this phase. Phone-sized screens for web apps are not part of this phase; they already run in the normal browser run.
 
 - Upload step for app builds: a Bitbucket Pipe and a GitHub Action.
 - Automatic pickup from GitHub build output and Expo's build service.

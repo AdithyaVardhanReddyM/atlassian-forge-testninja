@@ -126,3 +126,18 @@ What the first runs taught, and the fixes:
   shows TestNinja, collapsed, on every work item.
 - Neon closes idle connections; the pool now checks connections before use.
 - Sign-in with a saved account works; the password never reaches the model or any log.
+
+## Previews on any hosting (15 Dec 2026)
+
+- How others find the app to test: QA.tech detects Vercel and Netlify previews on GitHub and
+  offers an SSH tunnel; Spur reads Vercel (with the bypass secret) or deploy-bot links, or takes
+  `override_urls` from a workflow; QA Wolf reads GitHub deployment records or a "notify on
+  deploy" Action; TestMu's Kane CLI takes `--url`; Revyl uploads a build tagged with commit and
+  PR. None detects previews on Bitbucket, and none runs the pull request itself.
+- Bitbucket Pipelines' proxy (localhost:29418) reportedly refuses build-status writes, so the
+  TestNinja step cannot skip its key that way. It uses a key per Jira site.
+- agent-browser `open <url> --headers <json>` keeps the headers for later navigations on that
+  origin and never sends them to other origins (checked against httpbin and postman-echo). The
+  runner sends preview access this way.
+- The browser sandbox image `testninja-browser-v1` runs Debian 13 with Node 20, curl and
+  agent-browser 0.45, so the readiness check runs in the sandbox with Node's fetch.

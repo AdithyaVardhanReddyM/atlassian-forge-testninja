@@ -385,7 +385,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
 const PR_TONE = (pr) => (pr.state === 'merged' ? (pr.mergeAllowed ? 'success' : 'warning')
   : pr.state === 'declined' ? 'neutral'
   : pr.mergeAllowed ? 'success'
-  : /Changes requested|did not finish/.test(pr.status) ? 'danger'
+  : /Changes requested|did not finish|build failed/.test(pr.status) ? 'danger'
     : /Awaiting approval/.test(pr.status) ? 'warning'
       : /Testing|Queued/.test(pr.status) ? 'information' : 'neutral');
 
@@ -448,6 +448,10 @@ function PullRequestCard({ pr, me, onReviewed }) {
           <span>{gate.text}</span>
         </div>
       </div>
+
+      {pr.state === 'open' && !pr.previewUrl && pr.previewNote && (
+        <div className="pr-note"><I.InfoCircle /><RichText text={pr.previewNote} /></div>
+      )}
 
       {pr.approval && (
         <div className={`review-note ${pr.approval.decision === 'approved' ? 'ok' : 'bad'}`}>

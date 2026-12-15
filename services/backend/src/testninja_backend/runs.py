@@ -230,14 +230,15 @@ async def start_run(body: StartRunRequest,
     pr_link = None
     async with db.pool.connection() as conn:
         cur = await conn.execute(
-            """select id, preview_url, repo_full_name, pr_number, head_commit from pull_requests
+            """select id, preview_url, repo_full_name, pr_number, head_commit, preview_trusted
+               from pull_requests
                where jira_installation = %s and issue_key = %s and state = 'open'
                  and preview_url is not null order by updated_at desc limit 1""",
             (ctx.installation_id, body.issueKey))
         row = await cur.fetchone()
     if row and not body.previewUrl:
         pr_link = {"id": str(row[0]), "host": "bitbucket", "repo": row[2], "number": row[3],
-                   "commit": row[4], "preview": row[1]}
+                   "commit": row[4], "preview": row[1], "trusted": row[5]}
     criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
     preview = (body.previewUrl or (pr_link or {}).get("preview")
                or (previous or {}).get("previewUrl") or ticket["previewUrl"] or "").strip()
@@ -274,7 +275,10 @@ async def start_run(body: StartRunRequest,
         run_id = await insert_and_launch(
             conn, installation_id=ctx.installation_id, issue_key=body.issueKey, ticket=ticket,
             preview=preview, criteria=criteria, trigger=body.mode, triggered_by=ctx.account_id,
-            steering=body.steering, viewport=body.viewport, account_id=account_id, pr=pr_link)
+            steering=body.steering, viewport=body.viewport, account_id=account_id, pr=pr_link,
+            # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
+            preview_trusted=(pr_link or {}).get("trusted", True) is not False
+            if preview == (pr_link or {}).get("preview") else True)
         return {"alreadyRunning": False,
                 "run": await load_run(conn, str(run_id), ctx.installation_id)}
 
@@ -285,7 +289,7 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             viewport: str = "desktop", account_id: str | None = None,
                             pr: dict | None = None, purpose: str = "test",
                             baseline_of: str | None = None, baseline_branch: str | None = None,
-                            commit: str | None = None) -> str:
+                            commit: str | None = None, preview_trusted: bool = True) -> str:
     """Create a run with one pending result per criterion, then start its runner.
     `pr` links the run to a pull request: {id, host, repo, number, commit}. A baseline run
     (purpose "baseline") repeats another run's failures on the branch its pull request
@@ -297,15 +301,15 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  triggered_by, steering, viewport, test_account_id,
                                  ticket_summary, ticket_context, host, repository,
                                  pull_request, commit_sha, pull_request_id, purpose,
-                                 baseline_of, baseline_branch)
+                                 baseline_of, baseline_branch, preview_trusted)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s)
+                       %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
              pr.get("host"), pr.get("repo"), str(pr["number"]) if pr.get("number") else None,
              commit or pr.get("commit"), pr.get("id"), purpose, baseline_of,
-             baseline_branch))).fetchone())[0]
+             baseline_branch, preview_trusted))).fetchone())[0]
         for i, c in enumerate(criteria, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion)
@@ -375,7 +379,8 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         cur = await conn.execute(
             """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
                       r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
-                      a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context
+                      a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context,
+                      r.preview_trusted
                from runs r left join test_accounts a on a.id = r.test_account_id
                where r.id = %s""", (run_id,))
         row = await cur.fetchone()
@@ -386,7 +391,14 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             "order by position", (run_id,))).fetchall()
         ev = await (await conn.execute(
             "select not_tested from run_evidence where run_id = %s", (run_id,))).fetchone()
-    return {"runId": run_id, "issueKey": row[0], "previewUrl": row[1], "steering": row[2],
+        # Where the test password may be typed: the team's own addresses, the account's
+        # sign-in address, and the preview itself unless anyone could have posted its link.
+        from .previews import app_addresses, host_of
+        password_hosts = list(await app_addresses(conn, row[5]))
+        for url, ok in ((row[8], True), (row[1], row[14] is not False)):
+            if ok and host_of(url) and host_of(url) not in password_hosts:
+                password_hosts.append(host_of(url))
+    return {"passwordHosts": password_hosts,"runId": run_id, "issueKey": row[0], "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
             "criteria": [{"position": p, "text": c} for p, c in crit],
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
@@ -407,6 +419,20 @@ async def runner_secret(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
     if not row or not row[1]:
         raise HTTPException(404, {"error": "no password for this run"})
     return {"password": unseal(row[0], row[1])}
+
+
+@router.get("/runner/runs/{run_id}/access")
+async def runner_access(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+    """Headers that get the browser past the preview's protection (a Vercel bypass secret, a
+    password, a service token), for this run's preview address only, while the run is active."""
+    from .previews import access_headers
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """select installation_id, preview_url from runs
+               where id = %s and state in ('queued', 'running')""", (run_id,))).fetchone()
+        if not row:
+            raise HTTPException(404, {"error": "run not active"})
+        return {"url": row[1], "headers": await access_headers(conn, row[0], row[1])}
 
 
 class RunnerEvent(BaseModel):

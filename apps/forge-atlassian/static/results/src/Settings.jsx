@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
 import { checkAccount, connectVercel, deleteAccount, disconnectVercel, getVercel, linkWorkspace, listAccounts, listProjects, listWorkspaces, loadSample, saveAccount, setSelfApproval } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
+import Previews from './Previews.jsx';
 import { Message, StatusMark } from './App.jsx';
 import * as I from './icons.jsx';
 
@@ -117,6 +118,8 @@ export default function Settings() {
       </section>
 
       <Bitbucket />
+
+      <Previews />
 
       <Vercel />
 

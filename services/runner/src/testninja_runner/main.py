@@ -28,6 +28,7 @@ from google.adk.agents.run_config import RunConfig  # noqa: E402
 from google.adk.runners import InMemoryRunner  # noqa: E402
 from google.genai import types  # noqa: E402
 
+from .access import wait_until_ready  # noqa: E402
 from .agent import CriterionResult, RunState, build_agent, task_message  # noqa: E402
 from .sandbox import BrowserSandbox, SandboxCommandError, open_browser_sandbox  # noqa: E402
 
@@ -60,6 +61,16 @@ class Backend:
     async def password(self) -> str | None:
         r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/secret")
         return r.json().get("password") if r.status_code == 200 else None
+
+    async def access_headers(self) -> dict:
+        """Headers that get past the preview's protection; {} when none are saved (or the
+        backend is older and has no such route)."""
+        try:
+            r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/access")
+            return (r.json().get("headers") or {}) if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError) as err:
+            log.warning("could not read preview access: %s", err)
+            return {}
 
     async def event(self, **payload) -> None:
         for attempt in range(3):
@@ -153,6 +164,8 @@ async def test_run(backend: Backend) -> None:
     preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
     account = inputs.get("account")
     password = await backend.password() if account and account.get("hasPassword") else None
+    headers = await backend.access_headers()
+    password_hosts = inputs.get("passwordHosts")
     evidence = Evidence(inputs["evidencePrefix"])
     usage = {"modelCalls": 0, "tokensIn": 0, "tokensOut": 0, "costUsd": 0.0,
              "browserActions": 0}
@@ -165,11 +178,19 @@ async def test_run(backend: Backend) -> None:
     try:
         w, h = VIEWPORTS.get(viewport, VIEWPORTS["desktop"])
         await browser.browser("set", "viewport", str(w), str(h), check=False)
-        try:
-            await browser.browser("open", preview, timeout=60)
-        except SandboxCommandError as err:
-            blocker = (f"The preview address did not load ({err.output[-200:].strip()}). "
-                       "Check that the preview is deployed and reachable from the internet.")
+        # Wait until the preview answers (a fresh deploy can take a minute), and stop with a
+        # plain reason when a login wall or an IP allowlist is in the way.
+        blocker = await wait_until_ready(browser, preview, headers)
+        if not blocker:
+            try:
+                # Access headers go to the preview's own address only, for the whole run.
+                args = ["open", preview] + (["--headers", json.dumps(headers)] if headers else [])
+                await browser.browser(*args, timeout=60, log_as=["open", preview] + (
+                    ["--headers", "<access>"] if headers else []))
+            except SandboxCommandError as err:
+                blocker = (f"The preview address did not load ({err.output[-200:].strip()}). "
+                           "Check that the preview is deployed and reachable from the internet.")
+        if blocker:
             for pos, text in zip(positions, criteria):
                 await backend.event(type="result", position=pos, status="could_not_verify",
                                     expected=text, observed=blocker, blocker=blocker, attempts=1)
@@ -177,7 +198,8 @@ async def test_run(backend: Backend) -> None:
             return
         await browser.start_recording("/tmp/run.webm")
         state = RunState(browser=browser, criteria=criteria, positions=positions,
-                         password=password)
+                         password=password, password_hosts=password_hosts,
+                         preview_url=preview)
 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
@@ -223,7 +245,8 @@ async def test_run(backend: Backend) -> None:
                               recording_started=state.recording_started,
                               last_judged_at=state.offset(), actions=state.actions,
                               not_tested=state.not_tested, on_result=report,
-                              password=password)
+                              password=password, password_hosts=password_hosts,
+                              preview_url=preview)
             await asyncio.wait_for(run_agent_pass(state2, task_message(
                 preview, state2.criteria, steering=inputs.get("steering"),
                 out_of_scope=inputs.get("outOfScope"), retry_notes=notes, viewport=viewport,

@@ -1,0 +1,13 @@
+name: TestNinja report deploy
+image: us-docker.pkg.dev/testninjs/public/testninja-report:1
+category: Testing
+description: Tell TestNinja where this commit was deployed, so it can test the pull request's Jira acceptance criteria there.
+repository: https://github.com/AdithyaVardhanReddyM/atlassian-forge-testninja
+vendor:
+  name: TestNinja
+maintainer:
+  name: TestNinja
+tags:
+  - testing
+  - preview
+  - jira

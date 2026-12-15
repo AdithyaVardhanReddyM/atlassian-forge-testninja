@@ -97,3 +97,39 @@ export function mockState() {
   return { ticket, latestRun: finished, history: [older], pullRequests, accountId: 'acct-me' };
 }
 export const mockRun = (id) => ({ run: { ...older, id } });
+
+// Previews settings: one address, one rule, one access entry; ?previews=empty starts blank.
+let previewState = null;
+export const mockPreviews = (change = {}) => {
+  if (!previewState) {
+    const empty = new URLSearchParams(window.location.search).get('previews') === 'empty';
+    previewState = empty
+      ? { addresses: [], rules: [], access: [], key: null }
+      : {
+        addresses: ['*.preview.acme.com', 'ninja-tasks-*.vercel.app'],
+        rules: [{ id: 'r1', repository: 'acme/ninja-tasks', template: 'https://pr-{pr}.preview.acme.com', versionPath: '/version.json' }],
+        access: [{ id: 'a1', addresses: 'ninja-tasks-*.vercel.app', kind: 'vercel', name: null, createdAt: iso(5) }],
+        key: { hint: 'x9Qa', createdAt: iso(4), lastUsedAt: iso(1) },
+      };
+  }
+  if (change.addresses) previewState.addresses = change.addresses;
+  if (change.rule) previewState.rules = [...previewState.rules, { id: `r${Date.now()}`, ...change.rule }];
+  if (change.access) previewState.access = [...previewState.access, { id: `a${Date.now()}`, ...change.access, secret: undefined, createdAt: iso(0) }];
+  if (change.key) previewState.key = { hint: 'abcd', createdAt: iso(0), lastUsedAt: null };
+  return {
+    ...previewState,
+    reportUrl: 'https://testninja-backend-958932356400.us-east4.run.app/report/deployment',
+    repositories: ['acme/ninja-tasks', 'acme/admin'],
+  };
+};
+
+export const mockCheck = () => ({ pullRequests: [
+  { repo: 'acme/ninja-tasks', number: 7, title: 'Make search ignore case', commit: 'abc123def456',
+    preview: 'https://pr-7.preview.acme.com', source: 'pipeline', note: null, reachable: true, problem: null },
+  { repo: 'acme/ninja-tasks', number: 9, title: 'Bulk archive', commit: 'fed987cba654',
+    preview: 'https://ninja-tasks-git-kan-4-acme.vercel.app', source: 'build_status', note: null, reachable: false,
+    problem: 'Vercel asks for a login before the preview loads (Vercel Authentication). Add a Vercel protection bypass secret for this address under **Preview access** in TestNinja settings.' },
+  { repo: 'acme/admin', number: 3, title: 'New billing page', commit: '0123456789ab', preview: null, source: null,
+    note: '**Pipeline #45** passed on commit `0123456` but did not say where the preview is. Tell TestNinja where it runs under **Previews** in TestNinja settings: add the TestNinja step to the pipeline that deploys it, or an address rule.',
+    reachable: null, problem: null },
+] });

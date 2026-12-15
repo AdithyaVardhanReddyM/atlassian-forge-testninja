@@ -20,7 +20,9 @@ TICKET = {"id": "1", "key": "KAN-3", "summary": "Search tasks", "type": "Story",
 def tok(app, installation, module, account="acct-reviewer", workspace=None):
     now = int(time.time())
     claims = {"iss": "forge/invocation-token", "aud": f"ari:cloud:ecosystem::app/{app}",
-              "iat": now, "nbf": now, "exp": now + 60, "jti": uuid.uuid4().hex,
+              # Valid for 15 minutes: these tests talk to a remote database and can take
+              # longer than a real token's minute between creating and using one.
+              "iat": now, "nbf": now, "exp": now + 900, "jti": uuid.uuid4().hex,
               "app": {"id": f"ari:cloud:ecosystem::app/{app}", "installationId": installation,
                       "environment": {"type": "DEVELOPMENT"}, "module": {"key": module}},
               "context": {"cloudId": "cloud-pr", "siteUrl": "https://example.atlassian.net"}
@@ -34,6 +36,8 @@ class FakeBitbucket:
     comments_posted: list = []
     replies: list = []
     status_urls: dict = {}   # commit -> preview address; default: a Vercel dashboard link
+    status_lists: dict = {}  # commit -> the full list of build statuses, when a test sets one
+    comment_list: list | None = None   # comments on every PR; default: a Vercel preview link
 
     def __init__(self, workspace, token, api_base=None):
         self.workspace = workspace
@@ -42,6 +46,8 @@ class FakeBitbucket:
         return self.prs[(repo, number)]
 
     async def statuses(self, repo, commit):
+        if commit in self.status_lists:
+            return self.status_lists[commit]
         return [{"state": "SUCCESSFUL",
                  "url": self.status_urls.get(commit, "https://vercel.com/team/ninja/dpl_123"),
                  "description": "Deployment has completed"}]
@@ -50,6 +56,8 @@ class FakeBitbucket:
         self.replies.append((parent_id, raw))
 
     async def comments(self, repo, number):
+        if self.comment_list is not None:
+            return self.comment_list
         return [{"id": 1, "content": {"raw": "Preview: https://ninja-tasks-git-kan-3.vercel.app"}}]
 
     async def put_comment(self, repo, number, raw, comment_id):
@@ -88,6 +96,8 @@ def env(monkeypatch):
     FakeBitbucket.comments_posted = []
     FakeBitbucket.replies = []
     FakeBitbucket.status_urls = {}
+    FakeBitbucket.status_lists = {}
+    FakeBitbucket.comment_list = None
     with TestClient(main.app) as c:
         def drain():
             while pending:
@@ -236,17 +246,21 @@ def test_pull_request_flow(env):
 
 
 def test_helpers():
-    from testninja_backend.pullrequests import find_issue_key, find_preview, merge_status
+    from testninja_backend.previews import links_in, read_statuses
+    from testninja_backend.pullrequests import find_issue_key, merge_status
     assert find_issue_key("feature/kan-3-search", None) == "KAN-3"
     assert find_issue_key("main", "KAN-12: fix login") == "KAN-12"
     assert find_issue_key("no-key-here") is None
-    assert find_preview([{"state": "SUCCESSFUL", "url": "https://app-git-x.vercel.app/"}], [],
-                        None) == "https://app-git-x.vercel.app/"
-    assert find_preview([], ["Deploy preview ready! https://deploy-preview-4--site.netlify.app"],
-                        None) == "https://deploy-preview-4--site.netlify.app"
-    assert find_preview([], [], "Preview: https://x.vercel.com/no") is None
+    found = read_statuses([{"state": "SUCCESSFUL", "url": "https://app-git-x.vercel.app/"}], [])
+    assert [c.url for c in found["candidates"]] == ["https://app-git-x.vercel.app/"]
+    assert links_in("Deploy preview ready! https://deploy-preview-4--site.netlify.app.") == \
+        ["https://deploy-preview-4--site.netlify.app"]
+    assert read_statuses([{"state": "SUCCESSFUL", "url": "https://x.vercel.com/no"}],
+                         [])["candidates"] == []
     assert merge_status({"draft": True}, None, None) == ("Pull request is a draft", False)
     assert merge_status({"preview_url": None}, None, None) == ("Waiting for preview", False)
+    assert merge_status({"preview_url": None, "preview_state": "failed"}, None, None) == \
+        ("Preview build failed", False)
 
 
 def test_vercel_preview_from_dashboard_link(env, monkeypatch):

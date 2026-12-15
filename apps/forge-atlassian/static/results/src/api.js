@@ -48,3 +48,15 @@ export const setSelfApproval = async (allow) => (DEV ? (await mock).mockWorkspac
 export const getVercel = async () => (DEV ? (await mock).mockVercel() : call('/forge/settings/vercel/get', {}));
 export const connectVercel = async (token) => (DEV ? (await mock).mockVercel(true) : call('/forge/settings/vercel/connect', { token }));
 export const disconnectVercel = async () => (DEV ? (await mock).mockVercel(false) : call('/forge/settings/vercel/disconnect', {}));
+
+// Previews (settings page): where TestNinja finds each pull request's running app, and how the
+// browser gets in. Secrets (access entries, the pipeline key) go in and never come back; the key
+// is shown once, in the answer to createReportKey.
+export const getPreviews = async () => (DEV ? (await mock).mockPreviews() : call('/forge/settings/previews/get', {}));
+export const saveAddresses = async (addresses) => (DEV ? (await mock).mockPreviews({ addresses }) : call('/forge/settings/previews/addresses', { addresses }));
+export const saveRule = async (rule) => (DEV ? (await mock).mockPreviews({ rule }) : call('/forge/settings/previews/rules/save', rule));
+export const deleteRule = async (id) => (DEV ? (await mock).mockPreviews() : call('/forge/settings/previews/rules/delete', { id }));
+export const saveAccess = async (entry) => (DEV ? (await mock).mockPreviews({ access: entry }) : call('/forge/settings/previews/access/save', entry));
+export const deleteAccess = async (id) => (DEV ? (await mock).mockPreviews() : call('/forge/settings/previews/access/delete', { id }));
+export const createReportKey = async () => (DEV ? { ...(await mock).mockPreviews({ key: true }), newKey: 'tnk_demo0000000000000000000000000000000abcd' } : call('/forge/settings/previews/key', {}));
+export const checkPreviews = async () => (DEV ? (await mock).mockCheck() : call('/forge/settings/previews/check', {}));

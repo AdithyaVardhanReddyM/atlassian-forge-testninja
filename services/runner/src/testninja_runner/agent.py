@@ -12,10 +12,12 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
 
+from .access import host_allowed
 from .sandbox import BrowserSandbox, SandboxCommandError
 
 RESULT_STATUSES = ("passed", "failed", "could_not_verify")
@@ -99,6 +101,11 @@ class RunState:
     last_judged_at: float = 0.0
     # Saved test account password; typed by `type_password`, never shown to the model or logged.
     password: str | None = None
+    # Addresses the password may be typed on (the team's own, the account's sign-in page, and
+    # the preview unless its link came from a comment). None: no restriction (older backend).
+    password_hosts: list[str] | None = None
+    # The app under test; `open_url` stays on its address and the trusted ones.
+    preview_url: str | None = None
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
@@ -158,6 +165,12 @@ def build_agent(state: RunState) -> LlmAgent:
 
     async def open_url(url: str) -> str:
         """Navigate the browser to `url` (only for pages of the app under test)."""
+        target = urlparse(url if "://" in url else f"https://{url}").hostname
+        preview_host = urlparse(state.preview_url or "").hostname
+        if (state.password_hosts is not None and target != preview_host
+                and not host_allowed(target, state.password_hosts)):
+            return (f"ERROR: {target} is not the app under test, so TestNinja does not open it. "
+                    "Stay on the app's own pages; follow links by clicking them.")
         return await _run("open", url)
 
     async def read_text(selector: str) -> str:
@@ -217,6 +230,18 @@ def build_agent(state: RunState) -> LlmAgent:
         password; just pass the field's reference from the latest snapshot."""
         if not state.password:
             return "ERROR: this run has no saved password; report could_not_verify if sign-in is needed."
+        if state.password_hosts is not None:
+            try:
+                page = (await state.browser.browser("get", "url")).strip().splitlines()[-1]
+            except (SandboxCommandError, IndexError):
+                page = ""
+            host = urlparse(page).hostname
+            if not host_allowed(host, state.password_hosts):
+                return (f"ERROR: TestNinja does not type the test password on {host or 'this page'}: "
+                        "it is not one of the team's addresses. Record could_not_verify for the "
+                        "criteria that need sign-in, with the blocker \"sign-in page "
+                        f"{host} is not a trusted address\", and say that a Jira admin can add "
+                        f"{host} under Previews in TestNinja settings.")
         state.actions.append({"at": state.offset(), "command": ["fill", ref, "***"]})
         try:
             await state.browser.browser("fill", ref, state.password, log_as=["fill", ref, "***"])

@@ -1,0 +1,94 @@
+# TestNinja step for GitHub Actions: tells TestNinja where a commit was deployed, so the pull
+# request with that commit is tested there. Run it after your deploy step.
+#
+#   - uses: AdithyaVardhanReddyM/atlassian-forge-testninja/integrations/github-action@main
+#     with:
+#       key: ${{ secrets.TESTNINJA_KEY }}
+#       url: https://pr-${{ github.event.number }}.preview.acme.com
+name: TestNinja report deploy
+description: Tell TestNinja where this commit was deployed, so it can test the pull request's Jira acceptance criteria there.
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  key:
+    description: The key from Previews in TestNinja settings. Store it as a secret.
+    required: true
+  url:
+    description: Where this commit now runs, such as https://pr-42.preview.acme.com.
+    required: false
+    default: ""
+  environment:
+    description: A name for that place, such as preview, qa2 or staging.
+    required: false
+    default: ""
+  status:
+    description: ready (default), building or failed.
+    required: false
+    default: ready
+  name:
+    description: How the deploy is named in TestNinja's messages.
+    required: false
+    default: ""
+  commit:
+    description: The deployed commit. Defaults to the pull request's head commit.
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  fail-on-error:
+    description: Fail the step when TestNinja cannot be told. Off by default, so a TestNinja problem never fails your deploy.
+    required: false
+    default: "false"
+  testninja-url:
+    description: The TestNinja service address (for testing).
+    required: false
+    default: https://testninja-backend-958932356400.us-east4.run.app
+outputs:
+  message:
+    description: What TestNinja answered.
+    value: ${{ steps.report.outputs.message }}
+runs:
+  using: composite
+  steps:
+    - id: report
+      shell: bash
+      env:
+        TESTNINJA_KEY: ${{ inputs.key }}
+        PREVIEW_URL: ${{ inputs.url }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        STATUS: ${{ inputs.status }}
+        NAME: ${{ inputs.name }}
+        COMMIT: ${{ inputs.commit }}
+        FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        ENDPOINT: ${{ inputs.testninja-url }}
+        REPOSITORY: ${{ github.repository }}
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+        PULL_REQUEST: ${{ github.event.pull_request.number }}
+        BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        stop() {
+          echo "::warning title=TestNinja::$*"
+          echo "message=$*" >> "$GITHUB_OUTPUT"
+          if [ "$FAIL_ON_ERROR" = "true" ]; then exit 1; fi
+          exit 0
+        }
+        [ -n "$TESTNINJA_KEY" ] || stop "No key. Create one under Previews in TestNinja settings and store it as a secret."
+        if [ "$STATUS" = "ready" ] && [ -z "$PREVIEW_URL" ]; then stop "Give the address this commit was deployed to (url)."; fi
+        BODY=$(jq -n \
+          --arg url "$PREVIEW_URL" --arg commit "$COMMIT" --arg repository "$REPOSITORY" \
+          --arg environment "$ENVIRONMENT" --arg status "$STATUS" --arg branch "$BRANCH" \
+          --arg pullRequest "$PULL_REQUEST" --arg buildUrl "$BUILD_URL" --arg name "$NAME" \
+          '{url: $url, commit: $commit, repository: $repository, host: "github",
+            environment: $environment, status: $status, branch: $branch,
+            pullRequest: (if $pullRequest == "" then "" else ($pullRequest | tonumber) end),
+            buildUrl: $buildUrl, name: $name} | with_entries(select(.value != ""))')
+        RESPONSE=$(curl -sS --max-time 30 --retry 3 --retry-delay 2 -w '\n%{http_code}' \
+          -X POST "${ENDPOINT%/}/report/deployment" \
+          -H "Authorization: Bearer $TESTNINJA_KEY" -H "Content-Type: application/json" \
+          -d "$BODY") || stop "Could not reach TestNinja."
+        CODE="${RESPONSE##*$'\n'}"
+        TEXT="${RESPONSE%$'\n'*}"
+        MESSAGE=$(printf '%s' "$TEXT" | jq -r '.message // .detail.error // .detail // empty' 2>/dev/null)
+        [ -n "$MESSAGE" ] || MESSAGE="$TEXT"
+        if [ "$CODE" -ge 300 ]; then stop "TestNinja answered $CODE: $MESSAGE"; fi
+        echo "TestNinja: $MESSAGE"
+        echo "message=$MESSAGE" >> "$GITHUB_OUTPUT"

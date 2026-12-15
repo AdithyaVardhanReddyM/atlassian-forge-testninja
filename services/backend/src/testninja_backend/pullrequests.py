@@ -2,10 +2,11 @@
 
 Flow for a pull request:
   1. A PR event (created, updated, new commit) or a build status arrives from the Bitbucket app.
-  2. TestNinja finds the Jira work item key in the branch name or title, and the preview from the
-     commit's build statuses (asking Vercel when its status links the dashboard), and only
-     when no build reports on the commit, from PR comments, then the PR description.
-  3. Waiting states, in order: no linked Jira site, no work item key, draft, waiting for preview.
+  2. TestNinja finds the Jira work item key in the branch name or title, and where the commit is
+     running (previews.discover: the TestNinja pipeline step, build statuses, Vercel, address
+     rules, then links in comments and the description).
+  3. Waiting states, in order: no linked Jira site, no work item key, draft, waiting for preview
+     (or preview build failed), with a note saying what was found and what to change.
      Otherwise one run per head commit is started against that preview.
   4. A new commit marks earlier runs outdated; approvals are bound to a commit, so they no
      longer count.
@@ -33,13 +34,12 @@ import os
 import re
 from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import db, vercel
+from . import db, previews
 from .forge_auth import ForgeContext, forge_context
 from .jira import ForgeTokens, JiraClient, forge_tokens
 from .summary import counts, summary_sentence
@@ -48,9 +48,6 @@ log = logging.getLogger("testninja.pullrequests")
 router = APIRouter()
 
 ISSUE_KEY = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9_]{1,9}-\d{1,7})(?![A-Za-z0-9])")
-PREVIEW_HOSTS = re.compile(r"\.(vercel\.app|netlify\.app|onrender\.com|pages\.dev|"
-                           r"fly\.dev|up\.railway\.app|amplifyapp\.com|web\.app)$", re.I)
-URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
 COMMAND = re.compile(r"^[ \t]*/testninja\b(.*)$", re.I | re.M)
 RERUN_WORDS = ("re-run", "rerun", "retest", "re-test", "run", "test", "again")
 TAG = re.compile(r"<[^>]+>")
@@ -80,23 +77,6 @@ def find_issue_key(*texts: str | None) -> str | None:
         m = ISSUE_KEY.search(text) or ISSUE_KEY.search(text.upper())
         if m:
             return m.group(1)
-    return None
-
-
-def find_preview(statuses: list[dict], comments: list[str], description: str | None) -> str | None:
-    """Preview address from build statuses, then comments, then the PR description."""
-    for st in statuses:
-        if (st.get("state") or "").upper() not in ("SUCCESSFUL", "SUCCESS", ""):
-            continue
-        for url in [st.get("url") or ""] + URL.findall(st.get("description") or ""):
-            host = urlparse(url).hostname or ""
-            if PREVIEW_HOSTS.search(host):
-                return url.rstrip(").,")
-    for text in list(reversed(comments)) + [description or ""]:
-        for url in URL.findall(text):
-            host = urlparse(url).hostname or ""
-            if PREVIEW_HOSTS.search(host) and not host.startswith("vercel.com"):
-                return url.rstrip(").,")
     return None
 
 
@@ -147,7 +127,8 @@ def merge_status(pr: dict, run: dict | None, approval: dict | None) -> tuple[str
     if pr.get("draft"):
         return "Pull request is a draft", False
     if not pr.get("preview_url"):
-        return "Waiting for preview", False
+        return ("Preview build failed" if pr.get("preview_state") == "failed"
+                else "Waiting for preview"), False
     if not run:
         return "Queued", False
     if run["state"] in ("queued", "running"):
@@ -251,8 +232,12 @@ async def bitbucket_for(conn, installation_id: str, workspace_uuid: str,
 @router.post("/forge/token-refresh")
 async def token_refresh(ctx: Annotated[ForgeContext, Depends(forge_context)],
                         tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
-    """Scheduled trigger in both apps: keeps a fresh app token on file."""
+    """Scheduled trigger in both apps: keeps a fresh app token on file. In the Jira app it
+    also looks again for previews that were not ready, such as a version page that had not yet
+    shown the commit."""
     await remember(ctx, tokens)
+    if ctx.product == "jira":
+        in_background(previews.resync_waiting(ctx.installation_id, limit=10))
     return {"ok": True}
 
 
@@ -331,7 +316,15 @@ async def on_pull_request(bb_installation: str, workspace: str, repo: str, numbe
                  destination_branch = excluded.destination_branch,
                  destination_commit = excluded.destination_commit,
                  preview_url = case when pull_requests.head_commit = excluded.head_commit
-                                    then pull_requests.preview_url end
+                                    then pull_requests.preview_url end,
+                 preview_source = case when pull_requests.head_commit = excluded.head_commit
+                                       then pull_requests.preview_source end,
+                 preview_trusted = case when pull_requests.head_commit = excluded.head_commit
+                                        then pull_requests.preview_trusted else true end,
+                 preview_state = case when pull_requests.head_commit = excluded.head_commit
+                                      then pull_requests.preview_state end,
+                 preview_note = case when pull_requests.head_commit = excluded.head_commit
+                                     then pull_requests.preview_note end
                returning id, (xmax = 0) as inserted""",
             (bb_installation, link[0] if link else None, workspace, repo,
              repo_info.get("name"), repo_info.get("full_name"), number, data.get("title"),
@@ -392,24 +385,7 @@ async def _sync(conn, pr_id: str, description: str | None) -> None:
     bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
     preview_problem = None
     if not pr["preview_url"] and pr["head_commit"]:
-        # Build statuses belong to one commit, so they come first. Comments and the
-        # description do not: Vercel's PR comment links the branch's address, which moves
-        # to each new build, and would let an older build be tested as this commit.
-        statuses = await bb.statuses(pr["repo_uuid"], pr["head_commit"])
-        preview = find_preview(statuses, [], None)
-        if not preview:
-            # Vercel on Bitbucket links its status to the dashboard: ask Vercel instead.
-            preview, preview_problem = await vercel.find_preview(
-                conn, pr["jira_installation"], statuses)
-        if not preview and not vercel.builds(statuses):
-            comments = [((c.get("content") or {}).get("raw") or "")
-                        for c in await bb.comments(pr["repo_uuid"], pr["pr_number"])
-                        if str(c.get("id")) != (pr["comment_id"] or "")]
-            preview = find_preview([], comments, description)
-        if preview:
-            await conn.execute("update pull_requests set preview_url = %s where id = %s",
-                               (preview, pr_id))
-            pr["preview_url"] = preview
+        preview_problem = await find_preview_for(conn, pr, bb, description)
     blocked = None
     if not pr["jira_installation"]:
         blocked = "Workspace not connected to a Jira site"
@@ -426,6 +402,37 @@ async def _sync(conn, pr_id: str, description: str | None) -> None:
             _, problem = await launch_for_pr(conn, pr, trigger="pr")
             pr["blocked_reason"] = problem
     await update_comment(conn, pr)
+
+
+async def find_preview_for(conn, pr: dict, bb, description: str | None) -> str | None:
+    """Look for the head commit's preview and keep what was found on the pull request (pr is
+    updated in place). Returns a setup problem that blocks testing, such as Vercel not being
+    connected, or None."""
+    statuses = await bb.statuses(pr["repo_uuid"], pr["head_commit"])
+    comments = [((c.get("content") or {}).get("raw") or "")
+                for c in await bb.comments(pr["repo_uuid"], pr["pr_number"])
+                if str(c.get("id")) != (pr["comment_id"] or "")]
+    found = await previews.discover(
+        conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+        repo_full_name=pr["repo_full_name"], commit=pr["head_commit"],
+        pr_number=pr["pr_number"], branch=pr["source_branch"], statuses=statuses,
+        comments=comments, description=description)
+    p = found.preview
+    pr.update(preview_url=p.url if p else None, preview_source=p.source if p else None,
+              preview_trusted=p.trusted if p else True, preview_state=found.state,
+              preview_note=found.blocked or found.note)
+    await conn.execute(
+        """update pull_requests set preview_url = %s, preview_source = %s, preview_trusted = %s,
+                  preview_state = %s, preview_note = %s
+           where id = %s""",
+        (pr["preview_url"], pr["preview_source"], pr["preview_trusted"], pr["preview_state"],
+         pr["preview_note"], pr["id"]))
+    if found.found and pr["jira_installation"]:
+        await previews.remember(
+            conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+            repo_full_name=pr["repo_full_name"], commit=pr["head_commit"],
+            candidates=found.found, pull_request=pr["pr_number"], branch=pr["source_branch"])
+    return found.blocked
 
 
 async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | None = None,
@@ -457,6 +464,7 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         ticket=ticket, preview=pr["preview_url"], criteria=ticket["criteria"][:20],
         trigger=trigger, triggered_by=triggered_by, steering=steering, viewport=viewport,
         account_id=str(account[0]) if account else None,
+        preview_trusted=pr.get("preview_trusted", True) is not False,
         pr={"id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"],
             "number": pr["pr_number"], "commit": pr["head_commit"]})
     return run_id, None
@@ -509,8 +517,8 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
     if pr["draft"]:
         return "This pull request is a draft. TestNinja tests it once it is ready for review."
     if not pr["preview_url"]:
-        return (f"There is no preview for commit `{short}` yet. TestNinja tests it as soon "
-                "as the preview is ready.")
+        return ((pr.get("preview_note") or f"There is no preview for commit `{short}` yet.")
+                + " TestNinja tests it as soon as the preview is ready.")
     active = await (await conn.execute(
         """select 1 from runs where pull_request_id = %s and purpose = 'test'
            and state in ('queued', 'running') limit 1""", (pr["id"],))).fetchone()
@@ -570,6 +578,11 @@ def new_failures(results: list[dict]) -> list[dict]:
     return [r for r in results if r["status"] == "failed" and r.get("main_status") != "failed"]
 
 
+SOURCE_WORDS = {"pipeline": "reported by your pipeline", "vercel": "from Vercel",
+                "build_status": "from the commit's build status",
+                "address_rule": "from your address rule", "comment": "from a comment",
+                "description": "from the description"}
+
 ICON = {"passed": "✅", "failed": "❌", "could_not_verify": "⚠️", "not_tested": "➖",
         "overridden": "☑️", "pending": "⏳"}
 
@@ -579,6 +592,8 @@ def render_comment(pr: dict, st: dict, site_url: str | None) -> str:
     link = f"[{key}]({site_url.rstrip('/')}/browse/{key})" if key and site_url else (key or "")
     lines = [f"**TestNinja: {st['status']}**", ""]
     run = st["current"]
+    if pr.get("preview_note") and not pr.get("preview_url") and pr.get("state") == "open":
+        lines += [pr["preview_note"], ""]
     base = st.get("baseline")
     branch = f"`{base['branch']}`" if base and base.get("branch") else "the target branch"
     if run and run.get("trigger") == "comment":
@@ -625,9 +640,12 @@ def render_comment(pr: dict, st: dict, site_url: str | None) -> str:
     if pr.get("head_commit"):
         detail.append(f"commit `{pr['head_commit'][:7]}`")
     if pr.get("preview_url"):
-        detail.append(f"preview {pr['preview_url']}")
+        source = SOURCE_WORDS.get(pr.get("preview_source") or "")
+        detail.append(f"preview {pr['preview_url']}" + (f" ({source})" if source else ""))
     if detail:
         lines.append(", ".join(detail).capitalize() if not link else ", ".join(detail))
+    if pr.get("preview_url") and pr.get("preview_note"):
+        lines.append(pr["preview_note"])
     if st["approval"]:
         a = st["approval"]
         verb = "Approved" if a["decision"] == "approved" else "Changes requested"
@@ -722,10 +740,13 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
         dest = (await bb.pull_request(pr["repo_uuid"], pr["pr_number"])).get("destination") or {}
         branch = (dest.get("branch") or {}).get("name") or branch
         commit = (dest.get("commit") or {}).get("hash") or commit
-        statuses = await bb.statuses(pr["repo_uuid"], commit) if commit else []
-        preview = find_preview(statuses, [], None)
-        if not preview:
-            preview, _ = await vercel.find_preview(conn, pr["jira_installation"], statuses)
+        if commit:
+            statuses = await bb.statuses(pr["repo_uuid"], commit)
+            found = await previews.discover(
+                conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+                repo_full_name=pr["repo_full_name"], commit=commit, pr_number=None,
+                branch=branch, statuses=statuses)
+            preview = found.preview.url if found.preview else None
     except Exception as err:
         log.warning("could not find a preview of %s for %s: %s", branch, pr["id"], err)
     if not preview:
@@ -790,8 +811,8 @@ async def merge_check(body: MergeCheck, ctx: Annotated[ForgeContext, Depends(for
             data = await bb.pull_request(repo, number)
             head = ((data.get("source") or {}).get("commit") or {}).get("hash")
             if head and head != pr["head_commit"]:
-                pr["head_commit"] = head
-                pr["preview_url"] = None
+                pr.update(head_commit=head, preview_url=None, preview_state=None,
+                          preview_note=None)
         except Exception as err:
             log.warning("merge check could not refresh the PR: %s", err)
         if not pr["issue_key"] or not pr["jira_installation"]:
@@ -825,7 +846,8 @@ async def prs_for_issue(conn, installation_id: str, issue_key: str) -> list[dict
             "id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"] or pr["repo_slug"],
             "number": pr["pr_number"], "title": pr["title"], "branch": pr["source_branch"],
             "commit": pr["head_commit"], "state": pr["state"], "draft": pr["draft"],
-            "previewUrl": pr["preview_url"], "authorAccountId": pr["author_account_id"],
+            "previewUrl": pr["preview_url"], "previewSource": pr.get("preview_source"),
+            "previewNote": pr.get("preview_note"), "authorAccountId": pr["author_account_id"],
             "authorMayApprove": self_ok,
             "status": st["status"], "mergeAllowed": st["passes"],
             "currentRunId": str(st["current"]["id"]) if st["current"] else None,
