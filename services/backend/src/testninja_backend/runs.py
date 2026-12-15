@@ -84,7 +84,21 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     cur = await conn.execute("select * from run_evidence where run_id = %s", (run_id,))
     erow = await cur.fetchone()
     evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
-    return await present_run(run, results, evidence, with_links)
+    out = await present_run(run, results, evidence, with_links)
+    out["mainCheck"] = await main_check(conn, run)
+    return out
+
+
+async def main_check(conn, run: dict) -> dict | None:
+    """For a pull request run with failures: did they also fail on the destination branch?"""
+    base = await (await conn.execute(
+        """select state, baseline_branch, commit_sha from runs where baseline_of = %s
+           order by created_at desc limit 1""", (run["id"],))).fetchone()
+    if base:
+        return {"state": base[0], "branch": base[1], "commit": base[2], "note": None}
+    if run.get("baseline_note"):
+        return {"state": "skipped", "branch": None, "commit": None, "note": run["baseline_note"]}
+    return None
 
 
 async def present_run(run: dict, results: list[dict], evidence: dict, with_links: bool) -> dict:
@@ -100,11 +114,13 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "screenshotUrl": await launcher.signed_url(r["screenshot_path"])
             if with_links else None,
             "overrideReason": r["override_reason"],
+            "mainStatus": r.get("main_status"),
         })
     state = run["state"]
     out = {
         "id": str(run["id"]), "issueKey": run["issue_key"], "state": state,
         "trigger": run["trigger"], "triggeredBy": run["triggered_by"],
+        "steering": run.get("steering"),
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
         "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
@@ -195,7 +211,7 @@ async def start_run(body: StartRunRequest,
         await expire_stale_runs(conn)
         active = await (await conn.execute(
             """select id from runs where installation_id = %s and issue_key = %s
-               and state in ('queued', 'running') limit 1""",
+               and purpose = 'test' and state in ('queued', 'running') limit 1""",
             (ctx.installation_id, body.issueKey))).fetchone()
         if active:
             return {"alreadyRunning": True,
@@ -205,7 +221,7 @@ async def start_run(body: StartRunRequest,
         if body.mode != "run":
             prev = await (await conn.execute(
                 """select id from runs where installation_id = %s and issue_key = %s
-                   order by created_at desc limit 1""",
+                   and purpose = 'test' order by created_at desc limit 1""",
                 (ctx.installation_id, body.issueKey))).fetchone()
             previous = await load_run(conn, str(prev[0]), ctx.installation_id,
                                       with_links=False) if prev else None
@@ -267,22 +283,29 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             preview: str, criteria: list[str], trigger: str,
                             triggered_by: str | None, steering: str | None = None,
                             viewport: str = "desktop", account_id: str | None = None,
-                            pr: dict | None = None) -> str:
+                            pr: dict | None = None, purpose: str = "test",
+                            baseline_of: str | None = None, baseline_branch: str | None = None,
+                            commit: str | None = None) -> str:
     """Create a run with one pending result per criterion, then start its runner.
-    `pr` links the run to a pull request: {id, host, repo, number, commit}."""
+    `pr` links the run to a pull request: {id, host, repo, number, commit}. A baseline run
+    (purpose "baseline") repeats another run's failures on the branch its pull request
+    merges into; it is not linked to the pull request itself."""
     pr = pr or {}
     async with conn.transaction():
         run_id = (await (await conn.execute(
             """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
                                  triggered_by, steering, viewport, test_account_id,
                                  ticket_summary, ticket_context, host, repository,
-                                 pull_request, commit_sha, pull_request_id)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 pull_request, commit_sha, pull_request_id, purpose,
+                                 baseline_of, baseline_branch)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
              pr.get("host"), pr.get("repo"), str(pr["number"]) if pr.get("number") else None,
-             pr.get("commit"), pr.get("id")))).fetchone())[0]
+             commit or pr.get("commit"), pr.get("id"), purpose, baseline_of,
+             baseline_branch))).fetchone())[0]
         for i, c in enumerate(criteria, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion)

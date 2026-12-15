@@ -39,3 +39,12 @@ export const loadSample = async (projectKey) => (DEV ? { tickets: [{ key: 'KAN-2
 export const reviewPullRequest = async (pullRequestId, decision, reason) => (DEV ? (await mock).mockReview(decision, reason) : call('/forge/jira/review', { pullRequestId, decision, reason }));
 export const listWorkspaces = async () => (DEV ? (await mock).mockWorkspaces() : call('/forge/settings/bitbucket/list', {}));
 export const linkWorkspace = async (installationId, link) => (DEV ? (await mock).mockWorkspaces(true) : call('/forge/settings/bitbucket/link', { installationId, link }));
+// Let pull request authors approve their own commits (off by default).
+export const setSelfApproval = async (allow) => (DEV ? (await mock).mockWorkspaces(true, allow) : call('/forge/settings/bitbucket/self-approval', { allow }));
+
+// Vercel (settings page): the token goes in once and never comes back; the page only learns the
+// account name. Used to find a commit's preview when Bitbucket's build status links to Vercel's
+// dashboard instead of the preview.
+export const getVercel = async () => (DEV ? (await mock).mockVercel() : call('/forge/settings/vercel/get', {}));
+export const connectVercel = async (token) => (DEV ? (await mock).mockVercel(true) : call('/forge/settings/vercel/connect', { token }));
+export const disconnectVercel = async () => (DEV ? (await mock).mockVercel(false) : call('/forge/settings/vercel/disconnect', {}));

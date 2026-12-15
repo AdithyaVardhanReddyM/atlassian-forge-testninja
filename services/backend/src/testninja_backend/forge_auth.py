@@ -56,6 +56,7 @@ class ForgeContext:
     claims: dict
     product: str = "jira"                 # which of our apps was invoked: jira or bitbucket
     workspace_id: str | None = None       # Bitbucket workspace uuid, for the Bitbucket app
+    api_base_url: str | None = None       # where this installation's product API calls go
 
 
 def verify_fit(token: str) -> ForgeContext:
@@ -87,6 +88,7 @@ def verify_fit(token: str) -> ForgeContext:
         claims=claims,
         product=aris.get(aud, "jira"),
         workspace_id=context.get("workspaceId") or (context.get("workspace") or {}).get("uuid"),
+        api_base_url=app.get("apiBaseUrl"),
     )
 
 

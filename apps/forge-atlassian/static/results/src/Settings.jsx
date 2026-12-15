@@ -6,7 +6,7 @@
 // Sample project: one click adds the Ninja Tasks demo account and three seeded tickets.
 import React, { useCallback, useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
-import { checkAccount, deleteAccount, linkWorkspace, listAccounts, listProjects, listWorkspaces, loadSample, saveAccount } from './api.js';
+import { checkAccount, connectVercel, deleteAccount, disconnectVercel, getVercel, linkWorkspace, listAccounts, listProjects, listWorkspaces, loadSample, saveAccount, setSelfApproval } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
 import { Message, StatusMark } from './App.jsx';
 import * as I from './icons.jsx';
@@ -117,6 +117,8 @@ export default function Settings() {
       </section>
 
       <Bitbucket />
+
+      <Vercel />
 
       <SampleProject onLoaded={setAccounts} />
     </div>
@@ -239,15 +241,19 @@ function SampleProject({ onLoaded }) {
 // and gated by the TestNinja merge check.
 function Bitbucket() {
   const [workspaces, setWorkspaces] = useState(null);
+  const [selfApproval, setSelf] = useState(false);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const show = (r) => { setWorkspaces(r.workspaces); setSelf(!!r.allowSelfApproval); };
   useEffect(() => {
-    listWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch((e) => setError(e.message));
+    listWorkspaces().then(show).catch((e) => setError(e.message));
   }, []);
-  const toggle = async (w) => {
+  // Runs one call, shows its error if it fails, and keeps the newest list.
+  const act = async (fn) => {
     setBusy(true);
-    try { setWorkspaces((await linkWorkspace(w.installationId, !w.linked)).workspaces); setError(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try { show(await fn()); setError(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
+  const toggle = (w) => act(() => linkWorkspace(w.installationId, !w.linked));
   return (
     <section className="section">
       <div className="section-head">
@@ -280,6 +286,76 @@ function Bitbucket() {
               </li>
             ))}
           </ul>
+        )}
+        {workspaces?.some((w) => w.linked) && (
+          <div className="box-foot">
+            <label className="check">
+              <input type="checkbox" checked={selfApproval} disabled={busy}
+                onChange={(e) => act(() => setSelfApproval(e.target.checked))} />
+              Let authors approve their own pull requests
+            </label>
+            <p className="help">For solo developers and small teams. The pull request and its merge check say when an author approved their own commit.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// Vercel connection. On Bitbucket, Vercel's build status links to the deployment's page on the
+// Vercel dashboard rather than to the preview, so TestNinja asks Vercel for the preview's own
+// address with this token. The token is write-only: the page only ever sees the account name.
+const VERCEL_TOKENS = 'https://vercel.com/account/settings/tokens';
+
+function Vercel() {
+  const [state, setState] = useState(null);
+  const [token, setToken] = useState('');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getVercel().then(setState).catch((e) => setError(e.message));
+  }, []);
+  // Runs one call, shows its error if it fails, and keeps the newest connection state.
+  const act = async (fn) => {
+    setBusy(true);
+    try { setState(await fn()); setToken(''); setError(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const openTokens = (e) => { e.preventDefault(); router.open(VERCEL_TOKENS).catch(() => {}); };
+  return (
+    <section className="section">
+      <div className="section-head">
+        <div>
+          <h2>Vercel</h2>
+          <p>Find the preview for each pull request when Vercel builds it. Needed on Bitbucket, where Vercel’s build status links to its dashboard instead of the preview.</p>
+        </div>
+      </div>
+      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+      <div className={`box${state?.connected ? '' : ' padded'}`}>
+        {state === null && !error && <div className="empty-box"><span className="spinner" /></div>}
+        {state?.connected && (
+          <ul className="rows">
+            <li className="workspace">
+              <div className="workspace-icon vercel" aria-hidden="true"><I.Triangle /></div>
+              <div className="account-main">
+                <div className="account-title">{state.account}<span className="lozenge">Connected</span></div>
+                <div className="account-sub"><span>Connected {ago(state.connectedAt)}. Used only to read deployments.</span></div>
+              </div>
+              <button className="button" disabled={busy} onClick={() => act(disconnectVercel)}>Disconnect</button>
+            </li>
+          </ul>
+        )}
+        {state && !state.connected && (
+          <form className="token-form" onSubmit={(e) => { e.preventDefault(); if (token.trim()) act(() => connectVercel(token.trim())); }}>
+            <label className="field"><span className="label">Vercel access token</span>
+              <div className="row">
+                <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" placeholder="Paste a token" />
+                <button className="button primary" type="submit" disabled={!token.trim() || busy}>{busy ? 'Connecting…' : 'Connect'}</button>
+              </div>
+            </label>
+            <span className="help">
+              Create one in <a href={VERCEL_TOKENS} onClick={openTokens}>Vercel account settings → Tokens</a>, scoped to the team that deploys your previews. TestNinja stores it encrypted and only reads deployments.
+            </span>
+          </form>
         )}
       </div>
     </section>

@@ -35,6 +35,7 @@ export const Tablet = (p) => <svg {...svg(p)}><rect x="3.25" y="1.75" width="9.5
 export const Phone = (p) => <svg {...svg(p)}><rect x="4.75" y="1.75" width="6.5" height="12.5" rx="1.5" {...stroke} /><path d="M7.4 12h1.2" {...stroke} /></svg>;
 export const Person = (p) => <svg {...svg(p)}><circle cx="8" cy="5.5" r="2.75" {...stroke} /><path d="M2.75 13.5c.6-2.6 2.7-4 5.25-4s4.65 1.4 5.25 4" {...stroke} /></svg>;
 export const Note = (p) => <svg {...svg(p)}><path d="M3 2.75h10v7.5l-3 3H3z" {...stroke} /><path d="M10 13.25V10.25h3M5.5 6h5M5.5 8.5h3" {...stroke} /></svg>;
+export const Triangle = (p) => <svg {...svg(p)}><path d="M8 2.5l6.2 10.75H1.8z" fill="currentColor" /></svg>;
 export const Globe = (p) => <svg {...svg(p)}><circle cx="8" cy="8" r="6.25" {...stroke} /><path d="M1.75 8h12.5M8 1.75c1.9 2.1 1.9 10.4 0 12.5M8 1.75c-1.9 2.1-1.9 10.4 0 12.5" {...stroke} /></svg>;
 export const EyeOff = (p) => <svg {...svg(p)}><path d="M2 2l12 12M6.6 6.7a2 2 0 002.7 2.7M4.3 4.5C2.9 5.4 2 6.6 1.75 8c.75 2.7 3.25 4.5 6.25 4.5 1.2 0 2.3-.3 3.25-.8M7 3.6l1-.1c3 0 5.5 1.8 6.25 4.5-.2.8-.6 1.6-1.15 2.25" {...stroke} /></svg>;
 export const Clock = (p) => <svg {...svg(p)}><circle cx="8" cy="8" r="6.25" {...stroke} /><path d="M8 4.75V8l2.25 1.5" {...stroke} /></svg>;

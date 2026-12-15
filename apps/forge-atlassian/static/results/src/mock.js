@@ -67,9 +67,12 @@ const pullRequests = [{
 export const mockReview = (decision, reason) => ({ pullRequests: [{ ...pullRequests[0],
   status: decision === 'approved' ? 'Approved for commit abc123d' : 'Changes requested on commit abc123d',
   mergeAllowed: decision === 'approved', approval: { decision, reason, accountId: 'acct-me', at: new Date().toISOString() } }] });
-export const mockWorkspaces = (linked = false) => ({ workspaces: [
+export const mockWorkspaces = (linked = false, allowSelfApproval = false) => ({ workspaces: [
   { installationId: 'bb-1', workspaceUuid: '{4f1c}', name: 'acme', linked, lastSeenAt: iso(3) },
-] });
+], allowSelfApproval });
+
+export const mockVercel = (connected = new URLSearchParams(window.location.search).has('vercel')) => (
+  connected ? { connected: true, account: 'acme-dev', connectedAt: iso(2) } : { connected: false });
 
 export function mockState() {
   const mode = new URLSearchParams(window.location.search).get('mock') || 'finished';
@@ -80,6 +83,16 @@ export function mockState() {
       counts: { passed: 0, failed: 0, could_not_verify: 3, not_tested: 0, overridden: 0, pending: 0 },
       results: results.map((r) => ({ ...r, status: 'could_not_verify', blocker: 'The preview redirects to `/login`. Add a **test account** in TestNinja settings so the agent can sign in.' })) };
     return { ticket, latestRun: blocked, history: [] };
+  }
+  // ?mock=main: a re-run asked for in a PR comment whose failure also happens on main.
+  if (mode === 'main' || mode === 'main-running') {
+    const onMain = {
+      ...finished, pullRequest: '1', commit: 'bee30124d743', trigger: 'comment', viewport: 'phone',
+      steering: 'on a phone, check the empty state',
+      results: results.map((r) => (r.status === 'failed' ? { ...r, mainStatus: mode === 'main' ? 'failed' : null } : r)),
+      mainCheck: { state: mode === 'main' ? 'finished' : 'running', branch: 'main', commit: 'eb126d9fb8c0', note: null },
+    };
+    return { ticket, latestRun: onMain, history: [older], pullRequests, accountId: 'acct-me' };
   }
   return { ticket, latestRun: finished, history: [older], pullRequests, accountId: 'acct-me' };
 }

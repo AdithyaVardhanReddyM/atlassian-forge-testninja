@@ -20,6 +20,7 @@ from .accounts import router as accounts_router
 from .pullrequests import router as pr_router
 from .runs import router as runs_router
 from .sample import router as sample_router
+from .vercel import router as vercel_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
@@ -42,6 +43,7 @@ app.include_router(runs_router)
 app.include_router(accounts_router)
 app.include_router(sample_router)
 app.include_router(pr_router)
+app.include_router(vercel_router)
 
 
 @app.get("/health")

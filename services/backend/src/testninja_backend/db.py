@@ -17,8 +17,11 @@ async def open_pool() -> AsyncConnectionPool:
     global pool
     # Neon closes idle connections (and suspends its compute), so check each connection before
     # handing it out and drop idle ones well before Neon would.
+    # prepare_threshold=None: no server-side prepared statements. Neon's pooler shares server
+    # sessions between clients, and a statement prepared before a migration added columns
+    # ("select * ...") then fails with "cached plan must not change result type".
     pool = AsyncConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=5, open=False,
-                               kwargs={"autocommit": True},
+                               kwargs={"autocommit": True, "prepare_threshold": None},
                                check=AsyncConnectionPool.check_connection,
                                max_idle=60, max_lifetime=15 * 60)
     await pool.open(wait=True, timeout=30)

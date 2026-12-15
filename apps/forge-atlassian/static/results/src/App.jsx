@@ -345,6 +345,12 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       </div>
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
+      {run.steering && run.trigger !== 'baseline' && (
+        <Message tone="information" title={run.trigger === 'comment' ? 'Asked for in a pull request comment' : 'Instructions for the tester'}>
+          {run.steering}
+        </Message>
+      )}
+      <MainCheck check={run.mainCheck} results={run.results} />
       {pullRequests}
 
       {setup && isLatest && !active && (
@@ -362,7 +368,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       </div>
       <ol className="criteria">
         {run.results.map((r) => (
-          <Criterion key={r.position} r={r} live={active} current={r.position === current}
+          <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
             onJump={ev.recordingUrl && r.startedAt != null ? () => jump(r) : null} />
@@ -376,7 +382,9 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
 
 // The pull request this work item is being built in: its merge status, and the review that
 // unlocks the merge check. Approvals belong to one commit; a new commit needs a new review.
-const PR_TONE = (pr) => (pr.mergeAllowed ? 'success'
+const PR_TONE = (pr) => (pr.state === 'merged' ? (pr.mergeAllowed ? 'success' : 'warning')
+  : pr.state === 'declined' ? 'neutral'
+  : pr.mergeAllowed ? 'success'
   : /Changes requested|did not finish/.test(pr.status) ? 'danger'
     : /Awaiting approval/.test(pr.status) ? 'warning'
       : /Testing|Queued/.test(pr.status) ? 'information' : 'neutral');
@@ -387,8 +395,19 @@ function PullRequestCard({ pr, me, onReviewed }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const isAuthor = pr.authorAccountId && me && pr.authorAccountId === me;
+  const blockedAsAuthor = isAuthor && !pr.authorMayApprove;
   const canReview = pr.state === 'open' && /Awaiting approval|Approved|Changes requested/.test(pr.status);
   const tone = PR_TONE(pr);
+  const short = pr.commit?.slice(0, 7);
+  const gate = pr.state === 'merged'
+    ? (pr.mergeAllowed
+      ? { title: 'Merged', text: `Commit ${short} was approved here before it merged.` }
+      : { title: 'Merged without approval', text: `Commit ${short} merged before anyone approved it here.` })
+    : pr.state === 'declined'
+      ? { title: 'Declined', text: 'This pull request was closed without merging.' }
+      : pr.mergeAllowed
+        ? { title: 'Merge allowed', text: 'The TestNinja merge check passes for this commit.' }
+        : { title: 'Merge blocked', text: 'The TestNinja merge check passes once the current commit is approved here.' };
 
   const submit = async () => {
     setBusy(true);
@@ -425,10 +444,8 @@ function PullRequestCard({ pr, me, onReviewed }) {
       <div className="pr-gate">
         <I.Shield className={`gate-icon tone-${tone}`} />
         <div className="gate-text">
-          <strong>{pr.mergeAllowed ? 'Merge allowed' : 'Merge blocked'}</strong>
-          <span>{pr.mergeAllowed
-            ? 'The TestNinja merge check passes for this commit.'
-            : 'The TestNinja merge check passes once the current commit is approved here.'}</span>
+          <strong>{gate.title}</strong>
+          <span>{gate.text}</span>
         </div>
       </div>
 
@@ -437,7 +454,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
           <StatusMark tone={pr.approval.decision === 'approved' ? 'success' : 'danger'} size={14} />
           <span>
             {pr.approval.decision === 'approved' ? 'Approved' : 'Changes requested'}
-            {pr.approval.accountId === me ? ' by you' : ''} {when(pr.approval.at)}
+            {pr.approval.accountId === me ? ' by you' : pr.approval.accountId === pr.authorAccountId ? ' by its author' : ''} {when(pr.approval.at)}
             {pr.approval.reason && <>: <RichText text={pr.approval.reason} /></>}
           </span>
         </div>
@@ -445,12 +462,16 @@ function PullRequestCard({ pr, me, onReviewed }) {
 
       {canReview && !mode && (
         <div className="pr-actions">
-          {isAuthor ? (
+          {blockedAsAuthor ? (
             <span className="help">You opened this pull request, so someone else needs to review it.</span>
           ) : (
             <>
-              <button className="button primary" onClick={() => setMode('approved')}><I.Check /> Approve</button>
-              <button className="button" onClick={() => setMode('changes_requested')}>Request changes</button>
+              {pr.approval?.decision !== 'approved' && (
+                <button className="button primary" onClick={() => setMode('approved')}><I.Check /> Approve</button>
+              )}
+              {pr.approval?.decision !== 'changes_requested' && (
+                <button className="button" onClick={() => setMode('changes_requested')}>Request changes</button>
+              )}
             </>
           )}
         </div>
@@ -460,7 +481,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
           <label className="field">
             <span className="label">{mode === 'approved' ? 'Note for the record' : 'What needs to change'}</span>
             <textarea className="input" rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
-              placeholder={mode === 'approved' ? 'Required if any criterion did not pass' : 'For example: search must ignore case'} />
+              placeholder={mode === 'approved' ? 'Required if a failure is new in this pull request' : 'For example: search must ignore case'} />
           </label>
           {error && <p className="form-error">{error}</p>}
           <div className="pr-actions">
@@ -573,7 +594,45 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
   );
 });
 
-function Criterion({ r, live, current, highlighted, onJump, refFn }) {
+// Whether a pull request's failures also happen on the branch it merges into.
+function MainCheck({ check, results }) {
+  if (!check) return null;
+  const failed = results.filter((r) => r.status === 'failed');
+  const branch = check.branch || 'the target branch';
+  const one = failed.length === 1;
+  if (check.state === 'skipped') return <Message tone="information" title={`Not checked on ${branch}`}>{check.note || ''}</Message>;
+  if (!failed.length) return null;
+  if (check.state === 'queued' || check.state === 'running') {
+    return (
+      <Message tone="information" title={`Checking ${one ? 'the failure' : 'the failures'} on ${branch}`}>
+        {`TestNinja is trying ${one ? 'the failed criterion' : `the ${failed.length} failed criteria`} on ${branch} to see whether this pull request caused ${one ? 'it' : 'them'}.`}
+      </Message>
+    );
+  }
+  const old = failed.filter((r) => r.mainStatus === 'failed').length;
+  const caused = failed.filter((r) => r.mainStatus === 'passed').length;
+  const fresh = failed.length - old;
+  if (!old && caused === failed.length) {
+    return (
+      <Message tone="warning" title="New in this pull request">
+        {`${one ? 'The failure does' : `The ${failed.length} failures do`} not happen on ${branch}, so this pull request caused ${one ? 'it' : 'them'}.`}
+      </Message>
+    );
+  }
+  if (!old) {
+    return (
+      <Message tone="information" title={`Could not confirm on ${branch}`}>
+        {`TestNinja could not tell whether ${one ? 'this failure happens' : 'these failures happen'} on ${branch} as well, so ${one ? 'it counts' : 'they count'} as new.`}
+      </Message>
+    );
+  }
+  const title = `${old === failed.length ? (old === 1 ? 'The failure' : 'All failures') : `${old} of ${failed.length} failures`} also ${old === 1 ? 'happens' : 'happen'} on ${branch}`;
+  const them = old === 1 ? 'it' : 'them';
+  const rest = fresh > 0 ? ` ${fresh === 1 ? 'One failure is' : `${fresh} failures are`} new and still ${fresh === 1 ? 'needs' : 'need'} a reason to approve.` : '';
+  return <Message tone="information" title={title}>{`This pull request did not cause ${them}, so approving needs no reason for ${them}.${rest}`}</Message>;
+}
+
+function Criterion({ r, live, current, highlighted, onJump, refFn, branch }) {
   const s = STATUS[r.status] || STATUS.pending;
   const problem = r.status === 'failed' || r.status === 'could_not_verify';
   const pending = r.status === 'pending';
@@ -587,7 +646,11 @@ function Criterion({ r, live, current, highlighted, onJump, refFn }) {
       <button className="criterion-row" onClick={() => !pending && setExpanded(!expanded)} aria-expanded={expanded} disabled={pending}>
         <span className={`badge-num tone-${tone}`}>{live && current && pending ? <span className="spinner tiny light" /> : r.position}</span>
         <span className="criterion-text"><RichText text={r.criterion} /></span>
-        <span className={`pill ${tone}`}>{label}</span>
+        <span className="criterion-pills">
+          <span className={`pill ${tone}`}>{label}</span>
+          {r.status === 'failed' && r.mainStatus === 'failed' && <span className="pill neutral" title={`This criterion fails on ${branch || 'the target branch'} too`}>Also on {branch || 'target'}</span>}
+          {r.status === 'failed' && r.mainStatus === 'passed' && <span className="pill warning" title={`This criterion passes on ${branch || 'the target branch'}`}>New</span>}
+        </span>
       </button>
       {expanded && !pending && (
         <div className="criterion-detail">
