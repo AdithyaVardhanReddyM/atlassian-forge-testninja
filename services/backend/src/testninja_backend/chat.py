@@ -1,0 +1,178 @@
+"""TestNinja in Rovo chat: answers questions about test results across work items.
+
+A small ADK agent on Gemini (the same model settings as the runner) with four tools: what
+failed (in the open sprint or a recent period), which pull requests wait for approval, one work
+item's latest results, and starting a test. The tools read only what the person asking can see
+in Jira. The agent writes nothing but its answer; numbers and keys come from the tools.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+
+from . import db, insights
+from .asks import Ask
+from .forge_auth import ForgeContext
+from .jira import ForgeTokens, JiraClient
+
+log = logging.getLogger("testninja.chat")
+
+INSTRUCTION = """\
+You are TestNinja in Rovo chat. TestNinja tests Jira work items: it checks each acceptance
+criterion on the pull request's preview in a real browser and records passed, failed or could
+not verify, with a recording. You answer questions about those results.
+
+Rules:
+- Answer only from tool results. Never invent work items, counts or results. If a tool returns
+  nothing, say so plainly.
+- "This sprint" means the open sprint: call failed_work_items with period "current_sprint". If
+  the tool says there is no open sprint, say that and give its recent results instead.
+- Lists of work items: one bullet each, starting with the key as a link
+  ([KAN-3](<site>/browse/KAN-3)), then the summary, then what failed in a few words.
+- Keep answers short and plain. No headings for a short answer. Do not mention tools.
+- To start a test, the person must ask for it; then call test_work_item once.
+- If you are asked something unrelated to testing, say what you can help with.
+"""
+
+MAX_CALLS = 8
+TIMEOUT_S = 45
+
+
+def build_model():
+    """Gemini through OpenRouter (default) or Vertex AI, as the runner chooses it."""
+    name = os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL",
+                                                                    "gemini-4-hydrogen")
+    provider = os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter")
+    if provider == "openrouter":
+        from google.adk.models.lite_llm import LiteLlm
+        return LiteLlm(model=f"openrouter/google/{name}")
+    os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
+    return name
+
+
+async def answer(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_id: str,
+                 task_id: str) -> tuple[str, str, str | None]:
+    """Answer one chat message. Returns (A2A state, reply, run id if a test was started)."""
+    from .jira_agent import HELP
+    if not text.strip() or text.strip().lower() in ("help", "?", "hi", "hello"):
+        return "completed", HELP, None
+    started: dict = {}
+    try:
+        reply = await asyncio.wait_for(
+            _ask_model(ctx, tokens, text, context_id, task_id, started), TIMEOUT_S)
+    except TimeoutError:
+        reply = "That took too long to look up. Please ask again, or ask about one work item."
+    except Exception:
+        log.exception("chat failed")
+        reply = ("Something went wrong while I looked that up. Please try again in a moment.")
+    if started.get("run_id"):
+        return "working", reply, started["run_id"]
+    return "completed", reply, None
+
+
+async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_id: str,
+                     task_id: str, started: dict) -> str:
+    from google.adk.agents import LlmAgent
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+
+    installation = ctx.installation_id
+    async with db.pool.connection() as conn:
+        site = (await (await conn.execute(
+            "select site_url from installations where installation_id = %s",
+            (installation,))).fetchone() or [None])[0]
+        earlier = await (await conn.execute(
+            """select ask, reply from agent_tasks where installation_id = %s
+                 and context_id = %s and ask is not null order by created_at desc limit 4""",
+            (installation, context_id))).fetchall()
+    # The person's own token decides what they can see; the app token is the fallback when
+    # Forge sent none (then every result on the site is visible, as in the panel).
+    token = tokens.user or tokens.system
+    jira = JiraClient(ctx.cloud_id, token) if ctx.cloud_id and token else None
+
+    async def failed_work_items(period: str = "current_sprint", project_key: str = "") -> str:
+        """Work items whose latest TestNinja run has failed or unverified checks.
+        period: "current_sprint" (the open sprint), "last_7_days", "last_14_days" or
+        "last_30_days". project_key: optional Jira project key such as "KAN"."""
+        project = project_key.strip().upper() or None
+        note = ""
+        keys = None
+        if period == "current_sprint" and jira:
+            keys = await insights.sprint_keys(jira, project)
+            if keys is None:
+                note = "There is no open sprint; these are the last 14 days. "
+                period = "last_14_days"
+        rows = await insights.failures(installation, keys=keys, project=project,
+                                       since=insights.period_start(period))
+        seen = await insights.visible(jira, [r["key"] for r in rows])
+        rows = [{**r, "title": seen[r["key"]].get("summary"),
+                 "jiraStatus": seen[r["key"]].get("status")} for r in rows if r["key"] in seen]
+        return note + json.dumps({"site": site, "workItems": rows}, default=str)
+
+    async def waiting_for_approval(project_key: str = "") -> str:
+        """Open pull requests whose current commit TestNinja has tested and that wait for
+        someone to approve or request changes in Jira. project_key: optional."""
+        rows = await insights.awaiting_approval(installation, project_key.strip() or None)
+        seen = await insights.visible(jira, [r["key"] for r in rows])
+        rows = [{**r, "workItem": seen[r["key"]].get("summary")} for r in rows
+                if r["key"] in seen]
+        return json.dumps({"site": site, "pullRequests": rows}, default=str)
+
+    async def work_item_results(issue_key: str) -> str:
+        """The latest TestNinja results for one work item, such as "KAN-3"."""
+        key = issue_key.strip().upper()
+        if not (await insights.visible(jira, [key])):
+            return f"{key} does not exist or you cannot see it."
+        from .jira_agent import latest_results
+        return await latest_results(installation, key)
+
+    async def test_work_item(issue_key: str, criteria_numbers: list[int] | None = None,
+                             screens: list[str] | None = None, instructions: str = "") -> str:
+        """Start a TestNinja run on one work item; results are posted on the work item.
+        criteria_numbers: test only these (1-based); screens: any of "desktop", "tablet",
+        "phone"; instructions: extra instructions for the tester."""
+        from .jira_agent import start_for_work_item
+        from .runs import CannotStart
+        key = issue_key.strip().upper()
+        if not (await insights.visible(jira, [key])):
+            return f"{key} does not exist or you cannot see it."
+        if started.get("run_id"):
+            return "A test was already started in this answer."
+        ask = Ask(numbers=[int(n) for n in criteria_numbers or []],
+                  screens=[s for s in screens or [] if s in ("desktop", "tablet", "phone")],
+                  steering=instructions.strip() or None)
+        try:
+            run_id, said = await start_for_work_item(
+                installation, key, ask, asked_by=ctx.account_id, asked="Asked in Rovo chat by ",
+                trigger="agent", task_id=task_id)
+        except CannotStart as err:
+            return f"Could not start: {err}"
+        started["run_id"] = run_id
+        return said
+
+    agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
+                     tools=[failed_work_items, waiting_for_approval, work_item_results,
+                            test_work_item])
+    runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
+    session = await runner.session_service.create_session(app_name="testninja-chat",
+                                                          user_id="rovo")
+    history = "".join(f"Earlier question: {q}\nYour answer: {(a or '')[:1500]}\n\n"
+                      for q, a in reversed(earlier))
+    message = (f"Jira site: {site}\n\n{history}Question: {text}" if history
+               else f"Jira site: {site}\n\nQuestion: {text}")
+    reply = ""
+    async for event in runner.run_async(
+            user_id="rovo", session_id=session.id,
+            new_message=types.Content(role="user", parts=[types.Part(text=message)]),
+            run_config=RunConfig(max_llm_calls=MAX_CALLS)):
+        for part in (event.content.parts if event.content else []):
+            if part.function_call:
+                log.info("chat -> %s(%s)", part.function_call.name,
+                         json.dumps(dict(part.function_call.args or {}))[:200])
+            elif part.text and not part.thought and event.author == "testninja_chat":
+                reply = part.text
+    return reply.strip() or "I could not find an answer to that."

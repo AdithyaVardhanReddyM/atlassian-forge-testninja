@@ -158,6 +158,7 @@ async def context(conn, pr: dict, st: dict) -> dict:
     run = st.get("current")
     if run:
         ctx["run_id"] = str(run["id"])
+        ctx["screens"] = run.get("screens") or [run.get("viewport") or "desktop"]
         cur = await conn.execute(
             """select position, expected, observed, started_at_s, judged_at_s,
                       screenshot_path is not null as shot, clip_path is not null as clip
@@ -230,13 +231,14 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
         facts.append(f"[Preview]({pr['preview_url']})" + (f" {source}" if source else ""))
     if ctx.get("account") and not pr.get("from_fork"):
         facts.append(f"signed in as {cell(ctx['account'])}")
-    if run and run.get("viewport") not in (None, "desktop"):
-        facts.append(f"{run['viewport']}-sized screen")
+    run_screens = (run or {}).get("screens") or [(run or {}).get("viewport") or "desktop"]
+    if run_screens != ["desktop"]:
+        facts.append(" and ".join(f"{s}" for s in run_screens) + (" screens" if len(run_screens) > 1 else "-sized screen"))
     if facts:
         out += [" · ".join(facts), ""]
     if run and run.get("trigger") == "comment":
-        screen = ("" if run.get("viewport") in (None, "desktop")
-                  else f" on a {run['viewport']}-sized screen")
+        from .screens import describe
+        screen = describe(run_screens)
         asked = f"Re-run requested in a comment{screen}"
         out += [asked + (f": \"{cell(run['steering'])}\"" if run.get("steering") else "."), ""]
 
@@ -254,7 +256,7 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     if results:
         out += ["| | Criterion | Result |", "|:-:|:--|:--|"]
         for r in results:
-            out.append(f"| {ICON.get(r['status'], '')} | {cell(r['criterion'])} | "
+            out.append(f"| {ICON.get(r['status'], '')} | {cell(check_name(r, run_screens))} | "
                        f"{result_label(r, run, branch)} |")
         out.append("")
 
@@ -383,6 +385,14 @@ def callout(pr: dict, st: dict, ctx: dict, link: str, branch: str,
                          "merge.")]
 
 
+def check_name(r: dict, run_screens: list[str]) -> str:
+    """The criterion, with its screen when the run covered several or a non-desktop one."""
+    screen = r.get("screen")
+    if screen and (len(run_screens) > 1 or screen != "desktop"):
+        return f"{r['criterion']} ({screen})"
+    return r["criterion"]
+
+
 def base_running(st: dict) -> bool:
     base = st.get("baseline")
     return bool(base and base.get("state") in ("queued", "running"))
@@ -413,7 +423,8 @@ def sections(results: list[dict], ctx: dict, branch: str, gh: bool, link: str) -
     rest = [r for r in problems if r not in shared]
     for r in rest[:MAX_SECTIONS]:
         d = details.get(r["position"], {})
-        out += [f"#### {ICON[r['status']]} {r['position']}. {cell(r['criterion'])}", ""]
+        out += [f"#### {ICON[r['status']]} {r['position']}. "
+                f"{cell(check_name(r, ctx.get('screens') or []))}", ""]
         if r["status"] == "could_not_verify" and r.get("blocker"):
             out += [f"**Could not verify:** {clean(r['blocker'], 300)}", ""]
         if d.get("expected"):

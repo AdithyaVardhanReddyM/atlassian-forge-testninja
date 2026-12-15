@@ -75,3 +75,10 @@ export const checkPreviews = async () => (DEV ? (await mock).mockCheck() : call(
 // The last 14 days on this site (settings page header): runs per day by verdict, work items,
 // first-run passes and the typical run time.
 export const getOverview = async () => (DEV ? (await mock).mockOverview() : call('/forge/settings/overview', {}));
+
+// Agent (settings page): statuses that start a run, screens for runs the agent starts, and keys
+// for coding agents (MCP). A key is shown once, in the answer to createAgentKey.
+export const getAgentSettings = async () => (DEV ? (await mock).mockAgent() : call('/forge/settings/agent', {}));
+export const saveAgentSettings = async (settings) => (DEV ? (await mock).mockAgent(settings) : call('/forge/settings/agent/save', settings));
+export const createAgentKey = async (label) => (DEV ? { ...(await mock).mockAgent({ key: label }), newKey: 'tnk_demo0000000000000000000000000000000wxyz' } : call('/forge/settings/agent/keys/create', { label }));
+export const revokeAgentKey = async (id) => (DEV ? (await mock).mockAgent() : call('/forge/settings/agent/keys/revoke', { id }));

@@ -1,11 +1,12 @@
 // TestNinja settings (Jira settings > Apps > TestNinja, site admins only).
 //
 // Header: the app, a "Check my setup" shortcut and the last 14 days on this site.
-// Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Sample project.
+// Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Agent,
+//         Sample project.
 // Each tab loads its own data, so a slow call on one tab never holds up another.
 import React, { useEffect, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { FlaskConical, GitBranch, Globe, ShieldCheck, User } from 'lucide-react';
+import { Bot, FlaskConical, GitBranch, Globe, ShieldCheck, User } from 'lucide-react';
 import { getGitHub, listAccounts, listWorkspaces } from './api.js';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,7 @@ import Overview from './settings/Overview.jsx';
 import Accounts from './settings/Accounts.jsx';
 import Hosts from './settings/Hosts.jsx';
 import Previews from './settings/Previews.jsx';
+import Agent from './settings/Agent.jsx';
 import Sample from './settings/Sample.jsx';
 
 export default function Settings() {
@@ -42,6 +44,7 @@ export default function Settings() {
       extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
     { value: 'previews', label: 'Previews', Icon: Globe,
       extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
+    { value: 'agent', label: 'Agent', Icon: Bot },
     { value: 'sample', label: 'Sample project', Icon: FlaskConical },
   ];
 
@@ -77,6 +80,7 @@ export default function Settings() {
             <Tabs.Content value="previews" className="outline-none" forceMount hidden={tab !== 'previews'}>
               <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
             </Tabs.Content>
+            <Tabs.Content value="agent" className="outline-none"><Agent /></Tabs.Content>
             <Tabs.Content value="sample" className="outline-none"><Sample onLoaded={setAccounts} /></Tabs.Content>
           </div>
         </main>

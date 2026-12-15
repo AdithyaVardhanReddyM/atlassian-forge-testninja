@@ -172,3 +172,61 @@ What the first runs taught, and the fixes:
 
 - The main-branch check must not excuse a failure in a feature the pull request adds. The tester on `main` now records "not on this branch" as could not verify, stored as `absent`, and that failure counts as new. Only the same wrong behaviour on `main` excuses a failure.
 - The runner reads the OpenRouter key from Secret Manager (`testninja-openrouter-api-key`, latest version), not from `.env`. A new key has to be added there as a new version.
+
+## The agent (phase 4, 15 Dec 2026)
+
+- `rovo:agentConnector` (Forge CLI 14.2.0 accepts it) sends A2A 1.0 JSON-RPC to an `endpoint`
+  module: `SendMessage`, `GetTask`, `CancelTask` (PascalCase; enums such as `ROLE_AGENT`,
+  `TASK_STATE_WORKING`). Parts are `{"text": ...}` and `{"data": ...}`, with no `kind`.
+  `SendMessage` answers `result.task`; `GetTask` answers the bare task in `result`. Jira polls
+  `GetTask` (non-streaming) and shows `status.message`; nothing is posted on the work item, so
+  the backend writes the results comment itself (reports.py).
+- A work item request carries a data part: `invocationType` (`ISSUE_ASSIGNMENT`,
+  `ISSUE_COMMENT_MENTION`, `ISSUE_WORKFLOW_ASSIGNMENT`, `ISSUE_MANUAL_TRIGGER`, `AUTOMATION`),
+  `issue.fields.key`, `userAccountId`, and for mentions `comment.body` as plain text. There is
+  no cloud id in the payload; it comes from the invocation token's installation contexts.
+  Rovo chat messages have a text part only, and `contextId` on follow-ups.
+- Adding the connector makes the app's system user non-mentionable in that environment
+  (`forge lint` asks for approval); people mention the TestNinja agent user instead. In
+  development, people who are not app contributors get "technical problem" errors.
+- Jira has no "transitioned" product event: a status change is `avi:jira:updated:issue` with a
+  `changelog` item for `status` (`to` is the status id, `toString` its name). Comment events
+  fire on edits too, and carry the body as ADF.
+- Several screens in one run: agent-browser's recording keeps the frame size it started with
+  and stretches the page when the viewport changes (a phone view came out 1440 wide). Each
+  screen is now recorded on its own and the parts are joined with ffmpeg, each fitted into the
+  desktop frame. A 10.8 s three-screen check joined to 10.8 s.
+- `agent-browser set device` knows iPhone 15, 16, 16 Pro, 17, iPad, iPad Pro, Pixel 9 and Galaxy
+  S25 (others fail). "iPhone 16" is 393 x 852 at pixel ratio 3 with touch and an iPhone user
+  agent; "iPad" is 820 x 1180 at ratio 2. The device applies from the next navigation.
+- **While agent-browser records, clicks are lost at any pixel ratio above 1** (the click lands
+  on the right element, but no submit or other effect follows). Desktop at ratio 2 fails too;
+  every size at ratio 1 works. The first phone runs failed to sign in or add a task because of
+  it. Phones and tablets now take the device (user agent), then `set viewport <w> <h> 1`, which
+  also drops touch emulation. Recheck when agent-browser is updated.
+- The password tool checked the page address and typed the password as two separate browser
+  actions. When the model asked for "fill email, type password, click Sign in" in one turn, the
+  click ran between them and sign-in failed. The password tool now holds the browser for both.
+
+## Rovo on a real site (phase 4, 16 Dec 2026)
+
+- Rovo is turned on per organisation in a scheduled rollout, and a Teamwork Collection trial does
+  not bring it forward: our dev site's organisation allowed Rovo but its site had no Rovo, Studio
+  or agents, before and after the trial. Atlassian's KB: "You can't manually enable Rovo or request
+  activation outside the scheduled rollout."
+- A Forge demo site has Rovo: `forge site provision` (Forge CLI 14.2.0 has it), then
+  `forge install --demo-site --product jira -e development`. One per developer, 90 days. Ours is
+  one-atlas-zfhl.atlassian.net, until 15 Mar 2027.
+- There TestNinja appeared in Rovo's agent directory with our icon, description and conversation
+  starters, and in every work item's **Agents** picker as the first recommended agent. No Studio
+  "Work item" surface switch was needed for a Forge agent. Assigning work through the app's own
+  system user (the earlier attempt on the dev site) does nothing.
+- Picking TestNinja in the Agents picker on CLSD-7 sent SendMessage, then GetTask about every
+  3 s until the run finished (about 2 minutes); Jira showed "Working" with our status message, then
+  "Finished". The results comment was posted by the TestNinja app user and mentions the person.
+- @TestNinja in a software project's comment works; in a service desk project's internal note the
+  agent is not offered. "what failed?" got an answer at once (task completed, no run).
+- Rovo chat with TestNinja (new chat from the agent directory) called the chat agent and rendered
+  its Markdown, turning work item keys and preview links into smart links.
+- A follow-up typed into the agent session panel of a mention whose task had already completed
+  failed in Jira with "Something went wrong" without any request reaching the backend.

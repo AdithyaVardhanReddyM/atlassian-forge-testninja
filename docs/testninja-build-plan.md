@@ -204,14 +204,18 @@ Passed on 15 Dec 2026: pull request #1 failed on the seeded bug (also on `main`,
 
 ## Phase 4 — The agent
 
-- **Assignable agent** in Jira through `rovo:agentConnector`, backed by the backend's A2A endpoint: assigning a ticket to TestNinja starts a run and writes the results to the ticket.
-- **Workflow trigger:** moving a ticket to a chosen status (for example "Ready for testing") starts a run.
-- **Steering by mention:** "re-test criterion 3 on a phone-sized screen" in a ticket comment starts a focused run.
-- **Rovo chat:** a Rovo agent with actions that answer "what failed in this sprint?" and "which tickets are waiting for approval?".
-- **Callable by other agents:** MCP tools `run_tests`, `get_results` and `get_failures`, so a coding agent can test its change, read the failures, fix and ask again.
-- Phone-sized and tablet-sized screens in the same run.
+Code: `jira_agent.py` (Rovo agent connector over A2A, Jira events), `chat.py` and `insights.py` (Rovo chat), `mcp_server.py` (other agents), `reports.py` (the results comment), `asks.py` (reading requests), `screens.py`; the runner's per-screen recording; the Agent tab in settings.
+
+- **Assignable agent** in Jira through `rovo:agentConnector`, backed by the backend's A2A endpoint (A2A 1.0 JSON-RPC): assigning a ticket to TestNinja starts a run, Jira polls the task, and the results are posted as a comment on the ticket, mentioning who asked.
+- **Workflow trigger:** moving a ticket into a status chosen in settings (for example "Ready for testing") starts a run (`avi:jira:updated:issue`).
+- **Steering by mention:** "re-test criterion 3 on a phone-sized screen" in a comment that mentions TestNinja starts a focused run; "re-test the failed ones" and free-text instructions work too, and "what failed?" answers without testing. A `/testninja` comment on the ticket does the same without Rovo.
+- **Rovo chat:** the same agent answers "what failed in this sprint?" and "which tickets are waiting for approval?" with a small ADK agent on Gemini whose tools read only what the asking person can see in Jira. It can also start a test.
+- **Callable by other agents:** an MCP server at `/mcp` with `list_criteria`, `run_tests`, `get_results` (can wait) and `get_failures`, authenticated with a key per Jira site made in settings, so a coding agent can test its change, read the failures, fix and ask again.
+- Phone-sized and tablet-sized screens in the same run: phones and tablets get the device's size and user agent (at pixel ratio 1 and without touch, because agent-browser's recording loses clicks otherwise; see findings); each screen is recorded on its own and joined into one recording. The panel, the agent's settings, comments and pull request commands ("on a tablet and a phone") can ask for several screens.
 
 **Done when** a ticket assigned to TestNinja gets tested and reported without anyone pressing Run; a question in Rovo chat returns the correct list; and a coding agent connected over MCP fixes the seeded bug using TestNinja's failure report.
+
+Passed on 16 Dec 2026, on the Forge demo site one-atlas-zfhl (the dev site's organisation has no Rovo yet): CLSD-7 picked in the work item's Agents picker was tested and the results posted as a comment; an @TestNinja mention answered; Rovo chat listed what failed and one work item's results. Over MCP, a headless Claude Code fixed the bug in ninja-tasks pull request #2 from TestNinja's failure report and waited until its commit passed.
 
 This is the first complete product. **Stop here, use it on the sample app for a few days, and brainstorm the next round** before starting phase 5.
 
@@ -230,7 +234,38 @@ This is the first complete product. **Stop here, use it on the sample app for a 
 - Read-only share link with expiry and view log; export as PDF or CSV.
 - Presets for dark mode, language and user role; "re-run with a preset".
 
-## Phase 6 — Confluence
+## Phase 6 — Test suites from product docs
+
+Today TestNinja tests one work item's acceptance criteria. This phase lets a team build lasting test suites from what they already have, in the way QA.tech does: give the agent the product's documents and the app, and it proposes the tests. A suite is a named collection of tests for a feature, a user flow or a bug; it can be run on any preview, build or environment, and on every pull request that touches it.
+
+**Creating a suite**
+- **Context:** product specs, user-flow descriptions, bug reports and help pages, as Confluence pages, Jira work items or epics, uploaded files and links. Loom recordings later (phase 9).
+- **Target:** a site address, a particular build or preview, or a pull request's preview.
+- **Sign-in:** a saved test account, or new credentials typed into TestNinja's own secure form (encrypted, used only by the browser, the same as test accounts today). Never pasted into Rovo chat, a comment or a document; when the agent needs a login, it answers with a link to that form.
+- **Exploring:** the agent reads the documents, then explores the app in a real browser, signed in, to map pages and flows. It stays on the app's own addresses, does not do anything destructive (deleting, paying, sending to real people) unless the suite allows it, and has a time and spending limit.
+- **Proposal:** a draft suite: tests grouped by feature or flow, each with plain steps and expected results, linked to the document section or work item it came from, and a list of what it could not reach and why. Someone reviews, edits and approves it before it counts.
+
+**Running and keeping suites**
+- Run a suite, a group or one test on any target; results, recording and evidence as for a work item today.
+- On a pull request, run the suites linked to its work item or to the areas it changes, next to the acceptance criteria.
+- On a schedule or after a release, on staging.
+- When a test fails because the app changed on purpose rather than broke, the agent says so and proposes an updated test, which someone approves.
+
+**Where it lives**
+- A TestNinja page in Jira (project page) to browse, edit and run suites and see their history.
+- Confluence: "Create a test suite from this page" on a spec page, and a block showing the suite's latest results (with phase 7).
+- Rovo: ask the TestNinja agent "create a test suite for checkout from the spec page and test it on staging". `rovo:action` modules (create a suite, run tests, get results, list failures, test this work item) let any Rovo agent, Atlassian's own included, use TestNinja as a tool. This is also a second way to qualify for the Best Agents prize, and it does not need the assignable-agent feature.
+- MCP: `list_suites`, `run_suite` and the existing results and failures tools, so a coding agent can run the suites its change affects.
+
+**To discuss before building**
+- Where suites are stored: TestNinja's own database (simplest, fastest to run), Jira work items (visible, but noisy), or Confluence pages (readable, but hard to run from).
+- How tests are written: plain-language steps the agent follows each time, or steps recorded once and replayed (cheaper and steadier; Stagehand or agent-browser flows) with the agent stepping in only when a step breaks.
+- How much exploring before proposing: documents first and a short exploration, or a full crawl.
+- Cost per suite and per run, and limits per site.
+
+**Done when** a product spec page in Confluence and the sample app's address produce a reviewed suite of tests grouped by flow; running it on a pull request's preview gives recorded results per test; a Rovo agent can create and run a suite through TestNinja's actions; and a coding agent can run it over MCP.
+
+## Phase 7 — Confluence
 
 - Testing guide page per space, read by the agent before every run.
 - Results block macro for a ticket, epic, release or filter, exporting as a real table.
@@ -239,7 +274,7 @@ This is the first complete product. **Stop here, use it on the sample app for a 
 - "Tested 12 of 14" indicator on requirements pages in spaces that opt in.
 - "Add to page" from a ticket.
 
-## Phase 7 — Evidence quality
+## Phase 8 — Evidence quality
 
 - Recording trimmed of idle time, captioned per step, with click highlights, speed control and typed secrets masked.
 - Shareable link to the moment for each criterion; keyboard navigation between criteria.
@@ -249,13 +284,13 @@ This is the first complete product. **Stop here, use it on the sample app for a 
 - History per criterion ("failed in 2 of the last 5 runs").
 - Test effort scaled to the size and risk of the change, stated in one line; changes with nothing visible skipped at no cost.
 
-## Phase 8 — Loom
+## Phase 9 — Loom
 
 - Loom links on the ticket read as extra test instructions or a bug description.
 - Optional publish of each recording to the team's Loom, with a comment at each criterion.
 - Optional spoken summary so Loom can generate chapters and a summary.
 
-## Phase 9 — Mobile apps
+## Phase 10 — Mobile apps
 
 Needs its own infrastructure, separate from the web browser runs: cloud Android emulators and iOS simulators, with the provider chosen at the start of this phase. Phone-sized screens for web apps are not part of this phase; they already run in the normal browser run.
 
@@ -264,7 +299,7 @@ Needs its own infrastructure, separate from the web browser runs: cloud Android 
 - Android apps on cloud emulators.
 - iOS apps on cloud simulators, shown side by side with Android.
 
-## Phase 10 — Setup, administration and release
+## Phase 11 — Setup, administration and release
 
 - Three-step setup ending in a sample run; connection health page with the real error.
 - Usage and cost per project; retention period and storage location stated plainly.
@@ -304,4 +339,4 @@ Prepared alongside phases 0 to 4, so a working product can be submitted at any p
 
 1. **After phase 1:** is the results view clear to someone who has never seen it? What would make them trust or doubt a result?
 2. **After phase 4:** use it for a few days on the sample app, list every friction point, and run the full features-and-polish brainstorm.
-3. **After phase 7:** compare the recording and results view side by side with the best tools in the space and close the gaps.
+3. **After phase 8:** compare the recording and results view side by side with the best tools in the space and close the gaps.

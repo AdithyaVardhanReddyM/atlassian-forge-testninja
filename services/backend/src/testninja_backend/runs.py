@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db, launcher
+from . import screens as screen_sizes
 from .accounts import default_account_id, record_login_check
 from .secrets_box import unseal
 from .criteria import parse_description
@@ -115,6 +116,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             if with_links else None,
             "overrideReason": r["override_reason"],
             "mainStatus": r.get("main_status"),
+            "screen": r.get("screen") or run["viewport"],
         })
     state = run["state"]
     out = {
@@ -122,6 +124,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "trigger": run["trigger"], "triggeredBy": run["triggered_by"],
         "steering": run.get("steering"),
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
+        "screens": run.get("screens") or [run["viewport"]],
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
         "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
         "testAccountId": str(run["test_account_id"]) if run.get("test_account_id") else None,
@@ -197,8 +200,15 @@ class StartRunRequest(BaseModel):
     criteria: list[str] | None = Field(default=None, max_length=MAX_CRITERIA)
     steering: str | None = Field(default=None, max_length=2000)
     viewport: Literal["desktop", "phone", "tablet"] = "desktop"
+    # Several screens in one run; overrides viewport when given.
+    screens: list[Literal["desktop", "phone", "tablet"]] | None = Field(default=None,
+                                                                        max_length=3)
     # Saved test account to sign in with: an id, "none", or omitted for the default account.
     testAccountId: str | None = None
+
+
+class CannotStart(Exception):
+    """A run could not start; the message says why, in words for the person who asked."""
 
 
 @router.post("/forge/jira/runs")
@@ -207,23 +217,40 @@ async def start_run(body: StartRunRequest,
                     tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
     await upsert_installation(ctx)
     ticket = await read_ticket(ctx, tokens, body.issueKey)
+    try:
+        run, already = await begin_run(ctx.installation_id, ticket, body,
+                                       triggered_by=ctx.account_id)
+    except CannotStart as err:
+        raise HTTPException(400, {"error": str(err)}) from err
+    return {"alreadyRunning": already, "run": run}
+
+
+async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *,
+                    triggered_by: str | None, trigger: str | None = None,
+                    numbers: list[int] | None = None, report_to: dict | None = None,
+                    default_screens: list[str] | None = None) -> tuple[dict, bool]:
+    """Start a test run on a work item, from any surface: the panel, the agent, a status
+    change, a comment, another agent. Returns (run, already running); raises CannotStart.
+
+    numbers: test only these criteria (1-based, as numbered on the work item).
+    default_screens: the screens when the request names none (the agent's setting)."""
+    issue_key = body.issueKey
     async with db.pool.connection() as conn:
         await expire_stale_runs(conn)
         active = await (await conn.execute(
             """select id from runs where installation_id = %s and issue_key = %s
                and purpose = 'test' and state in ('queued', 'running') limit 1""",
-            (ctx.installation_id, body.issueKey))).fetchone()
+            (installation_id, issue_key))).fetchone()
         if active:
-            return {"alreadyRunning": True,
-                    "run": await load_run(conn, str(active[0]), ctx.installation_id)}
+            return await load_run(conn, str(active[0]), installation_id), True
 
         previous = None
         if body.mode != "run":
             prev = await (await conn.execute(
                 """select id from runs where installation_id = %s and issue_key = %s
                    and purpose = 'test' order by created_at desc limit 1""",
-                (ctx.installation_id, body.issueKey))).fetchone()
-            previous = await load_run(conn, str(prev[0]), ctx.installation_id,
+                (installation_id, issue_key))).fetchone()
+            previous = await load_run(conn, str(prev[0]), installation_id,
                                       with_links=False) if prev else None
 
     # A run on a ticket with an open pull request tests that PR's preview and commit.
@@ -235,28 +262,42 @@ async def start_run(body: StartRunRequest,
                from pull_requests
                where jira_installation = %s and issue_key = %s and state = 'open'
                  and preview_url is not null order by updated_at desc limit 1""",
-            (ctx.installation_id, body.issueKey))
+            (installation_id, issue_key))
         row = await cur.fetchone()
     if row and not body.previewUrl:
         pr_link = {"id": str(row[0]), "host": row[6], "repo": row[2], "number": row[3],
                    "commit": row[4], "preview": row[1], "trusted": row[5], "fork": row[7]}
     criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
+    if numbers:
+        missing = [n for n in numbers if not 1 <= n <= len(criteria)]
+        if missing:
+            have = (f"it has {len(criteria)}" if criteria else "it has none")
+            raise CannotStart(f"{issue_key} has no criterion {missing[0]} ({have}).")
+        criteria = [criteria[n - 1] for n in dict.fromkeys(numbers)]
     preview = (body.previewUrl or (pr_link or {}).get("preview")
                or (previous or {}).get("previewUrl") or ticket["previewUrl"] or "").strip()
+    checks = None
     if body.mode == "rerun_failed" and previous:
-        criteria = [r["criterion"] for r in previous["results"]
-                    if r["status"] in ("failed", "could_not_verify", "pending")]
+        checks = [(r["criterion"], r["screen"]) for r in previous["results"]
+                  if r["status"] in ("failed", "could_not_verify", "pending")]
+        criteria = list(dict.fromkeys(c for c, _ in checks))
         if not criteria:
-            raise HTTPException(400, {"error": "Nothing failed in the last run."})
+            raise CannotStart("Nothing failed in the last run.")
     if not criteria:
-        raise HTTPException(400, {"error": "No acceptance criteria found on this work item. Add "
-                                           "an \"Acceptance criteria\" heading with a list "
-                                           "under it, or type the criteria in the panel."})
+        raise CannotStart("No acceptance criteria found on this work item. Add an "
+                          "\"Acceptance criteria\" heading with a list under it, or type the "
+                          "criteria in the panel.")
     if not preview.startswith(("https://", "http://")):
-        raise HTTPException(400, {"error": "No preview address. Add a line like \"Preview: "
-                                           "https://…\" to the description, or paste it in "
-                                           "the panel."})
+        raise CannotStart("No preview address. Open a pull request for this work item, add a "
+                          "line like \"Preview: https://…\" to the description, or paste it "
+                          "in the panel.")
     criteria = criteria[:MAX_CRITERIA]
+    if body.screens:
+        screens = body.screens
+    elif body.mode != "run" and previous:
+        screens = previous.get("screens")
+    else:
+        screens = default_screens if body.viewport == "desktop" else None
 
     async with db.pool.connection() as conn:
         account_id = None
@@ -266,23 +307,41 @@ async def start_run(body: StartRunRequest,
         elif body.testAccountId:
             ok = await (await conn.execute(
                 "select 1 from test_accounts where id = %s and installation_id = %s",
-                (body.testAccountId, ctx.installation_id))).fetchone()
+                (body.testAccountId, installation_id))).fetchone()
             if not ok:
-                raise HTTPException(400, {"error": "That test account no longer exists."})
+                raise CannotStart("That test account no longer exists.")
             account_id = body.testAccountId
         elif previous and previous.get("testAccountId"):
             account_id = previous["testAccountId"]
         else:
-            account_id = await default_account_id(conn, ctx.installation_id)
+            account_id = await default_account_id(conn, installation_id)
         run_id = await insert_and_launch(
-            conn, installation_id=ctx.installation_id, issue_key=body.issueKey, ticket=ticket,
-            preview=preview, criteria=criteria, trigger=body.mode, triggered_by=ctx.account_id,
-            steering=body.steering, viewport=body.viewport, account_id=account_id, pr=pr_link,
+            conn, installation_id=installation_id, issue_key=issue_key, ticket=ticket,
+            preview=preview, criteria=criteria, trigger=trigger or body.mode,
+            triggered_by=triggered_by, steering=body.steering, viewport=body.viewport,
+            account_id=account_id, pr=pr_link, screens=screens, checks=checks,
+            report_to=report_to,
             # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
             preview_trusted=(pr_link or {}).get("trusted", True) is not False
             if preview == (pr_link or {}).get("preview") else True)
-        return {"alreadyRunning": False,
-                "run": await load_run(conn, str(run_id), ctx.installation_id)}
+        return await load_run(conn, str(run_id), installation_id), False
+
+
+async def site_ticket(installation_id: str, issue_key: str) -> dict:
+    """Read a work item with the app token kept for the site (for runs nobody started from the
+    panel). Raises CannotStart when the site or the work item cannot be read."""
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            "select cloud_id, system_token from installations where installation_id = %s",
+            (installation_id,))).fetchone()
+    if not row or not row[0] or not row[1]:
+        raise CannotStart("TestNinja has no access to this Jira site yet. Open any work item "
+                          "once so the app can connect.")
+    try:
+        return await read_ticket_with(row[0], row[1], issue_key)
+    except HTTPException as err:
+        detail = err.detail if isinstance(err.detail, dict) else {}
+        raise CannotStart(detail.get("error") or f"Could not read {issue_key}.") from err
 
 
 async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticket: dict,
@@ -291,31 +350,48 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             viewport: str = "desktop", account_id: str | None = None,
                             pr: dict | None = None, purpose: str = "test",
                             baseline_of: str | None = None, baseline_branch: str | None = None,
-                            commit: str | None = None, preview_trusted: bool = True) -> str:
-    """Create a run with one pending result per criterion, then start its runner.
+                            commit: str | None = None, preview_trusted: bool = True,
+                            screens: list[str] | None = None,
+                            checks: list[tuple[str, str]] | None = None,
+                            report_to: dict | None = None) -> str:
+    """Create a run with one pending result per criterion and screen, then start its runner.
+    `screens` tests every criterion on each screen in turn (default: `viewport` alone);
+    `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
+    `report_to` says where the outcome goes when nobody is watching the panel (see
+    reports.py).
     `pr` links the run to a pull request: {id, host, repo, number, commit}. A baseline run
     (purpose "baseline") repeats another run's failures on the branch its pull request
     merges into; it is not linked to the pull request itself."""
     pr = pr or {}
+    if checks:
+        screens = screen_sizes.normalise([s for _, s in checks], viewport)
+        checks = [(c, s if s in screens else screens[0]) for c, s in checks]
+        checks.sort(key=lambda cs: screens.index(cs[1]))       # screen by screen, stable
+    else:
+        screens = screen_sizes.normalise(screens, viewport)
+        checks = screen_sizes.plan(criteria, screens)
+    viewport = screens[0]
     async with conn.transaction():
         run_id = (await (await conn.execute(
             """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
                                  triggered_by, steering, viewport, test_account_id,
                                  ticket_summary, ticket_context, host, repository,
                                  pull_request, commit_sha, pull_request_id, purpose,
-                                 baseline_of, baseline_branch, preview_trusted)
+                                 baseline_of, baseline_branch, preview_trusted, screens,
+                                 report_to)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
              pr.get("host"), pr.get("repo"), str(pr["number"]) if pr.get("number") else None,
              commit or pr.get("commit"), pr.get("id"), purpose, baseline_of,
-             baseline_branch, preview_trusted))).fetchone())[0]
-        for i, c in enumerate(criteria, 1):
+             baseline_branch, preview_trusted, screens,
+             json.dumps(report_to) if report_to else None))).fetchone())[0]
+        for i, (c, screen) in enumerate(checks, 1):
             await conn.execute(
-                """insert into criterion_results (run_id, position, criterion)
-                   values (%s, %s, %s)""", (run_id, i, c))
+                """insert into criterion_results (run_id, position, criterion, screen)
+                   values (%s, %s, %s, %s)""", (run_id, i, c, screen))
         await conn.execute(
             "insert into run_evidence (run_id, not_tested) values (%s, %s)",
             (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
@@ -347,23 +423,28 @@ async def get_run(body: RunRef, ctx: Annotated[ForgeContext, Depends(forge_conte
 
 @router.post("/forge/jira/runs/cancel")
 async def cancel_run(body: RunRef, ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
+    return {"run": await cancel(ctx.installation_id, body.runId)}
+
+
+async def cancel(installation_id: str, run_id: str) -> dict | None:
+    """Stop a queued or running run; returns the run as it is now."""
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
             """update runs set state = 'cancelled', finished_at = now()
                where id = %s and installation_id = %s and state in ('queued', 'running')
-               returning job_execution""", (body.runId, ctx.installation_id))).fetchone()
+               returning job_execution""", (run_id, installation_id))).fetchone()
         if row:
             await conn.execute(
                 """update criterion_results set status = 'not_tested',
                           observed = 'Run cancelled before this was checked'
-                   where run_id = %s and status = 'pending'""", (body.runId,))
-        run = await load_run(conn, body.runId, ctx.installation_id)
+                   where run_id = %s and status = 'pending'""", (run_id,))
+        run = await load_run(conn, run_id, installation_id)
     if row:
         try:
             await launcher.cancel(row[0])
         except Exception:
             log.exception("cancel failed")
-    return {"run": run}
+    return run
 
 
 # ---------------------------------------------------------------- runner routes
@@ -389,7 +470,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         if not row:
             raise HTTPException(404, {"error": "run not found"})
         crit = await (await conn.execute(
-            "select position, criterion from criterion_results where run_id = %s "
+            "select position, criterion, screen from criterion_results where run_id = %s "
             "order by position", (run_id,))).fetchall()
         ev = await (await conn.execute(
             "select not_tested from run_evidence where run_id = %s", (run_id,))).fetchone()
@@ -402,7 +483,8 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
                 password_hosts.append(host_of(url))
     return {"passwordHosts": password_hosts,"runId": run_id, "issueKey": row[0], "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
-            "criteria": [{"position": p, "text": c} for p, c in crit],
+            "criteria": [{"position": p, "text": c, "screen": sc or row[3]}
+                         for p, c, sc in crit],
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
             "evidencePrefix": f"{row[5]}/runs/{run_id}", "purpose": row[6],
             "ticketSummary": row[12], "ticketContext": row[13],
@@ -511,9 +593,10 @@ async def runner_event(event: RunnerEvent,
                                where run_id = %s and position = %s""",
                             (path, run_id, int(position)))
                 rows = await (await conn.execute(
-                    """select status, observed, blocker from criterion_results
+                    """select status, observed, blocker, screen from criterion_results
                        where run_id = %s""", (run_id,))).fetchall()
-                results = [{"status": s, "observed": o, "blocker": b} for s, o, b in rows]
+                results = [{"status": s, "observed": o, "blocker": b, "screen": sc}
+                           for s, o, b, sc in rows]
                 final_state = "finished" if event.type == "finished" else "error"
                 await conn.execute(
                     """update runs set state = %s, finished_at = now(), error = %s,
@@ -525,6 +608,8 @@ async def runner_event(event: RunnerEvent,
                      u.get("costUsd", 0), u.get("browserActions", 0), run_id))
                 await record_login_check(conn, run_id)
     if event.type in ("finished", "error"):
+        from . import reports
         from .pullrequests import in_background, on_run_finished
         in_background(on_run_finished(run_id))
+        in_background(reports.on_run_finished(run_id))
     return {"ok": True}

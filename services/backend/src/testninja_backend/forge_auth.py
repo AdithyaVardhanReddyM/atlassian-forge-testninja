@@ -81,7 +81,7 @@ def verify_fit(token: str) -> ForgeContext:
     return ForgeContext(
         installation_id=installation_id,
         environment_type=(app.get("environment") or {}).get("type", "unknown"),
-        cloud_id=context.get("cloudId"),
+        cloud_id=context.get("cloudId") or installation_cloud_id(app),
         site_url=context.get("siteUrl"),
         account_id=account_id,
         module_key=(app.get("module") or {}).get("key"),
@@ -90,6 +90,20 @@ def verify_fit(token: str) -> ForgeContext:
         workspace_id=context.get("workspaceId") or (context.get("workspace") or {}).get("uuid"),
         api_base_url=app.get("apiBaseUrl"),
     )
+
+
+def installation_cloud_id(app: dict) -> str | None:
+    """The Jira site's cloud id from the installation contexts, for calls that carry no module
+    context (the Rovo agent connector, product events): "ari:cloud:jira::site/<cloudId>"."""
+    contexts = (app.get("installation") or {}).get("contexts") or []
+    for c in contexts:
+        if isinstance(c, dict) and c.get("cloudId"):
+            return c["cloudId"]
+        ari = c if isinstance(c, str) else (c.get("ari") or c.get("id") or "") \
+            if isinstance(c, dict) else ""
+        if "::site/" in ari:
+            return ari.rsplit("/", 1)[-1]
+    return None
 
 
 def forge_context(authorization: str = Header(default="")) -> ForgeContext:

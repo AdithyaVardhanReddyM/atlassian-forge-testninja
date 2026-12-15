@@ -1,0 +1,431 @@
+"""TestNinja for other agents: an MCP server (Streamable HTTP, JSON responses, no sessions).
+
+A coding agent connects with a key made in TestNinja settings (Agent tab) and can then test a
+work item, wait for the result and read the failures: what was expected, what the tester saw,
+the screenshot and the moment in the recording, console errors and failed requests. It fixes
+the code, pushes, and asks again; the pull request's new preview is what gets tested.
+
+    claude mcp add --transport http testninja https://<backend>/mcp \\
+        --header "Authorization: Bearer tnk_..."
+
+Tools: list_criteria, run_tests, get_results, get_failures.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import secrets
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from . import db, reports
+from .asks import Ask
+from .runs import CannotStart, StartRunRequest, begin_run, load_run, site_ticket
+
+log = logging.getLogger("testninja.mcp")
+router = APIRouter()
+
+SERVER = {"name": "testninja", "title": "TestNinja", "version": "0.8.0"}
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+MAX_WAIT_S = 50
+KEY_PREFIX = "tnk_"
+
+INSTRUCTIONS = (
+    "TestNinja tests a Jira work item's acceptance criteria in a real browser on the preview "
+    "of its pull request, and reports each criterion as passed, failed or could not verify, "
+    "with what was expected and what was seen. Typical loop: list_criteria; get_failures for "
+    "what broke; fix and push to the work item's pull request; get_results with the commit you "
+    "pushed and wait_seconds (TestNinja tests every new commit on its own once its preview is "
+    "ready; run_tests with the commit starts one sooner or asks for specific criteria, screens "
+    "or instructions); repeat until everything passes.")
+
+SCREEN_SCHEMA = {"type": "array", "items": {"type": "string",
+                                            "enum": ["desktop", "tablet", "phone"]},
+                 "description": "Screens to test on, in one run. Default: desktop."}
+TOOLS = [
+    {"name": "list_criteria", "title": "List acceptance criteria",
+     "description": "The work item's acceptance criteria, numbered, and the preview and pull "
+                    "request TestNinja would test.",
+     "inputSchema": {"type": "object", "required": ["issue_key"], "properties": {
+         "issue_key": {"type": "string", "description": "Jira work item key, e.g. KAN-3"}}},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "run_tests", "title": "Run TestNinja",
+     "description": "Start testing a work item's acceptance criteria on the preview of its open "
+                    "pull request (or a preview address you give). Returns the run id. A run "
+                    "takes one to five minutes; use get_results with wait_seconds to wait.",
+     "inputSchema": {"type": "object", "required": ["issue_key"], "properties": {
+         "issue_key": {"type": "string", "description": "Jira work item key, e.g. KAN-3"},
+         "criteria": {"type": "array", "items": {"type": "integer", "minimum": 1},
+                      "description": "Test only these criteria (numbers from list_criteria)."},
+         "only_failed": {"type": "boolean",
+                         "description": "Re-test only what failed or could not be verified "
+                                        "in the latest run."},
+         "screens": SCREEN_SCHEMA,
+         "instructions": {"type": "string",
+                          "description": "Extra instructions for the tester, e.g. what you "
+                                         "changed and what to look at closely."},
+         "preview_url": {"type": "string",
+                         "description": "Test this address instead of the pull request's "
+                                        "preview."},
+         "commit": {"type": "string",
+                    "description": "The commit you just pushed. TestNinja tests only that "
+                                   "commit's preview: if the pull request's preview still runs "
+                                   "an older commit, nothing starts, and TestNinja tests yours "
+                                   "on its own once its preview is ready (wait for it with "
+                                   "get_results and the same commit)."},
+         "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_S,
+                          "description": "Wait up to this long for the run to finish."}}}},
+    {"name": "get_results", "title": "Get TestNinja results",
+     "description": "The latest run's results for a work item (or one run by id): state, "
+                    "summary and every criterion's result. Can wait for a running run.",
+     "inputSchema": {"type": "object", "properties": {
+         "issue_key": {"type": "string"}, "run_id": {"type": "string"},
+         "commit": {"type": "string", "description": "The latest run on this commit (a "
+                                                     "prefix is enough)."},
+         "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_S}}},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "get_failures", "title": "Get TestNinja failures",
+     "description": "Everything needed to fix what failed in the latest run (or one run): per "
+                    "failed criterion the expected and observed behaviour, a screenshot link "
+                    "and the moment in the recording; plus console errors and failed network "
+                    "requests seen during the run.",
+     "inputSchema": {"type": "object", "properties": {
+         "issue_key": {"type": "string"}, "run_id": {"type": "string"},
+         "commit": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True}},
+]
+
+
+# ---------------------------------------------------------------- keys
+
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def new_key() -> str:
+    return KEY_PREFIX + secrets.token_urlsafe(30)
+
+
+async def key_installation(request: Request) -> str | None:
+    auth = request.headers.get("authorization", "")
+    scheme, _, key = auth.partition(" ")
+    key = key.strip() if scheme.lower() == "bearer" else ""
+    key = key or request.headers.get("x-testninja-key", "").strip()
+    if not key.startswith(KEY_PREFIX):
+        return None
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """update agent_keys set last_used_at = now()
+               where key_hash = %s and revoked_at is null
+               returning installation_id""", (hash_key(key),))).fetchone()
+    return row[0] if row else None
+
+
+# ---------------------------------------------------------------- protocol
+
+@router.get("/mcp")
+async def mcp_get() -> Response:
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
+@router.post("/mcp")
+async def mcp_post(request: Request) -> Response:
+    installation = await key_installation(request)
+    if not installation:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {
+            "code": -32001, "message": "A TestNinja key is required: create one in Jira > "
+                                       "Settings > Apps > TestNinja > Agent and send it as "
+                                       "'Authorization: Bearer <key>'."}}, status_code=401)
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"jsonrpc": "2.0", "id": None,
+                             "error": {"code": -32700, "message": "Parse error"}}, 400)
+    batch = body if isinstance(body, list) else [body]
+    answers = [a for a in [await handle(installation, m) for m in batch] if a is not None]
+    if not answers:
+        return Response(status_code=202)
+    return JSONResponse(answers if isinstance(body, list) else answers[0])
+
+
+async def handle(installation: str, msg: dict) -> dict | None:
+    rpc_id, method = msg.get("id"), msg.get("method")
+    if rpc_id is None:                       # a notification, such as notifications/initialized
+        return None
+    params = msg.get("params") or {}
+    try:
+        if method == "initialize":
+            asked = params.get("protocolVersion")
+            result = {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[1],
+                      "capabilities": {"tools": {"listChanged": False}},
+                      "serverInfo": SERVER, "instructions": INSTRUCTIONS}
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            result = await call_tool(installation, params.get("name"),
+                                     params.get("arguments") or {})
+        else:
+            return {"jsonrpc": "2.0", "id": rpc_id,
+                    "error": {"code": -32601, "message": f"Unknown method {method}"}}
+    except Exception as err:
+        log.exception("mcp %s failed", method)
+        return {"jsonrpc": "2.0", "id": rpc_id,
+                "error": {"code": -32603, "message": f"{type(err).__name__}: {err}"}}
+    return {"jsonrpc": "2.0", "id": rpc_id, "result": result}
+
+
+def tool_result(text: str, data: Any = None, error: bool = False) -> dict:
+    out: dict = {"content": [{"type": "text", "text": text}], "isError": error}
+    if data is not None:
+        out["structuredContent"] = data
+    return out
+
+
+async def call_tool(installation: str, name: str | None, args: dict) -> dict:
+    try:
+        if name == "list_criteria":
+            return await list_criteria(installation, args)
+        if name == "run_tests":
+            return await run_tests(installation, args)
+        if name == "get_results":
+            return await get_results(installation, args)
+        if name == "get_failures":
+            return await get_failures(installation, args)
+    except CannotStart as err:
+        return tool_result(str(err), error=True)
+    return tool_result(f"Unknown tool {name}", error=True)
+
+
+# ---------------------------------------------------------------- tools
+
+def _key(args: dict) -> str:
+    key = str(args.get("issue_key") or "").strip().upper()
+    if not key:
+        raise CannotStart("issue_key is required, e.g. KAN-3.")
+    return key
+
+
+async def list_criteria(installation: str, args: dict) -> dict:
+    key = _key(args)
+    ticket = await site_ticket(installation, key)
+    async with db.pool.connection() as conn:
+        pr = await (await conn.execute(
+            """select host, repo_full_name, pr_number, head_commit, preview_url, title
+               from pull_requests where jira_installation = %s and issue_key = %s
+                 and state = 'open' order by updated_at desc limit 1""",
+            (installation, key))).fetchone()
+    lines = [f"{key}: {ticket.get('summary')}", "", "Acceptance criteria:"]
+    lines += [f"{i}. {c}" for i, c in enumerate(ticket["criteria"], 1)] or ["(none found)"]
+    data = {"issueKey": key, "summary": ticket.get("summary"),
+            "criteria": [{"number": i, "text": c} for i, c in enumerate(ticket["criteria"], 1)],
+            "pullRequest": None, "previewUrl": ticket.get("previewUrl")}
+    if pr:
+        data["pullRequest"] = {"host": pr[0], "repository": pr[1], "number": pr[2],
+                               "commit": pr[3], "previewUrl": pr[4], "title": pr[5]}
+        lines += ["", f"Open pull request: #{pr[2]} in {pr[1]} ({pr[5]}), commit "
+                      f"{(pr[3] or '')[:7]}; preview: {pr[4] or 'not ready yet'}"]
+    elif ticket.get("previewUrl"):
+        lines += ["", f"Preview from the description: {ticket['previewUrl']}"]
+    else:
+        lines += ["", "No open pull request with a preview, and no preview in the description."]
+    return tool_result("\n".join(lines), data)
+
+
+async def run_tests(installation: str, args: dict) -> dict:
+    key = _key(args)
+    commit = _commit(args)
+    if commit and not args.get("preview_url"):
+        waiting = await preview_not_ready(installation, key, commit)
+        if waiting:
+            return tool_result(waiting, {"issueKey": key, "state": "waiting_for_preview",
+                                         "commit": commit})
+    ticket = await site_ticket(installation, key)
+    screens = [s for s in args.get("screens") or [] if s in ("desktop", "tablet", "phone")]
+    ask = Ask(numbers=[int(n) for n in args.get("criteria") or []], screens=screens)
+    body = StartRunRequest(
+        issueKey=key, mode="rerun_failed" if args.get("only_failed") else "run",
+        previewUrl=(args.get("preview_url") or None),
+        steering=(str(args.get("instructions") or "").strip()[:2000] or None),
+        screens=screens or None)
+    run, already = await begin_run(installation, ticket, body, triggered_by=None,
+                                   trigger="mcp", numbers=ask.numbers or None)
+    wait = min(int(args.get("wait_seconds") or 0), MAX_WAIT_S)
+    if wait:
+        run = await wait_for_run(installation, run["id"], wait) or run
+    from .jira_agent import describe_start
+    head = (f"A run is already going on {key}; this is that run." if already
+            else describe_start(run).replace(" I will post the results on the work item in a "
+                                             "few minutes.", ""))
+    text = f"{head}\nRun id: {run['id']}\n\n{results_text(run)}"
+    if run["state"] in ("queued", "running"):
+        text += "\n\nCall get_results with this run id and wait_seconds to wait for the end."
+    return tool_result(text, compact(run))
+
+
+async def get_results(installation: str, args: dict) -> dict:
+    wait = min(int(args.get("wait_seconds") or 0), MAX_WAIT_S)
+    loop = asyncio.get_running_loop()
+    end = loop.time() + wait
+    while True:                     # a run on a commit may only start once its preview is up
+        try:
+            run = await find_run(installation, args)
+            break
+        except CannotStart:
+            if not _commit(args) or loop.time() >= end:
+                raise
+            await asyncio.sleep(4)
+    left = int(end - loop.time())
+    if left > 0 and run["state"] in ("queued", "running"):
+        run = await wait_for_run(installation, run["id"], left) or run
+    text = results_text(run)
+    if run["state"] in ("queued", "running"):
+        text += "\n\nStill running; call get_results again with wait_seconds."
+    elif any(r["status"] in ("failed", "could_not_verify") for r in run["results"]):
+        text += "\n\nCall get_failures for the details of what failed."
+    return tool_result(text, compact(run))
+
+
+async def get_failures(installation: str, args: dict) -> dict:
+    from .media import watch_url
+    run = await find_run(installation, args, with_links=True)
+    problems = [r for r in run["results"] if r["status"] in ("failed", "could_not_verify")]
+    ev = run.get("evidence") or {}
+    lines = [f"{run['issueKey']}, run {run['id']} ({run['state']}): {run['summary']}"]
+    tested = reports.tested_line(run)
+    if tested:
+        lines.append(f"Tested {tested}; preview {run['previewUrl']}.")
+    if run["state"] in ("queued", "running"):
+        lines.append("The run is still going; these are the failures so far.")
+    if not problems:
+        lines.append("Nothing failed.")
+    has_video = bool(ev.get("recordingSeconds"))
+    items = []
+    for r in problems:
+        name = reports.check_name(r, run)
+        lines += ["", f"Criterion {r['position']}: {name}",
+                  f"  Result: {reports.LABEL[r['status']]}"]
+        if r["status"] == "could_not_verify":
+            lines.append(f"  Blocker: {reports.plain(r.get('blocker') or r.get('observed'), 600)}")
+        if r.get("expected"):
+            lines.append(f"  Expected: {reports.plain(r['expected'], 800)}")
+        if r.get("observed") and r["status"] == "failed":
+            lines.append(f"  Observed: {reports.plain(r['observed'], 1200)}")
+        if r.get("mainStatus") == "failed":
+            lines.append("  This also fails on the branch the pull request merges into.")
+        if r.get("screenshotUrl"):
+            lines.append(f"  Screenshot: {r['screenshotUrl']}")
+        if has_video:
+            lines.append(f"  Recording of this step: {watch_url(run['id'], r['position'])}")
+        items.append({"number": r["position"], "criterion": r["criterion"],
+                      "screen": r.get("screen"), "status": r["status"],
+                      "expected": r.get("expected"), "observed": r.get("observed"),
+                      "blocker": r.get("blocker"), "alsoFailsOnMain": r.get("mainStatus") == "failed",
+                      "screenshotUrl": r.get("screenshotUrl")})
+    console = ev.get("consoleErrors") or []
+    requests = ev.get("failedRequests") or []
+    if console:
+        lines += ["", "Console errors during the run:"]
+        lines += [f"  - {e.get('text', '')[:300]}" for e in console[:15]]
+    if requests:
+        lines += ["", "Failed network requests during the run:"]
+        lines += [f"  - {q.get('method')} {q.get('url', '')[:200]} -> {q.get('status')}"
+                  for q in requests[:15]]
+    return tool_result("\n".join(lines), {
+        "runId": run["id"], "issueKey": run["issueKey"], "state": run["state"],
+        "summary": run["summary"], "commit": run.get("commit"), "previewUrl": run["previewUrl"],
+        "failures": items, "consoleErrors": console[:30], "failedRequests": requests[:30]})
+
+
+# ---------------------------------------------------------------- helpers
+
+def _commit(args: dict) -> str | None:
+    commit = str(args.get("commit") or "").strip().lower()
+    return commit if len(commit) >= 7 else None
+
+
+async def preview_not_ready(installation: str, key: str, commit: str) -> str | None:
+    """Why the pull request's preview cannot be tested as `commit` yet; None when it can."""
+    async with db.pool.connection() as conn:
+        pr = await (await conn.execute(
+            """select pr_number, head_commit, preview_url from pull_requests
+               where jira_installation = %s and issue_key = %s and state = 'open'
+               order by updated_at desc limit 1""", (installation, key))).fetchone()
+    if not pr:
+        return None
+    number, head, preview = pr
+    if not (head or "").lower().startswith(commit) and not commit.startswith((head or "-").lower()):
+        return (f"Pull request #{number} is at commit {(head or '?')[:7]} in TestNinja, not "
+                f"{commit[:7]}. If you just pushed, GitHub or Bitbucket has not told TestNinja "
+                "yet; call run_tests again in a few seconds.")
+    if not preview:
+        return (f"The preview of commit {commit[:7]} is not ready yet. TestNinja tests it on its "
+                "own as soon as it is; call get_results with this commit and wait_seconds.")
+    return None
+
+
+async def find_run(installation: str, args: dict, with_links: bool = False) -> dict:
+    async with db.pool.connection() as conn:
+        run_id = str(args.get("run_id") or "").strip()
+        if not run_id:
+            key = _key(args)
+            commit = _commit(args)
+            row = await (await conn.execute(
+                f"""select id from runs where installation_id = %s and issue_key = %s
+                      and purpose = 'test' {"and commit_sha like %s" if commit else ""}
+                    order by created_at desc limit 1""",
+                (installation, key, f"{commit}%") if commit else (installation, key))).fetchone()
+            if not row:
+                raise CannotStart(
+                    f"No run on commit {commit[:7]} of {key} yet: its preview may still be "
+                    "deploying. Wait with get_results and wait_seconds." if commit
+                    else f"{key} has not been tested yet. Call run_tests.")
+            run_id = str(row[0])
+        try:
+            run = await load_run(conn, run_id, installation, with_links=with_links)
+        except Exception as err:  # noqa: BLE001  (not a uuid)
+            raise CannotStart(f"No run {run_id}.") from err
+    if not run:
+        raise CannotStart(f"No run {run_id}.")
+    return run
+
+
+async def wait_for_run(installation: str, run_id: str, seconds: int) -> dict | None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    run = None
+    while loop.time() < end:
+        async with db.pool.connection() as conn:
+            run = await load_run(conn, run_id, installation, with_links=False)
+        if not run or run["state"] not in ("queued", "running"):
+            return run
+        await asyncio.sleep(min(4, max(0.5, end - loop.time())))
+    return run
+
+
+def results_text(run: dict) -> str:
+    lines = [f"State: {run['state']}. {run['summary']}"]
+    for r in run["results"]:
+        lines.append(f"{r['position']}. [{reports.LABEL.get(r['status'], r['status'])}] "
+                     f"{reports.check_name(r, run)}")
+    return "\n".join(lines)
+
+
+def compact(run: dict) -> dict:
+    return {"runId": run["id"], "issueKey": run["issueKey"], "state": run["state"],
+            "summary": run["summary"], "commit": run.get("commit"),
+            "pullRequest": run.get("pullRequest"), "previewUrl": run["previewUrl"],
+            "screens": run.get("screens"),
+            "results": [{"number": r["position"], "criterion": r["criterion"],
+                         "screen": r.get("screen"), "status": r["status"]}
+                        for r in run["results"]]}
+
+
+def dumps(x) -> str:
+    return json.dumps(x, default=str)

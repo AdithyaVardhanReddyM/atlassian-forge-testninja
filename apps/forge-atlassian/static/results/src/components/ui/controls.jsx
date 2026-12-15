@@ -63,6 +63,29 @@ export function Segmented({ value, onChange, options, label, size = 'md', classN
   );
 }
 
+// Like Segmented, but several options can be on at once (at least one always stays on).
+export function MultiSegmented({ value, onChange, options, label, size = 'md', className }) {
+  const toggle = (v) => {
+    const next = value.includes(v) ? value.filter((x) => x !== v) : [...value, v];
+    if (next.length) onChange(options.map((o) => o.value).filter((x) => next.includes(x)));
+  };
+  return (
+    <div role="group" aria-label={label} className={cn('inline-flex gap-0.5 rounded-[10px] bg-muted-bg p-[3px]', className)}>
+      {options.map((o) => {
+        const on = value.includes(o.value);
+        return (
+          <button key={o.value} type="button" aria-pressed={on} title={o.title} onClick={() => toggle(o.value)}
+            className={cn('inline-flex items-center gap-1.5 rounded-lg border-0 font-medium transition-colors duration-150 [&_svg]:size-3.5',
+              size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-[30px] px-3 text-[13px]',
+              on ? 'bg-surface text-fg font-semibold shadow-[0_1px_2px_rgba(30,31,33,0.14)] dark:bg-line-strong' : 'bg-transparent text-muted hover:text-fg')}>
+            {o.icon}{o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export const badgeVariants = cva('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold [&_svg]:size-3', {
   variants: {
     tone: {

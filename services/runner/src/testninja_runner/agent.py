@@ -8,6 +8,7 @@ can be chaptered by criterion.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
@@ -20,6 +21,7 @@ from google.adk.models.lite_llm import LiteLlm
 from .access import host_allowed
 from .sandbox import BrowserSandbox, SandboxCommandError
 
+log = logging.getLogger("testninja.agent")
 RESULT_STATUSES = ("passed", "failed", "could_not_verify")
 
 INSTRUCTION = """\
@@ -118,9 +120,12 @@ def build_agent(state: RunState) -> LlmAgent:
     async def _run(*args: str) -> str:
         state.actions.append({"at": state.offset(), "command": list(args)})
         try:
-            return await state.browser.browser(*args)
+            out = await state.browser.browser(*args)
         except SandboxCommandError as err:
-            return f"ERROR: {err.output[-800:] or err}"
+            out = f"ERROR: {err.output[-800:] or err}"
+        if args and args[0] not in ("snapshot", "get"):
+            log.info("<- %s: %s", args[0], " ".join(out.split())[:200])
+        return out
 
     async def snapshot() -> str:
         """Return the current page as an accessibility tree of interactive elements with
@@ -230,24 +235,32 @@ def build_agent(state: RunState) -> LlmAgent:
         password; just pass the field's reference from the latest snapshot."""
         if not state.password:
             return "ERROR: this run has no saved password; report could_not_verify if sign-in is needed."
-        if state.password_hosts is not None:
+        # The address check and the typing happen back to back, holding the browser: the model
+        # often asks for "fill email, type password, click Sign in" in one turn, and the click
+        # must not land between the check and the password.
+        async with state.browser.lock:
+            if state.password_hosts is not None:
+                try:
+                    page = (await state.browser.browser_locked("get", "url")).strip() \
+                        .splitlines()[-1]
+                except (SandboxCommandError, IndexError):
+                    page = ""
+                host = urlparse(page).hostname
+                if not host_allowed(host, state.password_hosts):
+                    return (f"ERROR: TestNinja does not type the test password on "
+                            f"{host or 'this page'}: it is not one of the team's addresses. "
+                            "Record could_not_verify for the criteria that need sign-in, with the "
+                            f"blocker \"sign-in page {host} is not a trusted address\", and say "
+                            f"that a Jira admin can add {host} under Previews in TestNinja "
+                            "settings.")
+            state.actions.append({"at": state.offset(), "command": ["fill", ref, "***"]})
             try:
-                page = (await state.browser.browser("get", "url")).strip().splitlines()[-1]
-            except (SandboxCommandError, IndexError):
-                page = ""
-            host = urlparse(page).hostname
-            if not host_allowed(host, state.password_hosts):
-                return (f"ERROR: TestNinja does not type the test password on {host or 'this page'}: "
-                        "it is not one of the team's addresses. Record could_not_verify for the "
-                        "criteria that need sign-in, with the blocker \"sign-in page "
-                        f"{host} is not a trusted address\", and say that a Jira admin can add "
-                        f"{host} under Previews in TestNinja settings.")
-        state.actions.append({"at": state.offset(), "command": ["fill", ref, "***"]})
-        try:
-            await state.browser.browser("fill", ref, state.password, log_as=["fill", ref, "***"])
-            return "Password typed."
-        except SandboxCommandError:
-            return "ERROR: could not type into that field; take a snapshot and pick the password input."
+                await state.browser.browser_locked("fill", ref, state.password,
+                                                   log_as=["fill", ref, "***"])
+                return "Password typed."
+            except SandboxCommandError:
+                return ("ERROR: could not type into that field; take a snapshot and pick the "
+                        "password input.")
 
     async def note_not_tested(what: str, why: str) -> str:
         """Note something you deliberately did not exercise, and why (for the reviewer)."""
@@ -264,12 +277,25 @@ def build_agent(state: RunState) -> LlmAgent:
     )
 
 
+SCREENS = {
+    "desktop": "desktop (1440 x 900 window)",
+    "tablet": "tablet (iPad size, 820 x 1180)",
+    "phone": "phone (iPhone size, 393 x 852; navigation may sit behind a menu button)",
+}
+SMALL_SCREEN = (
+    "Judge each criterion as someone on this screen would experience it. If the layout gets in "
+    "the way of a step (a control off screen, covered by something else, or too small to use), "
+    "record that criterion as failed and say what you saw; do not investigate why. Record each "
+    "result as soon as you have it.")
+
+
 def task_message(preview_url: str, criteria: list[str], *, steering: str | None = None,
                  out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
                  viewport: str = "desktop", account: dict | None = None,
                  ticket_summary: str | None = None, ticket_context: str | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
-    parts = [f"Preview app: {preview_url}", f"Screen: {viewport}"]
+    parts = [f"Preview app: {preview_url}", f"Screen: {SCREENS.get(viewport, viewport)}"
+             + (f"\n{SMALL_SCREEN}" if viewport in ("phone", "tablet") else "")]
     if ticket_summary or ticket_context:
         parts.append("Ticket: " + (ticket_summary or "")
                      + (f"\nContext from the ticket description:\n{ticket_context}"

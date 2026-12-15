@@ -65,10 +65,16 @@ class BrowserSandbox:
     async def browser(self, *args: str, timeout: float = 120, check: bool = True,
                       log_as: list[str] | None = None) -> str:
         """Run one agent-browser command, e.g. await browser("click", "@e3")."""
-        quoted = lambda parts: "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
         async with self.lock:
-            return await self.sh(quoted(args), timeout=timeout, check=check,
-                                 log_as=quoted(log_as) if log_as else None)
+            return await self.browser_locked(*args, timeout=timeout, check=check, log_as=log_as)
+
+    async def browser_locked(self, *args: str, timeout: float = 120, check: bool = True,
+                             log_as: list[str] | None = None) -> str:
+        """Like browser(), for a caller that already holds the lock: several commands that
+        must run together, with no other action between them."""
+        quoted = lambda parts: "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
+        return await self.sh(quoted(args), timeout=timeout, check=check,
+                             log_as=quoted(log_as) if log_as else None)
 
     async def start_recording(self, path: str = "/tmp/run.webm") -> None:
         """Record the active page with a visible animated cursor, plus a contact sheet

@@ -394,13 +394,14 @@ def test_commands_parse():
     assert comment_text(html).splitlines()[1].startswith("/testninja re-run")
     assert parse_command(comment_text(html)) == {
         "action": "rerun", "steering": "on a phone, check the empty state & the header",
-        "viewport": "phone"}
+        "viewport": "phone", "screens": ["phone"]}
     assert parse_command("/testninja") == {"action": "rerun", "steering": None,
-                                           "viewport": "desktop"}
+                                           "viewport": "desktop", "screens": ["desktop"]}
     assert parse_command("/TestNinja help")["action"] == "help"
     assert parse_command("/testninja try the iPad layout")["viewport"] == "tablet"
     assert parse_command("/testninja re-run on a phone") == {"action": "rerun", "steering": None,
-                                                             "viewport": "phone"}
+                                                             "viewport": "phone",
+                                                             "screens": ["phone"]}
     assert parse_command("/testninja on a tablet-sized screen.")["steering"] is None
     # Only at the start of a line: mentioning the command in a sentence does nothing.
     assert parse_command("Comment /testninja re-run to test again") is None
@@ -495,8 +496,8 @@ def test_comment_commands_and_main_branch(env):
     assert (rerun["trigger"], rerun["triggeredBy"], rerun["viewport"]) == ("comment", "acct-dev", "phone")
     assert rerun["steering"] == "on a phone, check the empty state"
     assert FakeBitbucket.replies[-1][0] == 501
-    assert "Testing commit `aaa111b` again on a phone-sized screen" in FakeBitbucket.replies[-1][1]
-    assert "Re-run requested in a comment on a phone-sized screen" in FakeBitbucket.comments_posted[-1][1]
+    assert "Testing commit `aaa111b` again on a phone" in FakeBitbucket.replies[-1][1]
+    assert "Re-run requested in a comment on a phone" in FakeBitbucket.comments_posted[-1][1]
 
     # While it runs, another re-run is refused; TestNinja's own comments are ignored.
     command("/testninja re-run", 502)

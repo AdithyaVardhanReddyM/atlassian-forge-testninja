@@ -39,7 +39,7 @@ const finished = {
   },
 };
 const running = {
-  ...finished, id: 'run-3', state: 'running', summary: 'Testing: 1 of 3 criteria checked so far.', statusLine: 'Testing 1/3',
+  ...finished, id: 'run-3', state: 'running', summary: 'Testing: 1 of 3 criteria done so far.', statusLine: 'Testing 1/3',
   createdAt: iso(0.6), startedAt: iso(0.6), finishedAt: null, costUsd: 0.02,
   counts: { passed: 1, failed: 0, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 2 },
   results: results.map((r, i) => (i === 0 ? r : { ...r, status: 'pending', expected: null, observed: null, startedAt: null, judgedAt: null })),
@@ -162,3 +162,17 @@ export const mockOverview = () => {
   return empty ? { days, runs: 0, workItems: 0, passedFirstTime: null, typicalSeconds: null }
     : { days, runs: 38, workItems: 17, passedFirstTime: 61, typicalSeconds: 108 };
 };
+
+// Agent settings (settings page, Agent tab).
+let agentState = {
+  startStatuses: [{ id: '3', name: 'Ready for testing' }],
+  screens: ['desktop', 'phone'],
+  statuses: [{ id: '1', name: 'To Do' }, { id: '2', name: 'In Progress' }, { id: '3', name: 'Ready for testing' }, { id: '4', name: 'In Review' }, { id: '5', name: 'Done' }],
+  mcpUrl: 'https://testninja-backend.example.run.app/mcp',
+  keys: [{ id: 'k1', label: 'Priya’s Claude Code', hint: 'q7Zx', createdAt: new Date(Date.now() - 86400000 * 3).toISOString(), lastUsedAt: new Date(Date.now() - 3600000).toISOString() }],
+};
+export function mockAgent(change) {
+  if (change?.key) agentState = { ...agentState, keys: [...agentState.keys, { id: `k${agentState.keys.length + 1}`, label: change.key, hint: 'wxyz', createdAt: new Date().toISOString(), lastUsedAt: null }] };
+  else if (change) agentState = { ...agentState, ...change };
+  return agentState;
+}

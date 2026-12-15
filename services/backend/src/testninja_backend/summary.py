@@ -16,6 +16,13 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {plural}"
 
 
+def noun(results: list[dict]) -> str:
+    """What one result row is: a criterion, or one criterion on one screen ("check") when a
+    run covered several screens."""
+    return "check" if len({r.get("screen") for r in results if r.get("screen")}) > 1 \
+        else "criterion"
+
+
 def counts(results: list[dict]) -> dict[str, int]:
     c = {s: 0 for s in (*STATUSES, "pending")}
     for r in results:
@@ -26,11 +33,12 @@ def counts(results: list[dict]) -> dict[str, int]:
 def summary_sentence(results: list[dict], state: str = "finished") -> str:
     c = counts(results)
     total = len(results)
+    unit = noun(results)
     if state in ("queued",):
-        return f"Queued: {_plural(total, 'criterion')} to test."
+        return f"Queued: {_plural(total, unit)} to test."
     if state == "running":
         done = total - c["pending"]
-        return f"Testing: {done} of {_plural(total, 'criterion')} checked so far."
+        return f"Testing: {done} of {_plural(total, unit)} done so far."
     if state == "cancelled":
         return "Run cancelled."
     if state == "error":
@@ -43,7 +51,7 @@ def summary_sentence(results: list[dict], state: str = "finished") -> str:
                         if r.get("status") == "could_not_verify"), None)
         tail = f" ({_short(blocker)})" if blocker else ""
         return f"Nothing could be verified{tail}."
-    parts = [f"{c['passed']} of {_plural(total, 'criterion')} passed"]
+    parts = [f"{c['passed']} of {_plural(total, unit)} passed"]
     if c["overridden"]:
         parts.append(f"{c['overridden']} accepted by a reviewer")
     if c["failed"]:

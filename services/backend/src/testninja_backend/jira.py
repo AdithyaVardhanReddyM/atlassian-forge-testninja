@@ -43,6 +43,31 @@ class JiraClient:
                                       "detail": r.text[:500]})
         return r.json()
 
+    async def post(self, path: str, body: dict) -> dict:
+        async with httpx.AsyncClient(timeout=20) as http:
+            r = await http.post(self.base + path, headers=self.headers, json=body)
+        if r.status_code >= 400:
+            raise HTTPException(502 if r.status_code >= 500 else r.status_code,
+                                {"error": f"Jira answered {r.status_code}",
+                                 "detail": r.text[:500]})
+        return r.json()
+
+    async def search(self, jql: str, fields: str = "summary,status",
+                     limit: int = 200) -> list[dict]:
+        """Work items matching a JQL query, as far as this token can see them."""
+        out: list[dict] = []
+        token = None
+        while len(out) < limit:
+            body = {"jql": jql, "fields": fields.split(","), "maxResults": min(100, limit)}
+            if token:
+                body["nextPageToken"] = token
+            data = await self.post("/rest/api/3/search/jql", body)
+            out += data.get("issues") or []
+            token = data.get("nextPageToken")
+            if not token or data.get("isLast", True):
+                break
+        return out[:limit]
+
     async def issue(self, key: str) -> dict:
         return await self.get(f"/rest/api/3/issue/{key}",
                               fields="summary,description,issuetype,status,project")

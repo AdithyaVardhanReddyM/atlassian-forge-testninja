@@ -52,7 +52,7 @@ from pydantic import BaseModel, Field
 from . import db, previews
 from .forge_auth import ForgeContext, forge_context
 from .jira import ForgeTokens, JiraClient, forge_tokens
-from .summary import counts, summary_sentence
+from .summary import counts
 
 log = logging.getLogger("testninja.pullrequests")
 router = APIRouter()
@@ -158,12 +158,13 @@ def parse_command(text: str) -> dict | None:
     if word in RERUN_WORDS:
         rest = after.strip()
     low = rest.lower()
-    viewport = ("phone" if re.search(r"\b(phone|mobile)\b", low)
-                else "tablet" if re.search(r"\b(tablet|ipad)\b", low) else "desktop")
+    from .screens import from_text
+    screens = from_text(low) or ["desktop"]
     # "on a phone" alone only sets the screen size; it is not an instruction for the tester.
-    if not SCREEN_ONLY.sub("", low).strip(" ,.;:!-"):
+    if not SCREEN_ONLY.sub("", re.sub(r"\b(and|desktop|laptop)\b", "", low)).strip(" ,.;:!-"):
         rest = ""
-    return {"action": "rerun", "steering": rest[:2000] or None, "viewport": viewport}
+    return {"action": "rerun", "steering": rest[:2000] or None, "viewport": screens[0],
+            "screens": screens}
 
 
 HELP = ("**TestNinja commands**\n\n"
@@ -586,8 +587,8 @@ async def find_preview_for(conn, pr: dict, host, description: str | None) -> str
 
 
 async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | None = None,
-                        steering: str | None = None, viewport: str = "desktop"
-                        ) -> tuple[str | None, str | None]:
+                        steering: str | None = None, viewport: str = "desktop",
+                        screens: list[str] | None = None) -> tuple[str | None, str | None]:
     """Read the work item and start a run on the PR's head commit and preview.
     Returns (run id, None), or (None, why it could not start)."""
     from .runs import insert_and_launch, read_ticket_with
@@ -614,7 +615,7 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         conn, installation_id=pr["jira_installation"], issue_key=pr["issue_key"],
         ticket=ticket, preview=pr["preview_url"], criteria=ticket["criteria"][:20],
         trigger=trigger, triggered_by=triggered_by, steering=steering, viewport=viewport,
-        account_id=str(account[0]) if account else None,
+        screens=screens, account_id=str(account[0]) if account else None,
         preview_trusted=pr.get("preview_trusted", True) is not False,
         pr={"id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"],
             "number": pr["pr_number"], "commit": pr["head_commit"]})
@@ -695,10 +696,12 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
                 "finishes.")
     run_id, problem = await launch_for_pr(conn, pr, trigger="comment", triggered_by=actor,
                                           steering=cmd.get("steering"),
-                                          viewport=cmd.get("viewport", "desktop"))
+                                          viewport=cmd.get("viewport", "desktop"),
+                                          screens=cmd.get("screens"))
     if not run_id:
         return f"TestNinja could not start a run: {problem}."
-    screen = "" if cmd.get("viewport", "desktop") == "desktop" else f" on a {cmd['viewport']}-sized screen"
+    from .screens import describe
+    screen = describe(cmd.get("screens") or [cmd.get("viewport", "desktop")])
     reply = f"Testing commit `{short}` again{screen}."
     if cmd.get("steering"):
         reply += f" Instructions passed to the tester: \"{cmd['steering']}\""
@@ -716,7 +719,7 @@ async def pr_state(conn, pr: dict) -> dict:
     from .runs import main_check
     cur = await conn.execute(
         """select id, state, summary, commit_sha, created_at, trigger, steering, viewport,
-                  baseline_note from runs
+                  baseline_note, screens from runs
            where pull_request_id = %s and purpose = 'test' order by created_at desc""",
         (pr["id"],))
     runs = [dict(zip([c.name for c in cur.description], r)) for r in await cur.fetchall()]
@@ -724,10 +727,12 @@ async def pr_state(conn, pr: dict) -> dict:
     results = []
     baseline = None
     if current:
-        results = [dict(zip(("position", "criterion", "status", "main_status", "blocker"), r))
+        results = [dict(zip(("position", "criterion", "status", "main_status", "blocker",
+                             "screen"), r))
                    for r in await (await conn.execute(
-            """select position, criterion, status, main_status, blocker from criterion_results
-               where run_id = %s order by position""", (current["id"],))).fetchall()]
+            """select position, criterion, status, main_status, blocker, screen
+               from criterion_results where run_id = %s order by position""",
+            (current["id"],))).fetchall()]
         baseline = await main_check(conn, current)
     cur = await conn.execute(
         """select decision, reason, account_id, created_at, commit_sha from approvals
@@ -835,9 +840,10 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
     if (run["state"] != "finished" or pr["state"] != "open"
             or run["commit_sha"] != pr["head_commit"]):
         return None
-    failed = [c for (c,) in await (await conn.execute(
-        """select criterion from criterion_results where run_id = %s and status = 'failed'
-           order by position""", (run_id,))).fetchall()]
+    failed_checks = [(c, s or run["viewport"]) for c, s in await (await conn.execute(
+        """select criterion, screen from criterion_results where run_id = %s
+             and status = 'failed' order by position""", (run_id,))).fetchall()]
+    failed = list(dict.fromkeys(c for c, _ in failed_checks))
     started = await (await conn.execute(
         "select 1 from runs where baseline_of = %s", (run_id,))).fetchone()
     if not failed or started:
@@ -869,6 +875,7 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
         conn, installation_id=run["installation_id"], issue_key=run["issue_key"], ticket=ticket,
         preview=preview, criteria=failed, trigger="baseline", triggered_by=None,
         steering=BASELINE_STEERING.format(branch=branch or "target"), viewport=run["viewport"],
+        checks=failed_checks,
         account_id=str(run["test_account_id"]) if run["test_account_id"] else None,
         purpose="baseline", baseline_of=run_id, baseline_branch=branch, commit=commit)
 
@@ -877,13 +884,14 @@ async def apply_baseline(baseline_id: str, run_id: str) -> str | None:
     """Copy a baseline run's results onto the PR run it checked. Returns the PR's id."""
     async with db.pool.connection() as conn:
         rows = await (await conn.execute(
-            "select criterion, status, blocker from criterion_results where run_id = %s",
+            "select criterion, status, blocker, screen from criterion_results where run_id = %s",
             (baseline_id,))).fetchall()
-        for criterion, status, blocker in rows:
+        for criterion, status, blocker, screen in rows:
             await conn.execute(
                 """update criterion_results set main_status = %s
-                   where run_id = %s and criterion = %s and status = 'failed'""",
-                (baseline_status(status, blocker), run_id, criterion))
+                   where run_id = %s and criterion = %s and status = 'failed'
+                     and coalesce(screen, '') = coalesce(%s, screen, '')""",
+                (baseline_status(status, blocker), run_id, criterion, screen))
         row = await (await conn.execute(
             "select pull_request_id from runs where id = %s", (run_id,))).fetchone()
     return str(row[0]) if row and row[0] else None

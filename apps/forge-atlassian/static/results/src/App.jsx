@@ -13,14 +13,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { view } from '@forge/bridge';
 import {
   ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
-  Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Pencil, Play, RotateCw,
+  Bot, Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Pencil, Play, RotateCw,
   Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Wifi,
 } from 'lucide-react';
 import { cancelRun, getIssueState, getRun, githubSignIn, reviewPullRequest, startRun } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
 import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Badge, Card, Field, Input, Kbd, Segmented, Textarea } from '@/components/ui/controls';
+import { Badge, Card, Field, Input, Kbd, MultiSegmented, Textarea } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { Tooltip, TooltipProvider } from '@/components/ui/overlays';
 import {
@@ -32,9 +32,18 @@ export { verdictOf };
 const SCREENS = [
   { value: 'desktop', label: 'Desktop', title: '1440 × 900', Icon: Monitor },
   { value: 'tablet', label: 'Tablet', title: '820 × 1180', Icon: Tablet },
-  { value: 'phone', label: 'Phone', title: '390 × 844', Icon: Smartphone },
+  { value: 'phone', label: 'Phone', title: '393 × 852', Icon: Smartphone },
 ];
 const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
+// Runs that nobody started from this panel, and who or what asked for them.
+const STARTED_BY = {
+  agent: 'Asked of the TestNinja agent',
+  workflow: 'Started when the work item changed status',
+  comment: 'Asked for in a comment',
+  mcp: 'Started by a coding agent',
+  pr: 'Started by the pull request',
+};
+const runScreens = (run) => (run.screens?.length ? run.screens : [run.viewport || 'desktop']);
 
 export default function App() {
   const [issueKey, setIssueKey] = useState(null);
@@ -158,12 +167,12 @@ function SectionTitle({ title, children }) {
 
 // ------------------------------------------------------------------ ready
 
-function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount }) {
+function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
   const [editPreview, setEditPreview] = useState(!ticket.previewUrl);
-  const [screen, setScreen] = useState('desktop');
+  const [screens, setScreens] = useState(initialScreens || ['desktop']);
   const [notes, setNotes] = useState('');
   const fallback = (accounts.find((a) => a.isDefault) || accounts[0])?.id || 'none';
   const [account, setAccount] = useState(initialAccount !== undefined ? (initialAccount || 'none') : fallback);
@@ -247,8 +256,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
           )}
         </Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium leading-5">Screen</span>
-          <Segmented label="Screen size" value={screen} onChange={setScreen} className="self-start"
+          <span className="text-[13px] font-medium leading-5">Screens</span>
+          <MultiSegmented label="Screen sizes" value={screens} onChange={setScreens} className="self-start"
             options={SCREENS.map((s) => ({ value: s.value, label: s.label, title: s.title, icon: <s.Icon aria-hidden="true" /> }))} />
         </div>
         {accounts.length > 0 && (
@@ -262,10 +271,12 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
-        <span className="text-[13px] text-muted">Real browser, screen recorded. Usually 1 to 3 minutes.</span>
+        <span className="text-[13px] text-muted">
+          Real browser, screen recorded. {screens.length > 1 ? `Each criterion on ${screens.length} screens, one after another.` : 'Usually 1 to 3 minutes.'}
+        </span>
         <Button variant="primary" size={inline ? 'md' : 'lg'} loading={busy} disabled={!canRun}
           onClick={() => onRun({
-            mode: 'run', previewUrl: preview.trim(), viewport: screen, steering: notes.trim() || undefined,
+            mode: 'run', previewUrl: preview.trim(), viewport: screens[0], screens, steering: notes.trim() || undefined,
             criteria: editing ? criteria : undefined, testAccountId: accounts.length ? account : undefined,
           })}>
           {!busy && <Play aria-hidden="true" />}{busy ? 'Starting' : 'Run test'}
@@ -310,13 +321,14 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
       {run.steering && run.trigger !== 'baseline' && (
-        <Message tone="information" title={run.trigger === 'comment' ? 'Asked for in a pull request comment' : 'Instructions for the tester'}>{run.steering}</Message>
+        <Message tone="information" title={STARTED_BY[run.trigger] || 'Instructions for the tester'}>{run.steering}</Message>
       )}
       <MainCheck check={run.mainCheck} results={run.results} />
       {pullRequests}
 
       {setup && isLatest && !active && (
         <Ready inline ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId}
+          initialScreens={runScreens(run)}
           busy={busy} onClose={() => setSetup(false)} onRun={(p) => { setSetup(false); onRun(p); }} />
       )}
       {run.error && <Message tone="danger" title="The run stopped">{run.error}</Message>}
@@ -336,6 +348,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
+            showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
             onJump={ev.recordingUrl && r.startedAt != null ? () => jump(r) : null} />
@@ -359,7 +372,10 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
   }, [active]);
   const elapsed = active ? secondsBetween(run.startedAt || run.createdAt, new Date(now).toISOString())
     : secondsBetween(run.startedAt || run.createdAt, run.finishedAt);
-  const screen = SCREENS.find((s) => s.value === run.viewport) || SCREENS[0];
+  const screenList = runScreens(run).map((v) => SCREENS.find((s) => s.value === v) || SCREENS[0]);
+  const screen = screenList.length > 1
+    ? { Icon: screenList[screenList.length - 1].Icon, label: screenList.map((s) => s.label).join(', '), title: screenList.map((s) => `${s.label} ${s.title}`).join(' · ') }
+    : screenList[0];
   const subject = run.pullRequest ? `pull request #${run.pullRequest}` : 'this work item';
   const currentRow = run.results.find((r) => r.position === current);
 
@@ -399,7 +415,7 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
         </div>
 
         <dl className="m-0 grid grid-cols-2 border-y border-line @xl:grid-cols-4 [&>div]:border-line [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(odd)]:border-r @xl:[&>div:not(:last-child)]:border-r [&>div:nth-child(-n+2)]:border-b @xl:[&>div]:border-b-0">
-          <Stat icon={<screen.Icon />} label="Screen" value={screen.label} title={screen.title} />
+          <Stat icon={<screen.Icon />} label={screenList.length > 1 ? 'Screens' : 'Screen'} value={screen.label} title={screen.title} />
           <Stat icon={<Clock3 />} label="Duration" value={elapsed != null ? duration(elapsed) : '…'} />
           <Stat icon={<MousePointerClick />} label="Browser actions" value={run.browserActions ?? '…'} />
           <Stat icon={<User />} label="Signed in as" value={run.testAccount || 'Not signed in'} />
@@ -416,6 +432,11 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
             {run.commit && (
               <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 font-mono text-xs">
                 <GitCommitHorizontal className="size-3.5 text-muted" aria-hidden="true" />{run.commit.slice(0, 7)}
+              </span>
+            )}
+            {STARTED_BY[run.trigger] && run.trigger !== 'pr' && (
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg-2">
+                <Bot className="size-3.5 text-muted" aria-hidden="true" />{STARTED_BY[run.trigger]}
               </span>
             )}
             <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
@@ -689,7 +710,7 @@ function MainCheck({ check, results }) {
   return <Message tone="information" title={title}>{`This pull request did not cause ${them}, so approving needs no reason for ${them}.${rest}`}</Message>;
 }
 
-function Criterion({ r, live, current, highlighted, onJump, refFn, branch }) {
+function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen }) {
   const s = STATUS[r.status] || STATUS.pending;
   const problem = isProblem(r);
   const pending = r.status === 'pending';
@@ -714,6 +735,7 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch }) {
           <RichText text={r.criterion} className={cn('text-fg', problem && 'font-semibold')} />
         </span>
         <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
+          {showScreen && r.screen && <ScreenTag screen={r.screen} />}
           {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this PR</Badge>}
           {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
           {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
@@ -862,5 +884,14 @@ export function Loading() {
         <div className="flex flex-1 flex-col gap-2.5"><Skeleton className="h-7 w-44" /><Skeleton className="h-3.5 w-4/5" /><Skeleton className="h-3.5 w-3/5" /></div>
       </div>
     </Card>
+  );
+}
+
+function ScreenTag({ screen }) {
+  const s = SCREENS.find((x) => x.value === screen) || SCREENS[0];
+  return (
+    <Badge tone="outline" size="sm" title={`Checked on a ${s.label.toLowerCase()} screen (${s.title})`}>
+      <s.Icon aria-hidden="true" />{s.label}
+    </Badge>
   );
 }

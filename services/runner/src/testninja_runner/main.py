@@ -37,7 +37,11 @@ log = logging.getLogger("testninja.runner")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 BUCKET = os.environ.get("TESTNINJA_EVIDENCE_BUCKET", "testninja-evidence-testninjs")
-VIEWPORTS = {"desktop": (1440, 900), "tablet": (820, 1180), "phone": (390, 844)}
+VIEWPORTS = {"desktop": (1440, 900), "tablet": (820, 1180), "phone": (393, 852)}
+# Phones and tablets get the device's size and user agent (see use_screen).
+DEVICES = {"phone": "iPhone 16", "tablet": "iPad"}
+VIDEO_SIZE = VIEWPORTS["desktop"]   # the joined recording's frame
+LETTERBOX = "0xD8D8D4"              # around a phone or tablet in the joined recording
 # Price per million tokens on the configured model (OpenRouter list price), for cost limits.
 PRICE_IN = float(os.environ.get("TESTNINJA_PRICE_IN", "1.50"))
 PRICE_OUT = float(os.environ.get("TESTNINJA_PRICE_OUT", "7.50"))
@@ -155,14 +159,81 @@ def parse_console_errors(console: str, errors: str) -> list[dict]:
     return unique[:50]
 
 
+async def use_screen(browser: BrowserSandbox, screen: str) -> None:
+    """Size the browser for a screen. Phones and tablets take the device's user agent and size,
+    at pixel ratio 1: agent-browser's recording loses clicks at any higher ratio, which also
+    turns off the device's touch emulation. The next navigation applies it all."""
+    w, h = VIEWPORTS.get(screen, VIEWPORTS["desktop"])
+    device = DEVICES.get(screen)
+    if device:
+        try:
+            await browser.browser("set", "device", device)
+        except SandboxCommandError as err:
+            log.warning("device %s not available (%s); sizing the window only", device, err)
+    await browser.browser("set", "viewport", str(w), str(h), "1", check=False)
+
+
+async def video_seconds(browser: BrowserSandbox, path: str) -> float | None:
+    out = await browser.sh(f"ffprobe -v error -show_entries format=duration -of csv=p=0 {path}",
+                           check=False)
+    try:
+        return float(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+
+
+async def join_recordings(browser: BrowserSandbox, parts: list[str], out: str) -> None:
+    """One video from the recordings of each screen: every part fitted into the desktop
+    frame (a phone stands upright in the middle), in the order they were tested."""
+    if len(parts) == 1:
+        await browser.sh(f"mv {parts[0]} {out}")
+        return
+    w, h = VIDEO_SIZE
+    inputs = " ".join(f"-i {p}" for p in parts)
+    fit = ";".join(
+        f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={LETTERBOX},setsar=1,fps=25[v{i}]"
+        for i in range(len(parts)))
+    joined = "".join(f"[v{i}]" for i in range(len(parts)))
+    await browser.sh(
+        f"ffmpeg -v error -y {inputs} -filter_complex "
+        f"\"{fit};{joined}concat=n={len(parts)}:v=1:a=0[out]\" -map \"[out]\" "
+        f"-c:v libvpx -b:v 1500k -deadline realtime -cpu-used 8 {out}", timeout=600)
+
+
+async def within(coro, seconds: float, usage: dict) -> bool:
+    """Run one agent pass, stopping it at the run's time limit. The run then still stops its
+    recording and uploads the evidence gathered so far. Returns False when the pass used up
+    its model calls."""
+    try:
+        await asyncio.wait_for(coro, timeout=max(seconds, 10))
+    except TimeoutError:
+        usage["limitHit"] = "run time limit reached"
+    except Exception as err:
+        # ADK raises when a pass uses up its model calls. That ends this pass only: what it
+        # did not reach is reported as not reached, and the next screen still runs.
+        if type(err).__name__ != "LlmCallsLimitExceededError":
+            raise
+        log.info("step limit reached: %s", err)
+        return False
+    return True
+
+
+def screen_groups(criteria: list[dict], default: str) -> list[tuple[str, list[dict]]]:
+    """Criteria grouped by screen, in the order the backend listed them."""
+    groups: dict[str, list[dict]] = {}
+    for c in criteria:
+        groups.setdefault(c.get("screen") or default, []).append(c)
+    return list(groups.items())
+
+
 async def test_run(backend: Backend) -> None:
     inputs = await backend.inputs()
     if inputs["state"] not in ("queued", "running"):
         log.info("run is %s; nothing to do", inputs["state"])
         return
-    criteria = [c["text"] for c in inputs["criteria"]]
-    positions = [c["position"] for c in inputs["criteria"]]
     preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
+    groups = screen_groups(inputs["criteria"], viewport)
     account = inputs.get("account")
     password = await backend.password() if account and account.get("hasPassword") else None
     headers = await backend.access_headers()
@@ -176,31 +247,31 @@ async def test_run(backend: Backend) -> None:
     t0 = time.monotonic()
     browser: BrowserSandbox = await open_browser_sandbox(run_id=backend.run_id[:8])
     workdir = Path(tempfile.mkdtemp(prefix="testninja-"))
+
+    async def open_preview() -> None:
+        # Access headers go to the preview's own address only, for the whole run.
+        args = ["open", preview] + (["--headers", json.dumps(headers)] if headers else [])
+        await browser.browser(*args, timeout=60, log_as=["open", preview] + (
+            ["--headers", "<access>"] if headers else []))
+
     try:
-        w, h = VIEWPORTS.get(viewport, VIEWPORTS["desktop"])
-        await browser.browser("set", "viewport", str(w), str(h), check=False)
+        await use_screen(browser, groups[0][0])
         # Wait until the preview answers (a fresh deploy can take a minute), and stop with a
         # plain reason when a login wall or an IP allowlist is in the way.
         blocker = await wait_until_ready(browser, preview, headers)
         if not blocker:
             try:
-                # Access headers go to the preview's own address only, for the whole run.
-                args = ["open", preview] + (["--headers", json.dumps(headers)] if headers else [])
-                await browser.browser(*args, timeout=60, log_as=["open", preview] + (
-                    ["--headers", "<access>"] if headers else []))
+                await open_preview()
             except SandboxCommandError as err:
                 blocker = (f"The preview address did not load ({err.output[-200:].strip()}). "
                            "Check that the preview is deployed and reachable from the internet.")
         if blocker:
-            for pos, text in zip(positions, criteria):
-                await backend.event(type="result", position=pos, status="could_not_verify",
-                                    expected=text, observed=blocker, blocker=blocker, attempts=1)
+            for c in inputs["criteria"]:
+                await backend.event(type="result", position=c["position"],
+                                    status="could_not_verify", expected=c["text"],
+                                    observed=blocker, blocker=blocker, attempts=1)
             await backend.event(type="finished", usage=usage, evidence={})
             return
-        await browser.start_recording("/tmp/run.webm")
-        state = RunState(browser=browser, criteria=criteria, positions=positions,
-                         password=password, password_hosts=password_hosts,
-                         preview_url=preview)
 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
@@ -221,60 +292,86 @@ async def test_run(backend: Backend) -> None:
                                 startedAt=result.started_at, judgedAt=result.at_seconds,
                                 screenshotPath=path)
 
-        state.on_result = report
-        max_calls = 12 * len(criteria) + 8
-        await asyncio.wait_for(run_agent_pass(state, task_message(
-            preview, criteria, steering=inputs.get("steering"),
-            out_of_scope=inputs.get("outOfScope"), viewport=viewport, account=account,
-            ticket_summary=inputs.get("ticketSummary"),
-            ticket_context=inputs.get("ticketContext")),
-            max_calls, usage), timeout=RUN_DEADLINE_S)
+        # One recording per screen, joined at the end. Offsets are kept on the joined video's
+        # timeline: each screen's clock starts where the previous recordings end.
+        results: list[CriterionResult] = []
+        actions: list[dict] = []
+        not_tested: list[dict] = []
+        parts: list[str] = []
+        video_at = 0.0
+        common = {"steering": inputs.get("steering"), "out_of_scope": inputs.get("outOfScope"),
+                  "account": account, "ticket_summary": inputs.get("ticketSummary"),
+                  "ticket_context": inputs.get("ticketContext")}
+        for k, (screen, items) in enumerate(groups):
+            remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
+            if backend.cancelled or usage.get("limitHit") or remaining < 90:
+                break
+            criteria = [c["text"] for c in items]
+            positions = [c["position"] for c in items]
+            if k > 0:
+                await use_screen(browser, screen)
+                await open_preview()
+            part = f"/tmp/screen-{k}.webm"
+            await browser.start_recording(part)
+            state = RunState(browser=browser, criteria=criteria, positions=positions,
+                             password=password, password_hosts=password_hosts,
+                             preview_url=preview, recording_started=time.monotonic() - video_at,
+                             last_judged_at=video_at, actions=actions, not_tested=not_tested,
+                             on_result=report)
+            completed = await within(run_agent_pass(state, task_message(
+                preview, criteria, viewport=screen, **common), 12 * len(criteria) + 8, usage),
+                remaining - 30, usage)
+            results += state.results
 
-        # Retry once whatever failed or was never reached, from a fresh page, before reporting.
-        first = {r.position: r for r in state.results}
-        retry = [(p, c) for p, c in zip(positions, criteria)
-                 if p not in first or first[p].status == "failed"]
-        remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
-        if inputs.get("purpose") == "login_check":
-            retry = [(p, c) for p, c in retry if p in first]  # retry a failed sign-in once
-        if retry and not backend.cancelled and not usage.get("limitHit") and remaining > 120:
-            await browser.browser("open", preview, timeout=60, check=False)
-            notes = [f"- \"{first[p].criterion}\": {first[p].status}; saw: {first[p].observed}"
-                     for p, _ in retry if p in first]
-            state2 = RunState(browser=browser, criteria=[c for _, c in retry],
-                              positions=[p for p, _ in retry], attempt=2,
-                              recording_started=state.recording_started,
-                              last_judged_at=state.offset(), actions=state.actions,
-                              not_tested=state.not_tested, on_result=report,
-                              password=password, password_hosts=password_hosts,
-                              preview_url=preview)
-            await asyncio.wait_for(run_agent_pass(state2, task_message(
-                preview, state2.criteria, steering=inputs.get("steering"),
-                out_of_scope=inputs.get("outOfScope"), retry_notes=notes, viewport=viewport,
-                account=account, ticket_summary=inputs.get("ticketSummary"),
-                ticket_context=inputs.get("ticketContext")),
-                12 * len(retry) + 6, usage), timeout=remaining - 60)
+            # Retry once what failed, from a fresh page, and what the pass did not reach when
+            # it ended on its own. A pass that used up its model calls was stuck: repeating
+            # what it never reached would only spend the same again.
+            first = {r.position: r for r in state.results}
+            retry = [(p, c) for p, c in zip(positions, criteria)
+                     if (p not in first and completed)
+                     or (p in first and first[p].status == "failed")]
+            remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
+            if inputs.get("purpose") == "login_check":
+                retry = [(p, c) for p, c in retry if p in first]  # retry a failed sign-in once
+            if retry and not backend.cancelled and not usage.get("limitHit") and remaining > 120:
+                await browser.browser("open", preview, timeout=60, check=False)
+                notes = [f"- \"{first[p].criterion}\": {first[p].status}; saw: "
+                         f"{first[p].observed}" for p, _ in retry if p in first]
+                state2 = RunState(browser=browser, criteria=[c for _, c in retry],
+                                  positions=[p for p, _ in retry], attempt=2,
+                                  recording_started=state.recording_started,
+                                  last_judged_at=state.offset(), actions=actions,
+                                  not_tested=not_tested, on_result=report,
+                                  password=password, password_hosts=password_hosts,
+                                  preview_url=preview)
+                await within(run_agent_pass(state2, task_message(
+                    preview, state2.criteria, retry_notes=notes, viewport=screen, **common),
+                    12 * len(retry) + 10, usage), remaining - 60, usage)
+                results += state2.results
 
-        await browser.stop_recording()
-        recording_seconds = state.offset()
+            await browser.stop_recording()
+            parts.append(part)
+            video_at += await video_seconds(browser, part) or (state.offset() - video_at)
+
         console = await browser.browser("console", check=False)
         errors = await browser.browser("errors", check=False)
         network = await browser.browser("network", "requests", check=False)
 
-        ev: dict = {"recordingSeconds": recording_seconds,
+        ev: dict = {"recordingSeconds": round(video_at, 1),
                     "consoleErrors": parse_console_errors(console, errors),
                     "failedRequests": parse_failed_requests(network),
-                    "notTested": state.not_tested, "actions": state.actions[-400:]}
+                    "notTested": not_tested, "actions": actions[-400:]}
         try:
+            await join_recordings(browser, parts, "/tmp/run.webm")
             await browser.download("/tmp/run.webm", str(workdir / "run.webm"))
             ev["recordingPath"] = await evidence.upload(str(workdir / "run.webm"),
                                                         "recording.webm", "video/webm")
         except Exception as err:
             log.warning("recording upload failed: %s", err)
         if ev.get("recordingPath"):
-            ev["clips"] = await make_clips(browser, state.results, evidence.upload, workdir,
-                                           recording_seconds)
-        sheet = (await browser.sh("ls /tmp/*contact*.png /tmp/run*.png 2>/dev/null | head -1",
+            ev["clips"] = await make_clips(browser, results, evidence.upload, workdir,
+                                           video_at)
+        sheet = (await browser.sh("ls /tmp/*contact*.png /tmp/screen-0*.png 2>/dev/null | head -1",
                                   check=False)).strip()
         if sheet:
             try:
@@ -285,7 +382,7 @@ async def test_run(backend: Backend) -> None:
                 log.warning("contact sheet upload failed: %s", err)
         if usage.get("limitHit"):
             ev["agentNotes"] = f"Stopped early: {usage['limitHit']}."
-        usage["browserActions"] = len(state.actions)
+        usage["browserActions"] = len(actions)
         await backend.event(type="finished", usage=usage, evidence=ev)
         log.info("finished in %.0fs, cost $%.3f", time.monotonic() - t0, usage["costUsd"])
     finally:

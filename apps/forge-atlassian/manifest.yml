@@ -25,6 +25,34 @@ modules:
         endpoint: testninja-remote
       title: TestNinja
       icon: resource:icon;testninja-icon.svg
+  rovo:agentConnector:
+    # TestNinja as an agent: assign a work item to it, mention it in a comment, or chat with it
+    # in Rovo. Jira sends A2A 1.0 JSON-RPC to the backend (services/backend/.../jira_agent.py).
+    - key: testninja-agent
+      name: TestNinja
+      description: Tests a work item's acceptance criteria on its preview in a real browser, records it, and posts the results on the work item.
+      icon: resource:icon;testninja-icon.svg
+      conversationStarters:
+        - What failed in this sprint?
+        - Which work items are waiting for approval?
+        - What can you do?
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          jsonRpcTransport:
+            endpoint: testninja-a2a
+            streaming: false
+  trigger:
+    # Status changes (start a run on the statuses chosen in settings) and /testninja comments.
+    - key: testninja-work-events
+      endpoint: testninja-jira-events
+      events:
+        - avi:jira:updated:issue
+        - avi:jira:commented:issue
+      filter:
+        ignoreSelf: true
   scheduledTrigger:
     # Keeps a fresh Jira app token on the backend, so pull request events from Bitbucket
     # can read the linked work item.
@@ -42,6 +70,23 @@ modules:
       remote: testninja-backend
       route:
         path: /forge/token-refresh
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: testninja-a2a
+      remote: testninja-backend
+      route:
+        path: /forge/agent/a2a
+      auth:
+        appSystemToken:
+          enabled: true
+        # The person's own token: chat answers list only work items they can see.
+        appUserToken:
+          enabled: true
+    - key: testninja-jira-events
+      remote: testninja-backend
+      route:
+        path: /forge/jira/events
       auth:
         appSystemToken:
           enabled: true
@@ -63,7 +108,8 @@ remotes:
 permissions:
   scopes:
     - read:jira-work
-    # Only for "Load sample project", which creates three sample tickets.
+    # "Load sample project" creates sample work items; runs started by the agent, a status
+    # change or a comment post their results as a comment.
     - write:jira-work
   content:
     styles:
