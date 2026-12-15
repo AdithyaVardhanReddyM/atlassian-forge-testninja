@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from . import db
 from .accounts import router as accounts_router
+from .overview import router as overview_router
 from .previews import router as previews_router
 from .pullrequests import router as pr_router
 from .runs import router as runs_router
@@ -46,6 +47,7 @@ app.include_router(sample_router)
 app.include_router(pr_router)
 app.include_router(vercel_router)
 app.include_router(previews_router)
+app.include_router(overview_router)
 
 
 @app.get("/health")

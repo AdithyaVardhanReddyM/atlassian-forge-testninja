@@ -60,3 +60,7 @@ export const saveAccess = async (entry) => (DEV ? (await mock).mockPreviews({ ac
 export const deleteAccess = async (id) => (DEV ? (await mock).mockPreviews() : call('/forge/settings/previews/access/delete', { id }));
 export const createReportKey = async () => (DEV ? { ...(await mock).mockPreviews({ key: true }), newKey: 'tnk_demo0000000000000000000000000000000abcd' } : call('/forge/settings/previews/key', {}));
 export const checkPreviews = async () => (DEV ? (await mock).mockCheck() : call('/forge/settings/previews/check', {}));
+
+// The last 14 days on this site (settings page header): runs per day by verdict, work items,
+// first-run passes and the typical run time.
+export const getOverview = async () => (DEV ? (await mock).mockOverview() : call('/forge/settings/overview', {}));

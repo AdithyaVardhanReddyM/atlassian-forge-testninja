@@ -133,3 +133,16 @@ export const mockCheck = () => ({ pullRequests: [
     note: '**Pipeline #45** passed on commit `0123456` but did not say where the preview is. Tell TestNinja where it runs under **Previews** in TestNinja settings: add the TestNinja step to the pipeline that deploys it, or an address rule.',
     reachable: null, problem: null },
 ] });
+
+// Settings overview: 14 days of runs by verdict. ?overview=empty shows a site with no runs yet.
+export const mockOverview = () => {
+  const empty = new URLSearchParams(window.location.search).get('overview') === 'empty';
+  const pattern = [[2, 1, 0], [3, 0, 0], [1, 0, 1], [1, 0, 0], [0, 0, 0], [0, 0, 0], [2, 1, 0],
+    [5, 0, 0], [3, 1, 0], [2, 0, 0], [4, 0, 1], [0, 0, 0], [0, 0, 0], [3, 1, 0]];
+  const days = pattern.map(([allClear, needsWork, blocked], i) => ({
+    date: new Date(Date.now() - (13 - i) * 86400000).toISOString().slice(0, 10),
+    allClear: empty ? 0 : allClear, needsWork: empty ? 0 : needsWork, blocked: empty ? 0 : blocked, other: 0,
+  }));
+  return empty ? { days, runs: 0, workItems: 0, passedFirstTime: null, typicalSeconds: null }
+    : { days, runs: 38, workItems: 17, passedFirstTime: 61, typicalSeconds: 108 };
+};

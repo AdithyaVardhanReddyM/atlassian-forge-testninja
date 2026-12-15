@@ -1,47 +1,40 @@
 // TestNinja results view on a Jira work item (issue panel and issue context).
 //
 // Ready    - nothing run yet: the criteria TestNinja found and the run settings.
-// Run      - the result card (score ring, verdict, summary), the recording with a chapter strip
-//            and a "now playing" line, one card per criterion with expected and observed side by
-//            side, and evidence tiles for console errors, failed requests and what was not tested.
-// History  - earlier runs.
+// Run      - the top card (score ring, verdict, stats, actions; a moving border while it runs),
+//            the pull request and its merge gate, the recording with chapter buttons, one row per
+//            criterion (problems first, Expected and What happened side by side), evidence and
+//            earlier runs.
 // While a run is queued or running the view refreshes every 3 seconds.
+//
+// The layout adapts to its own width (container queries), so the same view works in the wide
+// issue panel and the narrow details column.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { view, router } from '@forge/bridge';
+import { view } from '@forge/bridge';
+import {
+  ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
+  Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Pencil, Play, RotateCw,
+  Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Wifi,
+} from 'lucide-react';
 import { cancelRun, getIssueState, getRun, reviewPullRequest, startRun } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
-import * as I from './icons.jsx';
+import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Badge, Card, Field, Input, Kbd, Segmented, Textarea } from '@/components/ui/controls';
+import { Select } from '@/components/ui/select';
+import { Tooltip, TooltipProvider } from '@/components/ui/overlays';
+import {
+  ACTIVE, Avatar, Beam, Message, NinjaMark, ScoreRing, Skeleton, Stat, STATUS, StatusMark, TONE_FILL, TONE_TEXT, verdictOf,
+} from '@/components/kit';
 
-const ACTIVE = ['queued', 'running'];
-const STATUS = {
-  passed: { label: 'Passed', tone: 'success' },
-  failed: { label: 'Failed', tone: 'danger' },
-  could_not_verify: { label: 'Could not verify', tone: 'warning' },
-  not_tested: { label: 'Not tested', tone: 'neutral' },
-  overridden: { label: 'Accepted', tone: 'discovery' },
-  pending: { label: 'Waiting', tone: 'neutral' },
-};
+export { verdictOf };
+
 const SCREENS = [
-  { key: 'desktop', label: 'Desktop', size: '1440 × 900', Icon: I.Desktop },
-  { key: 'tablet', label: 'Tablet', size: '820 × 1180', Icon: I.Tablet },
-  { key: 'phone', label: 'Phone', size: '390 × 844', Icon: I.Phone },
+  { value: 'desktop', label: 'Desktop', title: '1440 × 900', Icon: Monitor },
+  { value: 'tablet', label: 'Tablet', title: '820 × 1180', Icon: Tablet },
+  { value: 'phone', label: 'Phone', title: '390 × 844', Icon: Smartphone },
 ];
-
-const clock = (s) => {
-  if (s == null) return '';
-  const t = Math.max(0, Math.round(s));
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-};
-const when = (iso) => {
-  if (!iso) return '';
-  const mins = Math.round((Date.now() - new Date(iso)) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
-  if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-};
-const secondsBetween = (a, b) => (a && b ? Math.max(0, (new Date(b) - new Date(a)) / 1000) : null);
-const open = (e, url) => { e.preventDefault(); router.open(url).catch(() => {}); };
+const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
 
 export default function App() {
   const [issueKey, setIssueKey] = useState(null);
@@ -98,13 +91,15 @@ export default function App() {
     try { setPinned((await getRun(id)).run); } catch (err) { setError(err.message); }
   };
 
-  if (!data && !error) return <div className="tn"><Loading /></div>;
+  if (!data && !error) return <Shell><Loading /></Shell>;
   if (!data) {
     return (
-      <div className="tn">
-        <Message tone="danger" title="TestNinja could not load">{error}</Message>
-        <button className="button" style={{ alignSelf: 'flex-start' }} onClick={() => { setError(null); load(issueKey); }}>Try again</button>
-      </div>
+      <Shell>
+        <Message tone="danger" title="TestNinja could not load"
+          action={<Button size="sm" onClick={() => { setError(null); load(issueKey); }}>Try again</Button>}>
+          {error}
+        </Message>
+      </Shell>
     );
   }
 
@@ -115,18 +110,48 @@ export default function App() {
       onReviewed={(prs) => setData((d) => ({ ...d, pullRequests: prs }))} />
   ));
   return (
-    <div className="tn">
+    <Shell>
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
       {pinned && (
-        <div className="pinned">
-          <span>Viewing the run from {when(pinned.createdAt)}</span>
-          <button className="link" onClick={() => setPinned(null)}>Back to latest</button>
+        <div className="flex items-center gap-2.5 rounded-[14px] border border-line px-4 py-2.5 text-[13px] text-fg-2">
+          <HistoryIcon className="size-4 text-muted" aria-hidden="true" />
+          <span className="flex-1">Viewing the run from {ago(pinned.createdAt)}</span>
+          <Button variant="subtle" size="sm" onClick={() => setPinned(null)}>Back to latest</Button>
         </div>
       )}
       {shown
-        ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length} ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests} />
+        ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length}
+            ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests} />
         : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} /></>}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
+    </Shell>
+  );
+}
+
+function Shell({ children }) {
+  return (
+    <TooltipProvider>
+      <div className="@container flex flex-col gap-4 px-1 pb-4 pt-1">{children}</div>
+    </TooltipProvider>
+  );
+}
+
+function Brand({ children, badge }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <NinjaMark size={28} />
+      <span className="font-bold">TestNinja</span>
+      <span className="min-w-0 truncate text-[13px] text-muted">{children}</span>
+      {badge && <Badge tone="neutral" size="sm" className="ml-auto">{badge}</Badge>}
+    </div>
+  );
+}
+
+function SectionTitle({ title, children }) {
+  return (
+    <div className="mt-2 flex items-baseline justify-between gap-3">
+      <h3 className="m-0 text-[17px] font-bold leading-6 tracking-[-0.01em]">{title}</h3>
+      <span className="flex items-center gap-3 text-[13px] text-muted">{children}</span>
     </div>
   );
 }
@@ -156,199 +181,136 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
     none: 'No acceptance criteria found. Add an Acceptance criteria heading with a list, or write them here.',
   }[ticket.source];
   const warn = ticket.guessed || ticket.source === 'none';
+  const accountOptions = [
+    ...accounts.map((a) => ({ value: a.id, label: a.label, hint: a.username, icon: <Avatar label={a.label} size={20} /> })),
+    { value: 'none', label: 'Don’t sign in', icon: <span className="flex size-5 items-center justify-center rounded-full border border-dashed border-line-strong"><User className="size-3 text-muted" /></span> },
+  ];
 
   return (
-    <section className={inline ? 'card setup inline' : 'card setup hero'}>
-      {!inline && <Brand>Ready when you are</Brand>}
-      <div className="card-head">
+    <Card className="shadow-card">
+      <div className="flex flex-col gap-4 p-5">
+        {inline ? (
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[15px] font-semibold">New run</span>
+            <Button variant="subtle" size="sm" onClick={onClose}>Cancel</Button>
+          </div>
+        ) : <Brand badge="Not tested yet">is ready to test this work item</Brand>}
         <div>
-          {inline && <div className="eyebrow">New run</div>}
-          <h2>{criteria.length ? `${criteria.length} acceptance ${criteria.length === 1 ? 'criterion' : 'criteria'}` : 'No criteria yet'}</h2>
-        </div>
-        {inline && onClose
-          ? <button className="button subtle" onClick={onClose}>Cancel</button>
-          : <span className="pill neutral">Not tested</span>}
-      </div>
-      {source && !inline && <p className={warn ? 'source warn' : 'source'}>{warn ? <I.WarnCircle className="mark tone-warning" width={14} height={14} /> : <I.CheckCircle className="mark tone-success" width={14} height={14} />}{source}</p>}
-
-      {!editing && criteria.length > 0 && (
-        <ol className="numbered">
-          {criteria.map((c, i) => <li key={i}><span className="badge-num">{i + 1}</span><RichText text={c} /></li>)}
-        </ol>
-      )}
-      {(editing || criteria.length === 0) && (
-        <textarea className="input" rows={Math.max(4, draft.split('\n').length + 1)} value={draft}
-          placeholder="One criterion per line" onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
-      )}
-      {criteria.length > 0 && (
-        <button className="link small" onClick={() => setEditing(!editing)}>
-          <I.Pencil /> {editing ? 'Use the criteria from the description' : 'Edit for this run'}
-        </button>
-      )}
-      {ticket.outOfScope?.length > 0 && !inline && (
-        <p className="source"><I.EyeOff width={14} height={14} />Out of scope: {ticket.outOfScope.join('; ')}</p>
-      )}
-
-      <div className="settings-grid">
-        <div className="setting">
-          <span className="setting-label"><I.Globe /> Preview</span>
-          {editPreview ? (
-            <input className="input" value={preview} placeholder="https://your-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} autoFocus={!ticket.previewUrl && !inline} />
-          ) : (
-            <div className="setting-value">
-              <a href={preview} onClick={(e) => open(e, preview)} className="mono-url">{shortUrl(preview, 44)}</a>
-              <button className="button subtle square small" aria-label="Change preview address" title="Change" onClick={() => setEditPreview(true)}><I.Pencil /></button>
-            </div>
+          <h2 className="m-0 text-[22px] font-extrabold leading-7 tracking-[-0.02em]">
+            {criteria.length ? plural(criteria.length, 'acceptance criterion', 'acceptance criteria') : 'No criteria yet'}
+          </h2>
+          {source && !inline && (
+            <p className={cn('mt-1 flex items-start gap-2 text-[13px] leading-5', warn ? 'text-warning-text' : 'text-muted')}>
+              <StatusMark tone={warn ? 'warning' : 'success'} size={15} className="mt-0.5" />{source}
+            </p>
           )}
         </div>
-        <div className="setting">
-          <span className="setting-label"><I.Desktop /> Screen</span>
-          <div className="segmented" role="radiogroup" aria-label="Screen size">
-            {SCREENS.map((s) => (
-              <button key={s.key} role="radio" aria-checked={screen === s.key} className={screen === s.key ? 'on' : ''} title={s.size} onClick={() => setScreen(s.key)}>
-                <s.Icon /> {s.label}
-              </button>
+
+        {!editing && criteria.length > 0 && (
+          <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
+            {criteria.map((c, i) => (
+              <li key={i} className="flex items-start gap-3">
+                <span className="mt-px flex size-6 shrink-0 items-center justify-center rounded-full border border-line text-xs font-semibold text-fg-2">{i + 1}</span>
+                <RichText text={c} className="min-w-0 flex-1" />
+              </li>
             ))}
-          </div>
-        </div>
-        {accounts.length > 0 && (
-          <div className="setting">
-            <span className="setting-label"><I.Person /> Sign in</span>
-            <select className="input" value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Sign in as">
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.label} ({a.username})</option>)}
-              <option value="none">Don’t sign in</option>
-            </select>
-          </div>
+          </ol>
         )}
-        <div className="setting">
-          <span className="setting-label"><I.Note /> Notes</span>
-          <input className="input" value={notes} placeholder="Optional, e.g. test as a signed-out visitor" onChange={(e) => setNotes(e.target.value)} aria-label="Instructions for the agent" />
+        {(editing || criteria.length === 0) && (
+          <Textarea rows={Math.max(4, draft.split('\n').length + 1)} value={draft} aria-label="Acceptance criteria, one per line"
+            placeholder="One criterion per line" onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {criteria.length > 0 && (
+            <Button variant="link" size="sm" onClick={() => setEditing(!editing)}>
+              <Pencil aria-hidden="true" />{editing ? 'Use the criteria from the description' : 'Edit for this run'}
+            </Button>
+          )}
+          {ticket.outOfScope?.length > 0 && !inline && (
+            <span className="flex items-center gap-1.5 text-[13px] text-muted"><EyeOff className="size-3.5" aria-hidden="true" />Out of scope: {ticket.outOfScope.join('; ')}</span>
+          )}
         </div>
       </div>
 
-      <div className="setup-foot">
-        <button className="button primary large" disabled={!canRun}
+      <div className="grid gap-4 border-t border-line p-5 @lg:grid-cols-2">
+        <Field label="Preview">
+          {editPreview ? (
+            <Input value={preview} mono placeholder="https://your-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} autoFocus={!ticket.previewUrl && !inline} />
+          ) : (
+            <div className="flex h-9 items-center gap-2 rounded-[10px] border border-line px-3">
+              <Globe className="size-4 text-muted" aria-hidden="true" />
+              <a href={preview} onClick={(e) => openLink(e, preview)} className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg">{shortUrl(preview, 60)}</a>
+              <Tooltip content="Change the preview address">
+                <Button variant="subtle" size="icon-sm" className="-mr-2 size-7" aria-label="Change the preview address" onClick={() => setEditPreview(true)}><Pencil /></Button>
+              </Tooltip>
+            </div>
+          )}
+        </Field>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium leading-5">Screen</span>
+          <Segmented label="Screen size" value={screen} onChange={setScreen} className="self-start"
+            options={SCREENS.map((s) => ({ value: s.value, label: s.label, title: s.title, icon: <s.Icon aria-hidden="true" /> }))} />
+        </div>
+        {accounts.length > 0 && (
+          <Field label="Sign in as">
+            <Select value={account} onValueChange={setAccount} options={accountOptions} />
+          </Field>
+        )}
+        <Field label="Notes for the tester" optional>
+          <Input value={notes} placeholder="For example: test as a signed-out visitor" onChange={(e) => setNotes(e.target.value)} />
+        </Field>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
+        <span className="text-[13px] text-muted">Real browser, screen recorded. Usually 1 to 3 minutes.</span>
+        <Button variant="primary" size={inline ? 'md' : 'lg'} loading={busy} disabled={!canRun}
           onClick={() => onRun({
             mode: 'run', previewUrl: preview.trim(), viewport: screen, steering: notes.trim() || undefined,
             criteria: editing ? criteria : undefined, testAccountId: accounts.length ? account : undefined,
           })}>
-          {busy ? <><span className="spinner small light" /> Starting</> : <><I.Play /> Run test</>}
-        </button>
-        <span className="help">Real browser, screen recorded. Usually 1–3 minutes.</span>
+          {!busy && <Play aria-hidden="true" />}{busy ? 'Starting' : 'Run test'}
+        </Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
 // ------------------------------------------------------------------ run
 
-// TestNinja's voice: short, confident verdicts a reviewer can read at a glance.
-export function verdictOf(run) {
-  if (run.state === 'queued') return { label: 'Getting ready', tone: 'information' };
-  if (run.state === 'running') return { label: 'On it', tone: 'information' };
-  if (run.state === 'error') return { label: 'Run failed', tone: 'danger' };
-  if (run.state === 'cancelled') return { label: 'Stopped', tone: 'neutral' };
-  const c = run.counts || {};
-  if (c.failed) return { label: 'Needs work', tone: 'danger' };
-  if (c.could_not_verify) return { label: 'Blocked', tone: 'warning' };
-  const ok = (c.passed || 0) + (c.overridden || 0);
-  const total = Object.values(c).reduce((a, b) => a + b, 0);
-  if (ok > 0 && ok === total) return { label: 'All clear', tone: 'success' };
-  return { label: 'Nothing tested', tone: 'neutral' };
-}
-
-function Brand({ children }) {
-  return (
-    <div className="brand">
-      <img src="./ninja.png" alt="" width="20" height="20" />
-      <span className="brand-name">TestNinja</span>
-      {children && <span className="brand-sub">{children}</span>}
-    </div>
-  );
-}
-
 function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests }) {
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
-  const verdict = verdictOf(run);
   const total = run.results.length;
   const done = total - run.counts.pending;
   const passed = run.counts.passed + run.counts.overridden;
-  const problems = run.counts.failed + run.counts.could_not_verify;
   const [setup, setSetup] = useState(false);
-  const [now, setNow] = useState(Date.now());
   const [playing, setPlaying] = useState(null);
   const [focus, setFocus] = useState(null);
   const player = useRef(null);
   const rows = useRef({});
-
-  useEffect(() => {
-    if (!active) return undefined;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [active]);
-  const elapsed = active ? secondsBetween(run.startedAt || run.createdAt, new Date(now).toISOString())
-    : secondsBetween(run.startedAt || run.createdAt, run.finishedAt);
   const current = active ? run.results.find((r) => r.status === 'pending')?.position : null;
-  const screen = SCREENS.find((s) => s.key === run.viewport) || SCREENS[0];
+
+  // Problems first once the run is over; in order while it runs.
+  const ordered = useMemo(() => (active ? run.results
+    : [...run.results].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || a.position - b.position)), [run.results, active]);
 
   const jump = (r) => {
+    if (!r) return;
     setFocus(r.position);
     if (r.startedAt != null) player.current?.seek(r.startedAt);
     rows.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
+  const firstProblem = ordered.find(isProblem);
 
   return (
-    <section className="run">
-      <div className={`card hero state-${verdict.tone}`}>
-        <Brand>{run.pullRequest ? `Pull request #${run.pullRequest}, run ${runNumber} of ${runCount}` : runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}</Brand>
-        <div className="hero-main">
-          <ScoreRing results={run.results} current={current} value={active ? done : passed} total={total} onPick={jump} />
-          <div className="hero-text">
-            <div className="hero-title">
-              {active && <span className="spinner small" aria-hidden="true" />}
-              <span className={`tone-${verdict.tone}`}>{verdict.label}</span>
-            </div>
-            <div className="hero-summary">
-              {active
-                ? (current ? <>Checking criterion {current}: <RichText text={run.results.find((r) => r.position === current)?.criterion || ''} /></> : 'Starting the browser…')
-                : <RichText text={run.summary} />}
-            </div>
-            <div className="chips">
-              <span className="chip"><screen.Icon /> {screen.label}</span>
-              {run.testAccount && <span className="chip"><I.Person /> {run.testAccount}</span>}
-              {elapsed != null && <span className="chip"><I.Clock /> {clock(elapsed)}</span>}
-              {run.costUsd > 0 && <span className="chip">${run.costUsd.toFixed(2)}</span>}
-            </div>
-          </div>
-        </div>
-        <div className="hero-foot">
-          <div className="hero-meta">
-            {run.previewUrl && <a href={run.previewUrl} onClick={(e) => open(e, run.previewUrl)}><I.Globe /> {shortUrl(run.previewUrl, 34)}</a>}
-            <span>{when(run.createdAt)}</span>
-            {run.commit && <span className="mono">{run.commit.slice(0, 7)}</span>}
-          </div>
-          {isLatest && (
-            <div className="hero-actions">
-              {active ? (
-                <button className="button" disabled={busy} onClick={onCancel}><I.Stop /> Stop</button>
-              ) : (
-                <>
-                  <button className={`button subtle square ${setup ? 'on' : ''}`} title="Change criteria, preview, screen or account" aria-label="Change setup" aria-expanded={setup} onClick={() => setSetup(!setup)}><I.Sliders /></button>
-                  {problems > 0 && <button className="button" disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run {problems === 1 ? 'failed' : `${problems} failed`}</button>}
-                  <button className="button primary" disabled={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}><I.Refresh /> Re-run</button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+    <section className="flex flex-col gap-4">
+      <RunHero run={run} runNumber={runNumber} runCount={runCount} isLatest={isLatest} busy={busy} current={current}
+        done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
+        onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null} />
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
       {run.steering && run.trigger !== 'baseline' && (
-        <Message tone="information" title={run.trigger === 'comment' ? 'Asked for in a pull request comment' : 'Instructions for the tester'}>
-          {run.steering}
-        </Message>
+        <Message tone="information" title={run.trigger === 'comment' ? 'Asked for in a pull request comment' : 'Instructions for the tester'}>{run.steering}</Message>
       )}
       <MainCheck check={run.mainCheck} results={run.results} />
       {pullRequests}
@@ -358,16 +320,21 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
           busy={busy} onClose={() => setSetup(false)} onRun={(p) => { setSetup(false); onRun(p); }} />
       )}
       {run.error && <Message tone="danger" title="The run stopped">{run.error}</Message>}
-      {ev.agentNotes && <Message tone="warning" title="Note">{ev.agentNotes}</Message>}
+      {ev.agentNotes && <Message tone="warning" title="Note from the tester">{ev.agentNotes}</Message>}
 
       {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results} playing={playing} onPlaying={setPlaying} onPick={jump} />}
 
-      <div className="section-title">
-        <h3>Acceptance criteria</h3>
-        <span className="help">{active ? `${done} of ${total} checked` : `${passed} of ${total} passed`}</span>
-      </div>
-      <ol className="criteria">
-        {run.results.map((r) => (
+      <SectionTitle title="Acceptance criteria">
+        {active ? `${done} of ${total} checked` : (
+          <>
+            {passed > 0 && <span className="font-semibold text-success-text">{passed} passed</span>}
+            {run.counts.failed > 0 && <span className="font-semibold text-danger-text">{run.counts.failed} failed</span>}
+            {run.counts.could_not_verify > 0 && <span className="font-semibold text-warning-text">{run.counts.could_not_verify} could not verify</span>}
+          </>
+        )}
+      </SectionTitle>
+      <ol className="m-0 flex list-none flex-col gap-2 p-0">
+        {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
@@ -379,6 +346,103 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
     </section>
   );
 }
+
+function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump }) {
+  const active = ACTIVE.includes(run.state);
+  const verdict = verdictOf(run);
+  const problems = run.counts.failed + run.counts.could_not_verify;
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  const elapsed = active ? secondsBetween(run.startedAt || run.createdAt, new Date(now).toISOString())
+    : secondsBetween(run.startedAt || run.createdAt, run.finishedAt);
+  const screen = SCREENS.find((s) => s.value === run.viewport) || SCREENS[0];
+  const subject = run.pullRequest ? `pull request #${run.pullRequest}` : 'this work item';
+  const currentRow = run.results.find((r) => r.position === current);
+
+  return (
+    <Beam on={active}>
+      <Card className="overflow-hidden shadow-card">
+        <div className="flex flex-col gap-[18px] p-5 pb-[18px]">
+          <Brand badge={runCount > 1 ? `Run ${runNumber} of ${runCount}` : 'First run'}>
+            {active ? `is testing ${subject}` : `checked ${subject}`}
+          </Brand>
+          <div className="flex items-center gap-[22px]">
+            <ScoreRing results={run.results} current={current} value={active ? done : passed} total={total}
+              label={active ? 'checked' : 'passed'} onPick={onPick} />
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <span className={cn('text-[30px] font-extrabold leading-9 tracking-[-0.025em]', TONE_TEXT[verdict.tone])}>{verdict.label}</span>
+              <div className="text-[15px] leading-[23px] text-fg-2">
+                {active
+                  ? (currentRow ? <>Checking criterion {current}: <RichText text={currentRow.criterion} className="inline [&_p]:inline" /></> : 'Starting the browser…')
+                  : <RichText text={run.summary} />}
+              </div>
+              {active && (
+                <div className="mt-1 flex gap-1.5" aria-hidden="true">
+                  {run.results.map((r) => (
+                    <span key={r.position} className="h-1 w-7 rounded-full transition-colors duration-500"
+                      style={{ background: r.status === 'pending' ? (r.position === current ? TONE_FILL.active : 'var(--tn-border)') : TONE_FILL[STATUS[r.status]?.tone] }} />
+                  ))}
+                </div>
+              )}
+              {!active && onJump && (
+                <button type="button" onClick={onJump}
+                  className={cn('mt-1 inline-flex items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[13px] font-semibold hover:underline', TONE_TEXT[verdict.tone])}>
+                  Jump to the {problems === 1 ? (run.counts.failed ? 'failure' : 'problem') : 'first problem'}<ArrowDown className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <dl className="m-0 grid grid-cols-2 border-y border-line @xl:grid-cols-4 [&>div]:border-line [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(odd)]:border-r @xl:[&>div:not(:last-child)]:border-r [&>div:nth-child(-n+2)]:border-b @xl:[&>div]:border-b-0">
+          <Stat icon={<screen.Icon />} label="Screen" value={screen.label} title={screen.title} />
+          <Stat icon={<Clock3 />} label="Duration" value={elapsed != null ? duration(elapsed) : '…'} />
+          <Stat icon={<MousePointerClick />} label="Browser actions" value={run.browserActions ?? '…'} />
+          <Stat icon={<User />} label="Signed in as" value={run.testAccount || 'Not signed in'} />
+        </dl>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {run.previewUrl && (
+              <a href={run.previewUrl} onClick={(e) => openLink(e, run.previewUrl)}
+                className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg hover:bg-muted-bg hover:no-underline">
+                <Globe className="size-3.5 text-muted" aria-hidden="true" /><span className="truncate">{shortUrl(run.previewUrl, 34)}</span>
+              </a>
+            )}
+            {run.commit && (
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 font-mono text-xs">
+                <GitCommitHorizontal className="size-3.5 text-muted" aria-hidden="true" />{run.commit.slice(0, 7)}
+              </span>
+            )}
+            <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
+          </div>
+          {isLatest && (
+            <div className="flex items-center gap-2">
+              {active ? (
+                <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>
+              ) : (
+                <>
+                  <Tooltip content="Change criteria, preview, screen or account">
+                    <Button size="icon" aria-label="Change setup" aria-expanded={setup} onClick={onSetup}
+                      className={setup ? 'bg-muted-bg' : undefined}><SlidersHorizontal /></Button>
+                  </Tooltip>
+                  {problems > 0 && <Button disabled={busy} onClick={() => onRun({ mode: 'rerun_failed', viewport: run.viewport })}>Re-run {problems === 1 ? 'failed' : `${problems} failed`}</Button>}
+                  <Button variant="primary" loading={busy} onClick={() => onRun({ mode: 'rerun', viewport: run.viewport })}>{!busy && <RotateCw aria-hidden="true" />}Re-run</Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+    </Beam>
+  );
+}
+
+// ------------------------------------------------------------------ pull request
 
 // The pull request this work item is being built in: its merge status, and the review that
 // unlocks the merge check. Approvals belong to one commit; a new commit needs a new review.
@@ -400,14 +464,13 @@ function PullRequestCard({ pr, me, onReviewed }) {
   const tone = PR_TONE(pr);
   const short = pr.commit?.slice(0, 7);
   const gate = pr.state === 'merged'
-    ? (pr.mergeAllowed
-      ? { title: 'Merged', text: `Commit ${short} was approved here before it merged.` }
-      : { title: 'Merged without approval', text: `Commit ${short} merged before anyone approved it here.` })
+    ? { label: 'Merged', text: pr.mergeAllowed ? `Commit ${short} was approved here before it merged.` : `Commit ${short} merged before anyone approved it here.` }
     : pr.state === 'declined'
-      ? { title: 'Declined', text: 'This pull request was closed without merging.' }
+      ? { label: 'Declined', text: 'This pull request was closed without merging.' }
       : pr.mergeAllowed
-        ? { title: 'Merge allowed', text: 'The TestNinja merge check passes for this commit.' }
-        : { title: 'Merge blocked', text: 'The TestNinja merge check passes once the current commit is approved here.' };
+        ? { label: 'Merge allowed', text: `The TestNinja merge check passes for commit ${short}.` }
+        : { label: 'Merge blocked', text: canReview ? `Approve commit ${short} to unlock the merge.` : 'The merge check passes once the current commit is approved here.' };
+  const GateIcon = pr.mergeAllowed || pr.state === 'merged' ? LockOpen : Lock;
 
   const submit = async () => {
     setBusy(true);
@@ -425,119 +488,80 @@ function PullRequestCard({ pr, me, onReviewed }) {
   };
 
   return (
-    <section className="card pr">
-      <div className="pr-head">
-        <span className="pr-icon"><I.PullRequest /></span>
-        <div className="pr-title">
-          <a href={pr.url || '#'} onClick={(e) => pr.url && open(e, pr.url)}>
-            <span className="pr-number">#{pr.number}</span> {pr.title}
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-3 px-[18px] py-4">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-line text-info-text">
+          <GitPullRequest className="size-[19px]" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <a href={pr.url || '#'} onClick={(e) => pr.url && openLink(e, pr.url)} className="text-[15px] font-semibold text-fg">
+            <span className="font-medium text-faint">#{pr.number}</span> {pr.title}
           </a>
-          <div className="pr-meta">
-            <span><I.Branch /> {pr.branch}</span>
-            {pr.commit && <span className="mono"><I.Commit /> {pr.commit.slice(0, 7)}</span>}
+          <div className="mt-px flex flex-wrap gap-x-3 text-xs leading-[18px] text-muted">
+            <span className="inline-flex items-center gap-1"><GitBranch className="size-3" aria-hidden="true" />{pr.branch}</span>
             <span>{pr.repo}</span>
           </div>
         </div>
-        <span className={`pill ${tone}`}>{pr.state === 'merged' ? 'Merged' : pr.state === 'declined' ? 'Declined' : pr.status}</span>
-      </div>
-
-      <div className="pr-gate">
-        <I.Shield className={`gate-icon tone-${tone}`} />
-        <div className="gate-text">
-          <strong>{gate.title}</strong>
-          <span>{gate.text}</span>
-        </div>
+        <Badge tone={tone}><GateIcon aria-hidden="true" />{pr.state === 'open' ? gate.label : (pr.state === 'merged' ? 'Merged' : 'Declined')}</Badge>
       </div>
 
       {pr.state === 'open' && !pr.previewUrl && pr.previewNote && (
-        <div className="pr-note"><I.InfoCircle /><RichText text={pr.previewNote} /></div>
+        <div className="flex gap-2.5 border-t border-line px-[18px] py-3 text-[13px] leading-5 text-fg-2">
+          <StatusMark tone="information" size={16} className="mt-0.5" /><RichText text={pr.previewNote} />
+        </div>
       )}
 
       {pr.approval && (
-        <div className={`review-note ${pr.approval.decision === 'approved' ? 'ok' : 'bad'}`}>
-          <StatusMark tone={pr.approval.decision === 'approved' ? 'success' : 'danger'} size={14} />
+        <div className="flex items-start gap-2.5 border-t border-line px-[18px] py-3 text-[13px] leading-5 text-fg-2">
+          <StatusMark tone={pr.approval.decision === 'approved' ? 'success' : 'danger'} size={16} className="mt-0.5" />
           <span>
-            {pr.approval.decision === 'approved' ? 'Approved' : 'Changes requested'}
-            {pr.approval.accountId === me ? ' by you' : pr.approval.accountId === pr.authorAccountId ? ' by its author' : ''} {when(pr.approval.at)}
-            {pr.approval.reason && <>: <RichText text={pr.approval.reason} /></>}
+            <strong className="font-semibold text-fg">{pr.approval.decision === 'approved' ? 'Approved' : 'Changes requested'}</strong>
+            {pr.approval.accountId === me ? ' by you' : pr.approval.accountId === pr.authorAccountId ? ' by its author' : ''} {ago(pr.approval.at)}
+            {pr.approval.reason && <>: <RichText text={pr.approval.reason} className="inline [&_p]:inline" /></>}
           </span>
         </div>
       )}
 
-      {canReview && !mode && (
-        <div className="pr-actions">
-          {blockedAsAuthor ? (
-            <span className="help">You opened this pull request, so someone else needs to review it.</span>
-          ) : (
-            <>
-              {pr.approval?.decision !== 'approved' && (
-                <button className="button primary" onClick={() => setMode('approved')}><I.Check /> Approve</button>
-              )}
-              {pr.approval?.decision !== 'changes_requested' && (
-                <button className="button" onClick={() => setMode('changes_requested')}>Request changes</button>
-              )}
-            </>
+      {!mode && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-[18px] py-3">
+          <span className="text-[13px] leading-5 text-fg-2">{blockedAsAuthor && canReview ? 'You opened this pull request, so someone else needs to review it.' : gate.text}</span>
+          {canReview && !blockedAsAuthor && (
+            <span className="flex gap-2">
+              {pr.approval?.decision !== 'changes_requested' && <Button size="sm" onClick={() => setMode('changes_requested')}>Request changes</Button>}
+              {pr.approval?.decision !== 'approved' && <Button size="sm" variant="primary" onClick={() => setMode('approved')}><Check aria-hidden="true" />Approve</Button>}
+            </span>
           )}
         </div>
       )}
       {mode && (
-        <div className="review-form">
-          <label className="field">
-            <span className="label">{mode === 'approved' ? 'Note for the record' : 'What needs to change'}</span>
-            <textarea className="input" rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
-              placeholder={mode === 'approved' ? 'Required if a failure is new in this pull request' : 'For example: search must ignore case'} />
-          </label>
-          {error && <p className="form-error">{error}</p>}
-          <div className="pr-actions">
-            <button className={`button ${mode === 'approved' ? 'primary' : ''}`} disabled={busy} onClick={submit}>
-              {busy ? 'Saving…' : mode === 'approved' ? `Approve commit ${pr.commit?.slice(0, 7)}` : 'Request changes'}
-            </button>
-            <button className="button subtle" onClick={() => { setMode(null); setError(null); }}>Cancel</button>
+        <div className="flex flex-col gap-3 border-t border-line px-[18px] py-4">
+          <Field label={mode === 'approved' ? 'Note for the record' : 'What needs to change'} error={error}
+            hint={mode === 'approved' ? 'Required when a failure is new in this pull request.' : undefined}>
+            <Textarea rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
+              placeholder={mode === 'approved' ? 'Why this is fine to merge' : 'For example: search must ignore case'} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="subtle" onClick={() => { setMode(null); setError(null); }}>Cancel</Button>
+            <Button variant={mode === 'approved' ? 'primary' : 'secondary'} loading={busy} onClick={submit}>
+              {mode === 'approved' ? `Approve commit ${short}` : 'Request changes'}
+            </Button>
           </div>
         </div>
       )}
-    </section>
+    </Card>
   );
 }
 
-// A ring with one arc per criterion, coloured by result: the whole run at a glance.
-function ScoreRing({ results, current, value, total, onPick }) {
-  const size = 96;
-  const stroke = 8;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const n = Math.max(results.length, 1);
-  // Round caps reach half a stroke past each end, so the visible gap is the gap plus one stroke.
-  const gap = n > 1 ? stroke + 5 : 0;
-  const seg = Math.max(0.5, c / n - gap);
-  return (
-    <div className="ring" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
-          {results.map((res, i) => {
-            const tone = res.status === 'pending' ? (res.position === current ? 'active' : 'empty') : STATUS[res.status]?.tone;
-            return (
-              <circle key={res.position} className={`arc tone-${tone}`} cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke}
-                strokeDasharray={`${seg} ${c - seg}`} strokeDashoffset={-(i * (c / n)) - gap / 2} strokeLinecap="round"
-                onClick={() => onPick(res)} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}>
-                <title>{`${res.position}. ${STATUS[res.status]?.label}`}</title>
-              </circle>
-            );
-          })}
-        </g>
-      </svg>
-      <div className="ring-label"><strong>{value}</strong><span>/{total}</span></div>
-    </div>
-  );
-}
+// ------------------------------------------------------------------ recording
 
 const Recording = React.forwardRef(function Recording({ ev, results, playing, onPlaying, onPick }, ref) {
   const video = useRef(null);
   const [t, setT] = useState(0);
+  const [started, setStarted] = useState(false);
   const duration = ev.recordingSeconds || 0;
   const chapters = useMemo(() => results.filter((r) => r.startedAt != null && r.judgedAt != null)
     .sort((a, b) => a.startedAt - b.startedAt), [results]);
-  const firstProblem = chapters.find((r) => r.status === 'failed' || r.status === 'could_not_verify');
+  const firstProblem = chapters.find(isProblem);
   const onScreen = chapters.find((c) => t >= c.startedAt && t <= c.judgedAt + 0.5);
 
   React.useImperativeHandle(ref, () => ({
@@ -548,9 +572,10 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
     },
   }));
 
+  // N and P move between criteria while the recording is in view.
   useEffect(() => {
     const onKey = (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || !chapters.length) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable || !chapters.length) return;
       const idx = chapters.findIndex((c) => t >= c.startedAt && t < c.judgedAt + 0.5);
       if (e.key === 'n') onPick(chapters[Math.min(chapters.length - 1, idx + 1)]);
       if (e.key === 'p') onPick(chapters[Math.max(0, idx - 1)]);
@@ -567,36 +592,49 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
   };
 
   return (
-    <figure className="card recording">
-      <div className="video">
-        <video ref={video} src={ev.recordingUrl} controls preload="metadata" playsInline
-          onTimeUpdate={tick} onPlay={tick} onPause={() => onPlaying(null)}
+    <Card as="figure" className="m-0 overflow-hidden">
+      <div className="relative bg-video">
+        <video ref={video} src={ev.recordingUrl} controls preload="metadata" playsInline className="block aspect-[16/10] w-full bg-video object-contain"
+          onTimeUpdate={tick} onPlay={() => { setStarted(true); tick(); }} onPause={() => onPlaying(null)}
           onLoadedMetadata={() => { if (firstProblem && video.current) { video.current.currentTime = firstProblem.startedAt; setT(firstProblem.startedAt); } }} />
+        {firstProblem && !started && (
+          <span className="pointer-events-none absolute left-3 top-3 inline-flex h-[26px] items-center rounded-lg bg-[#1e1f21]/90 px-2.5 text-xs font-medium text-white">
+            Starts at the {firstProblem.status === 'failed' ? 'failure' : 'problem'}, {clock(firstProblem.startedAt)}
+          </span>
+        )}
       </div>
       {duration > 0 && chapters.length > 0 && (
-        <div className="player-bar">
-          <div className="track" aria-hidden="true">
+        <figcaption className="flex flex-col gap-3 px-4 pb-4 pt-3.5">
+          <div className="relative h-1.5 rounded-full bg-line" aria-hidden="true">
             {chapters.map((c) => (
-              <span key={c.position} className={`track-seg tone-${STATUS[c.status]?.tone}`}
-                style={{ left: `${(100 * c.startedAt) / duration}%`, width: `${Math.max(0.8, (100 * (c.judgedAt - c.startedAt)) / duration)}%` }} />
+              <span key={c.position} className="absolute inset-y-0 rounded-full"
+                style={{ left: `${(100 * c.startedAt) / duration}%`, width: `${Math.max(0.8, (100 * (c.judgedAt - c.startedAt)) / duration)}%`, background: TONE_FILL[STATUS[c.status]?.tone] }} />
             ))}
-            <span className="track-head" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
+            <span className="absolute -top-[5px] h-4 w-1 -translate-x-1/2 rounded-sm bg-fg transition-[left] duration-200" style={{ left: `${Math.min(100, (100 * t) / duration)}%` }} />
           </div>
-          <div className="chapters" aria-label="Chapters">
-            {chapters.map((c) => (
-              <button key={c.position} className={`chapter ${onScreen?.position === c.position ? 'on' : ''}`}
-                title={`Criterion ${c.position}: ${c.criterion}`} onClick={() => onPick(c)}>
-                <StatusMark tone={STATUS[c.status]?.tone} size={14} />
-                <span className="chapter-name">Criterion {c.position}</span>
-                <span className="chapter-time">{clock(c.startedAt)}</span>
-              </button>
-            ))}
+          <div className="grid gap-2 @md:grid-cols-2 @2xl:grid-cols-3" aria-label="Chapters">
+            {chapters.map((c) => {
+              const on = onScreen?.position === c.position;
+              return (
+                <button key={c.position} type="button" onClick={() => onPick(c)} title={c.criterion}
+                  className={cn('flex min-w-0 flex-col gap-px rounded-[10px] border bg-surface px-3 py-2 text-left transition-colors duration-150 hover:bg-muted-bg',
+                    on ? 'border-fg outline outline-1 outline-fg' : 'border-line')}>
+                  <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-fg">
+                    <StatusMark tone={STATUS[c.status]?.tone} size={14} /><span className="truncate">{c.criterion}</span>
+                  </span>
+                  <span className="text-xs text-muted">Criterion {c.position} at {clock(c.startedAt)}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
+          <p className="m-0 flex items-center gap-1.5 text-xs text-muted">Press <Kbd>N</Kbd> and <Kbd>P</Kbd> to move between criteria.</p>
+        </figcaption>
       )}
-    </figure>
+    </Card>
   );
 });
+
+// ------------------------------------------------------------------ criteria
 
 // Whether a pull request's failures also happen on the branch it merges into.
 function MainCheck({ check, results }) {
@@ -638,113 +676,159 @@ function MainCheck({ check, results }) {
 
 function Criterion({ r, live, current, highlighted, onJump, refFn, branch }) {
   const s = STATUS[r.status] || STATUS.pending;
-  const problem = r.status === 'failed' || r.status === 'could_not_verify';
+  const problem = isProblem(r);
   const pending = r.status === 'pending';
   const [expanded, setExpanded] = useState(problem);
   useEffect(() => { if (problem) setExpanded(true); }, [problem]);
-  const label = pending ? (live && current ? 'Testing now' : live ? 'Up next' : s.label) : s.label;
-  const tone = pending ? (live && current ? 'information' : 'neutral') : s.tone;
+  const testing = live && current && pending;
+  const label = pending ? (testing ? 'Testing now' : live ? 'Up next' : 'Waiting')
+    : problem ? `Criterion ${r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.position}`;
+  const tone = pending ? (testing ? 'information' : 'neutral') : s.tone;
+  const canOpen = !pending && (r.expected || r.observed || r.blocker || r.screenshotUrl || r.overrideReason);
 
   return (
-    <li ref={refFn} className={`criterion state-${tone} ${highlighted ? 'highlighted' : ''} ${pending ? 'pending' : ''} ${expanded ? 'expanded' : ''}`}>
-      <button className="criterion-row" onClick={() => !pending && setExpanded(!expanded)} aria-expanded={expanded} disabled={pending}>
-        <span className={`badge-num tone-${tone}`}>{live && current && pending ? <span className="spinner tiny light" /> : r.position}</span>
-        <span className="criterion-text"><RichText text={r.criterion} /></span>
-        <span className="criterion-pills">
-          <span className={`pill ${tone}`}>{label}</span>
-          {r.status === 'failed' && r.mainStatus === 'failed' && <span className="pill neutral" title={`This criterion fails on ${branch || 'the target branch'} too`}>Also on {branch || 'target'}</span>}
-          {r.status === 'failed' && r.mainStatus === 'passed' && <span className="pill warning" title={`This criterion passes on ${branch || 'the target branch'}`}>New</span>}
+    <li ref={refFn} className={cn('overflow-hidden rounded-[14px] border bg-surface transition-[border-color] duration-200',
+      highlighted ? 'border-fg' : 'border-line', pending && !testing && 'opacity-70')}>
+      <button type="button" onClick={() => canOpen && setExpanded(!expanded)} aria-expanded={canOpen ? expanded : undefined}
+        className={cn('flex w-full items-start gap-3 border-0 bg-transparent px-4 py-[13px] text-left', canOpen ? 'cursor-pointer' : 'cursor-default')}>
+        {testing
+          ? <span className="mt-px flex size-[26px] shrink-0 items-center justify-center rounded-full border-2 border-info border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
+          : <StatusMark tone={pending ? 'empty' : tone} size={26} className="mt-px" label={s.label} />}
+        <span className="min-w-0 flex-1">
+          <span className={cn('block text-xs font-semibold leading-[18px]', problem ? TONE_TEXT[tone] : testing ? 'text-info-text' : 'text-muted')}>{label}</span>
+          <RichText text={r.criterion} className={cn('text-fg', problem && 'font-semibold')} />
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
+          {r.status === 'failed' && r.mainStatus === 'passed' && <Badge tone="warning" size="sm">New in this PR</Badge>}
+          {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
+          {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
+          {r.status === 'not_tested' && <Badge tone="neutral" size="sm">Not tested</Badge>}
+          {!problem && r.startedAt != null && <span className="font-mono text-xs text-muted">{clock(r.startedAt)}</span>}
         </span>
       </button>
-      {expanded && !pending && (
-        <div className="criterion-detail">
-          <div className="compare">
-            {r.expected && <Finding label="Expected" text={r.expected} />}
-            <Finding label={r.status === 'could_not_verify' ? 'What blocked it' : 'Observed'} tone={s.tone}
+      {expanded && canOpen && (
+        <div className="flex flex-col gap-3.5 px-4 pb-4 @md:pl-[54px]">
+          <div className="grid gap-2.5 @lg:grid-cols-2">
+            {r.expected && <Finding icon={<Target />} label="Expected" text={r.expected} />}
+            <Finding icon={<Eye />} label={r.status === 'could_not_verify' ? 'What blocked it' : 'What happened'} tone={problem ? tone : undefined}
               text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
           </div>
-          {r.overrideReason && <Finding label="Accepted because" text={r.overrideReason} />}
-          <div className="criterion-foot">
-            {r.screenshotUrl && (
-              <a className="screenshot" href={r.screenshotUrl} onClick={(e) => open(e, r.screenshotUrl)} title="Open full size">
-                <img src={r.screenshotUrl} alt={`The page when criterion ${r.position} was judged`} loading="lazy" />
-              </a>
-            )}
-            <div className="criterion-actions">
-              {onJump && <button className="button small" onClick={onJump}><I.Play /> Watch from {clock(r.startedAt)}</button>}
-              {r.attempts > 1 && <span className="help">Checked {r.attempts} times before reporting</span>}
+          {r.overrideReason && <Finding icon={<Check />} label="Accepted because" text={r.overrideReason} />}
+          {(r.screenshotUrl || onJump || r.attempts > 1) && (
+            <div className="flex flex-wrap items-center gap-3.5">
+              {r.screenshotUrl && (
+                <a href={r.screenshotUrl} onClick={(e) => openLink(e, r.screenshotUrl)} title="Open full size"
+                  className="block h-[105px] w-[168px] shrink-0 overflow-hidden rounded-[10px] border border-line bg-muted-bg transition-opacity hover:opacity-90">
+                  <img src={r.screenshotUrl} alt={`The page when criterion ${r.position} was judged`} loading="lazy" className="block size-full object-cover object-top" />
+                </a>
+              )}
+              <div className="flex flex-col items-start gap-2">
+                {onJump && <Button size="sm" onClick={onJump}><Play className="fill-current" aria-hidden="true" />Watch from {clock(r.startedAt)}</Button>}
+                {r.attempts > 1 && <span className="text-xs text-muted">Checked {plural(r.attempts, 'time')} before reporting, same result each time.</span>}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </li>
   );
 }
 
-function Finding({ label, text, tone }) {
+function Finding({ icon, label, text, tone }) {
   if (!text) return null;
   return (
-    <div className={`finding ${tone ? `tone-${tone}` : ''}`}>
-      <div className="finding-label">{label}</div>
-      <RichText text={text} />
+    <div className={cn('rounded-[10px] border px-3.5 py-3', tone === 'danger' ? 'border-danger-line' : 'border-line')}>
+      <div className={cn('mb-1.5 flex items-center gap-1.5 text-xs font-bold leading-4 [&_svg]:size-3.5', tone ? TONE_TEXT[tone] : 'text-fg-2')}>{icon}{label}</div>
+      <RichText text={text} className="text-[13px] leading-5 text-fg" />
     </div>
   );
 }
+
+// ------------------------------------------------------------------ evidence and history
 
 function Evidence({ ev }) {
   const errors = ev.consoleErrors || [];
   const requests = ev.failedRequests || [];
   const notTested = ev.notTested || [];
-  const tiles = [
-    { key: 'console', label: 'Console errors', count: errors.length, Icon: I.Terminal, bad: errors.length > 0 },
-    { key: 'network', label: 'Failed requests', count: requests.length, Icon: I.Network, bad: requests.length > 0 },
-    { key: 'skipped', label: 'Not tested', count: notTested.length, Icon: I.EyeOff, bad: false },
-  ];
   const [tab, setTab] = useState(null);
   if (!ev.recordingUrl && !errors.length && !requests.length && !notTested.length) return null;
+  const tiles = [
+    { key: 'console', Icon: Terminal, n: errors.length, label: errors.length === 1 ? 'console error' : 'console errors', tone: errors.length ? 'danger' : 'success',
+      sub: errors.length ? errors[0].text : 'None during the run' },
+    { key: 'network', Icon: Wifi, n: requests.length, label: requests.length === 1 ? 'failed request' : 'failed requests', tone: requests.length ? 'danger' : 'success',
+      sub: requests.length ? `${requests[0].status} ${shortUrl(requests[0].url, 40)}` : 'Every request succeeded' },
+    { key: 'skipped', Icon: EyeOff, n: notTested.length, label: 'not tested', tone: 'neutral',
+      sub: notTested.length ? notTested[0].why : 'Everything in scope was exercised' },
+  ];
   return (
-    <div className="evidence">
-      <div className="section-title"><h3>Evidence</h3>{ev.contactSheetUrl && <a className="link small" href={ev.contactSheetUrl} onClick={(e) => open(e, ev.contactSheetUrl)}><I.External /> Every screen change</a>}</div>
-      <div className="tiles">
+    <div className="flex flex-col gap-3">
+      <SectionTitle title="Evidence">
+        {ev.contactSheetUrl && <a href={ev.contactSheetUrl} onClick={(e) => openLink(e, ev.contactSheetUrl)} className="font-medium">Every screen change</a>}
+      </SectionTitle>
+      <div className="grid gap-2.5 @lg:grid-cols-3">
         {tiles.map((t) => (
-          <button key={t.key} className={`tile ${tab === t.key ? 'on' : ''} ${t.bad ? 'bad' : t.count === 0 ? 'clean' : ''}`} aria-expanded={tab === t.key}
-            onClick={() => setTab(tab === t.key ? null : t.key)}>
-            <span className="tile-top"><t.Icon /><span className="tile-count">{t.count}</span></span>
-            <span className="tile-label">{t.label}</span>
+          <button key={t.key} type="button" aria-expanded={tab === t.key} onClick={() => setTab(tab === t.key ? null : t.key)}
+            className={cn('flex min-w-0 items-center gap-3 rounded-[14px] border bg-surface px-4 py-3.5 text-left transition-colors duration-150 hover:bg-muted-bg',
+              tab === t.key ? 'border-fg' : 'border-line')}>
+            <t.Icon className={cn('size-[22px] shrink-0', t.tone === 'neutral' ? 'text-muted' : TONE_TEXT[t.tone])} strokeWidth={1.8} aria-hidden="true" />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-[13px] font-semibold"><span className={t.tone === 'neutral' ? undefined : TONE_TEXT[t.tone]}>{t.n}</span> {t.label}</span>
+              <span className="truncate text-xs text-muted">{t.sub}</span>
+            </span>
           </button>
         ))}
       </div>
-      {tab === 'console' && (errors.length
-        ? <ul className="log mono">{errors.map((e, i) => <li key={i}><span className="log-kind">{e.kind === 'uncaught' ? 'Uncaught' : 'Error'}</span><span>{e.text}</span></li>)}</ul>
-        : <p className="empty"><I.CheckCircle className="mark tone-success" width={14} height={14} /> No errors in the browser console during the run.</p>)}
-      {tab === 'network' && (requests.length
-        ? <ul className="log mono">{requests.map((q, i) => <li key={i}><span className="log-kind">{q.status}</span><span>{q.method} {shortUrl(q.url, 80)}</span></li>)}</ul>
-        : <p className="empty"><I.CheckCircle className="mark tone-success" width={14} height={14} /> Every request the page made succeeded.</p>)}
-      {tab === 'skipped' && (notTested.length
-        ? <ul className="log">{notTested.map((n, i) => <li key={i}><RichText text={`**${n.what}**: ${n.why}`} /></li>)}</ul>
-        : <p className="empty">Everything in scope was exercised.</p>)}
+      {tab && (
+        <div className="overflow-hidden rounded-[14px] border border-line">
+          {tab === 'console' && (errors.length
+            ? <LogList items={errors.map((e) => [e.kind === 'uncaught' ? 'Uncaught' : 'Error', e.text])} mono />
+            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />No errors in the browser console during the run.</p>)}
+          {tab === 'network' && (requests.length
+            ? <LogList items={requests.map((q) => [String(q.status), `${q.method} ${shortUrl(q.url, 90)}`])} mono />
+            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />Every request the page made succeeded.</p>)}
+          {tab === 'skipped' && (notTested.length
+            ? <LogList items={notTested.map((n) => [null, `**${n.what}**: ${n.why}`])} rich />
+            : <p className="m-0 px-4 py-3 text-[13px] text-fg-2">Everything in scope was exercised.</p>)}
+        </div>
+      )}
     </div>
+  );
+}
+
+function LogList({ items, mono, rich }) {
+  return (
+    <ul className="m-0 list-none divide-y divide-line p-0">
+      {items.map(([kind, text], i) => (
+        <li key={i} className={cn('flex gap-3 px-4 py-2.5 text-[13px] leading-5', mono && 'font-mono text-xs')}>
+          {kind && <span className="shrink-0 font-semibold text-danger-text">{kind}</span>}
+          {rich ? <RichText text={text} /> : <span className="min-w-0 break-words text-fg-2">{text}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function History({ runs, current, onOpen }) {
   return (
-    <section className="history">
-      <div className="section-title"><h3>History</h3><span className="help">{runs.length} runs</span></div>
-      <ul className="card list">
+    <section className="flex flex-col gap-3">
+      <SectionTitle title="History">{runs.length} runs on this work item</SectionTitle>
+      <ul className="m-0 list-none divide-y divide-line overflow-hidden rounded-[14px] border border-line p-0">
         {runs.map((r) => {
           const v = verdictOf(r);
           const counts = r.counts || {};
+          const on = r.id === current;
           return (
             <li key={r.id}>
-              <button className={`history-row ${r.id === current ? 'on' : ''}`} onClick={() => onOpen(r.id)}>
-                <span className="mini-bar" aria-hidden="true">
+              <button type="button" onClick={() => onOpen(r.id)} aria-current={on ? 'true' : undefined}
+                className="flex w-full items-center gap-3.5 border-0 bg-transparent px-4 py-3 text-left transition-colors duration-150 hover:bg-muted-bg">
+                <span className="flex h-5 items-end gap-[3px]" aria-hidden="true">
                   {['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'].flatMap((k) =>
-                    Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className={`tone-${STATUS[k].tone}`} />))}
+                    Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className="h-5 w-1.5 rounded-[3px]" style={{ background: TONE_FILL[STATUS[k].tone] }} />))}
                 </span>
-                <span className={`history-verdict tone-${v.tone}`}>{v.label}{r.outdated ? ' (outdated)' : ''}</span>
-                <span className="history-line">{r.statusLine}</span>
-                <span className="history-when">{when(r.createdAt)}</span>
+                <span className={cn('w-[104px] shrink-0 font-bold', TONE_TEXT[v.tone])}>{v.label}</span>
+                <span className="min-w-0 flex-1 truncate text-fg-2">{r.commit ? `Commit ${r.commit.slice(0, 7)}, ` : ''}{r.statusLine}{r.outdated ? ' (outdated)' : ''}</span>
+                {on && <Badge tone="outline" size="sm">Showing</Badge>}
+                <span className="w-[76px] shrink-0 text-right text-[13px] text-muted">{ago(r.createdAt)}</span>
               </button>
             </li>
           );
@@ -754,33 +838,14 @@ function History({ runs, current, onOpen }) {
   );
 }
 
-export function StatusMark({ tone, spinning = false, size = 16 }) {
-  if (spinning) return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
-  const Icon = {
-    success: I.CheckCircle, danger: I.CrossCircle, warning: I.WarnCircle,
-    discovery: I.CheckCircle, information: I.InfoCircle,
-  }[tone] || I.EmptyCircle;
-  return <Icon className={`mark tone-${tone}`} width={size} height={size} />;
-}
-
-export function Message({ tone, title, children, onClose }) {
-  return (
-    <div className={`message tone-${tone}`} role="alert">
-      <StatusMark tone={tone} />
-      <div className="message-body">
-        <strong>{title}</strong>
-        <RichText text={typeof children === 'string' ? children : String(children ?? '')} />
-      </div>
-      {onClose && <button className="link small" onClick={onClose}>Dismiss</button>}
-    </div>
-  );
-}
-
 export function Loading() {
   return (
-    <div className="card skeleton" aria-label="Loading TestNinja">
-      <div className="sk-ring" />
-      <div className="sk-lines"><div className="sk w40" /><div className="sk w80" /><div className="sk w60" /></div>
-    </div>
+    <Card className="flex flex-col gap-5 p-5" aria-label="Loading TestNinja">
+      <div className="flex items-center gap-2.5"><Skeleton className="size-7 rounded-lg" /><Skeleton className="h-3.5 w-40" /></div>
+      <div className="flex items-center gap-5">
+        <Skeleton className="size-[104px] rounded-full" />
+        <div className="flex flex-1 flex-col gap-2.5"><Skeleton className="h-7 w-44" /><Skeleton className="h-3.5 w-4/5" /><Skeleton className="h-3.5 w-3/5" /></div>
+      </div>
+    </Card>
   );
 }
