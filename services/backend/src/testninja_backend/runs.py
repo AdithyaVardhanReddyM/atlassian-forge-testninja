@@ -230,15 +230,16 @@ async def start_run(body: StartRunRequest,
     pr_link = None
     async with db.pool.connection() as conn:
         cur = await conn.execute(
-            """select id, preview_url, repo_full_name, pr_number, head_commit, preview_trusted
+            """select id, preview_url, repo_full_name, pr_number, head_commit, preview_trusted,
+                      host, from_fork
                from pull_requests
                where jira_installation = %s and issue_key = %s and state = 'open'
                  and preview_url is not null order by updated_at desc limit 1""",
             (ctx.installation_id, body.issueKey))
         row = await cur.fetchone()
     if row and not body.previewUrl:
-        pr_link = {"id": str(row[0]), "host": "bitbucket", "repo": row[2], "number": row[3],
-                   "commit": row[4], "preview": row[1], "trusted": row[5]}
+        pr_link = {"id": str(row[0]), "host": row[6], "repo": row[2], "number": row[3],
+                   "commit": row[4], "preview": row[1], "trusted": row[5], "fork": row[7]}
     criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
     preview = (body.previewUrl or (pr_link or {}).get("preview")
                or (previous or {}).get("previewUrl") or ticket["previewUrl"] or "").strip()
@@ -259,8 +260,9 @@ async def start_run(body: StartRunRequest,
 
     async with db.pool.connection() as conn:
         account_id = None
-        if body.testAccountId == "none":
-            account_id = None
+        if body.testAccountId == "none" or (
+                pr_link and pr_link.get("fork") and preview == pr_link.get("preview")):
+            account_id = None                  # a fork's preview runs code from outside the team
         elif body.testAccountId:
             ok = await (await conn.execute(
                 "select 1 from test_accounts where id = %s and installation_id = %s",
@@ -503,6 +505,11 @@ async def runner_event(event: RunnerEvent,
                          json.dumps(ev.get("failedRequests") or []),
                          json.dumps(ev.get("notTested") or []),
                          json.dumps(ev.get("actions") or []), ev.get("agentNotes"), run_id))
+                    for position, path in (ev.get("clips") or {}).items():
+                        await conn.execute(
+                            """update criterion_results set clip_path = %s
+                               where run_id = %s and position = %s""",
+                            (path, run_id, int(position)))
                 rows = await (await conn.execute(
                     """select status, observed, blocker from criterion_results
                        where run_id = %s""", (run_id,))).fetchall()

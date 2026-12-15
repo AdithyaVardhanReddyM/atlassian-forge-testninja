@@ -141,3 +141,34 @@ What the first runs taught, and the fixes:
   runner sends preview access this way.
 - The browser sandbox image `testninja-browser-v1` runs Debian 13 with Node 20, curl and
   agent-browser 0.45, so the readiness check runs in the sandbox with Node's fetch.
+
+## GitHub (phase 3, 15 Dec 2026)
+
+- Neon's pooled connection string is PgBouncer in transaction mode: each statement may run on a
+  different server session. The per-pull-request lock was a session-level advisory lock, so it
+  could be taken on one server session and "released" on another and stay held; two test runs
+  at once deadlocked on it. The lock is now `pg_advisory_xact_lock` inside a transaction held
+  open on its own connection, and the work runs on a second connection.
+- Lower-case branch names are upper-cased to find keys (`feature/kan-3-search` is KAN-3), so a
+  Dependabot branch `dependabot/npm/vite-6.1` named VITE-6. On GitHub that would have blocked
+  every dependency update with "Could not read VITE-6". Keys now count only when their project
+  exists on the Jira site (the list is kept for ten minutes).
+- Vercel puts every branch's previews in one GitHub environment ("Preview – <project>"), and
+  GitHub marks earlier deployments in an environment inactive when a new one succeeds, so a
+  pull request's own deployment can be "inactive" while its address still serves that commit.
+  Inactive deployments of the commit are used.
+- A new Vercel project has Vercel Authentication on for every deployment
+  (`ssoProtection: all_except_custom_domains`); the Bitbucket sample project has it off. The
+  GitHub sample keeps it on, with a Protection Bypass for Automation key saved as preview access
+  for `ninja-tasks-gh*.vercel.app`.
+- New Vercel projects no longer create GitHub deployment records
+  (`gitProviderOptions.createDeployments: disabled`); they post only a commit status linking the
+  dashboard. TestNinja then needs a Vercel token that can read the project (the site's token was
+  scoped to the Bitbucket project), or the project's "Create deployments" Git setting turned on,
+  which the GitHub sample now has.
+- Jira and GitHub are often signed in to in different browsers. The Connect GitHub card shows
+  the install link to copy into the other browser; the link is signed for the Jira site and the
+  admin, and works for 30 minutes.
+
+- The main-branch check must not excuse a failure in a feature the pull request adds. The tester on `main` now records "not on this branch" as could not verify, stored as `absent`, and that failure counts as new. Only the same wrong behaviour on `main` excuses a failure.
+- The runner reads the OpenRouter key from Secret Manager (`testninja-openrouter-api-key`, latest version), not from `.env`. A new key has to be added there as a new version.

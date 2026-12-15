@@ -17,6 +17,8 @@ from pydantic import BaseModel
 
 from . import db
 from .accounts import router as accounts_router
+from .github import router as github_router
+from .media import router as media_router
 from .overview import router as overview_router
 from .previews import router as previews_router
 from .pullrequests import router as pr_router
@@ -27,7 +29,7 @@ from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.5.0"
+VERSION = "0.7.0"
 
 
 @asynccontextmanager
@@ -45,9 +47,11 @@ app.include_router(runs_router)
 app.include_router(accounts_router)
 app.include_router(sample_router)
 app.include_router(pr_router)
+app.include_router(media_router)
 app.include_router(vercel_router)
 app.include_router(previews_router)
 app.include_router(overview_router)
+app.include_router(github_router)
 
 
 @app.get("/health")

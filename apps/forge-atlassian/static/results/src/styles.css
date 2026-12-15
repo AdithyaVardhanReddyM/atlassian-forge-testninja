@@ -168,7 +168,10 @@ html[data-color-mode="dark"] {
   a:hover { text-decoration: underline; }
   button { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
-  :focus-visible { outline: 2px solid var(--tn-accent); outline-offset: 2px; }
+  /* Focus rings are for keyboard users. Inside Jira's frame a click can still count as
+     :focus-visible, so main.jsx marks the last input on <html> and a pointer hides the ring. */
+  html:not([data-input="pointer"]) :focus-visible { outline: 2px solid var(--tn-accent); outline-offset: 2px; }
+  html[data-input="pointer"] :focus-visible { outline: none; }
   svg { flex-shrink: 0; }
   ::selection { background: var(--tn-accent-ring); }
 }

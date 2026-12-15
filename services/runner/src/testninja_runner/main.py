@@ -30,6 +30,7 @@ from google.genai import types  # noqa: E402
 
 from .access import wait_until_ready  # noqa: E402
 from .agent import CriterionResult, RunState, build_agent, task_message  # noqa: E402
+from .clips import make_clips  # noqa: E402
 from .sandbox import BrowserSandbox, SandboxCommandError, open_browser_sandbox  # noqa: E402
 
 log = logging.getLogger("testninja.runner")
@@ -270,6 +271,9 @@ async def test_run(backend: Backend) -> None:
                                                         "recording.webm", "video/webm")
         except Exception as err:
             log.warning("recording upload failed: %s", err)
+        if ev.get("recordingPath"):
+            ev["clips"] = await make_clips(browser, state.results, evidence.upload, workdir,
+                                           recording_seconds)
         sheet = (await browser.sh("ls /tmp/*contact*.png /tmp/run*.png 2>/dev/null | head -1",
                                   check=False)).strip()
         if sheet:

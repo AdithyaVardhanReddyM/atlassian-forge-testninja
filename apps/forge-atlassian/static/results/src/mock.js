@@ -54,7 +54,12 @@ const accounts = [
   { id: 'a2', label: 'Admin', loginUrl: null, username: 'admin@ninjatasks.test', hasPassword: true,
     notes: null, isDefault: false, lastCheckedAt: iso(60 * 26), lastLoginOkAt: null, lastLoginError: 'The page said "That email and password do not match an account."', checking: false },
 ];
-export const mockAccounts = (checking = false) => ({ accounts: accounts.map((a, i) => ({ ...a, checking: checking && i === 0 })) });
+// ?accounts=none shows the empty state, ?accounts=one only the default account.
+export const mockAccounts = (checking = false) => {
+  const mode = new URLSearchParams(window.location.search).get('accounts');
+  const list = mode === 'none' ? [] : mode === 'one' ? accounts.slice(0, 1) : accounts;
+  return { accounts: list.map((a, i) => ({ ...a, checking: checking && i === 0 })) };
+};
 export const isSettingsMock = () => new URLSearchParams(window.location.search).get('mock') === 'settings';
 
 const pullRequests = [{
@@ -69,7 +74,18 @@ export const mockReview = (decision, reason) => ({ pullRequests: [{ ...pullReque
   mergeAllowed: decision === 'approved', approval: { decision, reason, accountId: 'acct-me', at: new Date().toISOString() } }] });
 export const mockWorkspaces = (linked = false, allowSelfApproval = false) => ({ workspaces: [
   { installationId: 'bb-1', workspaceUuid: '{4f1c}', name: 'acme', linked, lastSeenAt: iso(3) },
-], allowSelfApproval });
+], allowSelfApproval, prMedia: 'private' });
+
+// GitHub: ?github=none shows the empty state, ?github=off a server without the GitHub App.
+export const mockGitHub = (linked = true) => {
+  const mode = new URLSearchParams(window.location.search).get('github');
+  return {
+    configured: mode !== 'off',
+    installations: linked && !mode ? [{ installationId: '9001', account: 'acme', accountType: 'Organization', repositorySelection: 'selected',
+      manageUrl: 'https://github.com/organizations/acme/settings/installations/9001', linkedAt: iso(2), suspended: false }] : [],
+    appUrl: 'https://github.com/apps/testninja', myLogin: 'acme-dev',
+  };
+};
 
 export const mockVercel = (connected = new URLSearchParams(window.location.search).has('vercel')) => (
   connected ? { connected: true, account: 'acme-dev', connectedAt: iso(2) } : { connected: false });

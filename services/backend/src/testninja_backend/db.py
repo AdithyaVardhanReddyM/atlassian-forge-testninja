@@ -20,7 +20,8 @@ async def open_pool() -> AsyncConnectionPool:
     # prepare_threshold=None: no server-side prepared statements. Neon's pooler shares server
     # sessions between clients, and a statement prepared before a migration added columns
     # ("select * ...") then fails with "cached plan must not change result type".
-    pool = AsyncConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=5, open=False,
+    # max_size: a pull request lock holds two connections (see pullrequests.pr_lock).
+    pool = AsyncConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=15, open=False,
                                kwargs={"autocommit": True, "prepare_threshold": None},
                                check=AsyncConnectionPool.check_connection,
                                max_idle=60, max_lifetime=15 * 60)

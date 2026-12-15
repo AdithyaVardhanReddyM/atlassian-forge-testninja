@@ -45,6 +45,9 @@ class FakeBitbucket:
     async def pull_request(self, repo, number):
         return self.prs[(repo, number)]
 
+    async def is_private(self, repo):
+        return True
+
     async def statuses(self, repo, commit):
         if commit in self.status_lists:
             return self.status_lists[commit]
@@ -92,6 +95,10 @@ def env(monkeypatch):
     monkeypatch.setattr(runs, "read_ticket_with", fake_ticket_with)
     monkeypatch.setattr(runs, "read_ticket", fake_ticket)
     monkeypatch.setattr(pullrequests, "BitbucketClient", FakeBitbucket)
+
+    async def no_projects(jira_installation):   # Jira's project list: not checked here
+        return None
+    monkeypatch.setattr(pullrequests, "jira_projects", no_projects)
     monkeypatch.setattr(pullrequests, "in_background", lambda coro: pending.append(coro))
     FakeBitbucket.comments_posted = []
     FakeBitbucket.replies = []
@@ -464,6 +471,14 @@ def test_comment_commands_and_main_branch(env):
     pr_id = state["pullRequests"][0]["id"]
     assert post(c, "/forge/jira/review", {"pullRequestId": pr_id, "decision": "approved"},
                 jira()).status_code == 200
+
+    # main lacks the feature (the pull request adds it): the failure is new, not excused.
+    from testninja_backend.pullrequests import baseline_status, new_failures
+    assert baseline_status("could_not_verify", "Not on this branch") == "absent"
+    assert baseline_status("could_not_verify", "Login wall") == "could_not_verify"
+    assert baseline_status("failed", None) == "failed"
+    assert new_failures([{"status": "failed", "main_status": "absent"}])
+    assert "not on this branch" in inputs["steering"]
 
     # A command in a comment re-runs the commit with the instructions and screen size.
     def command(text, comment_id, self_generated=False):

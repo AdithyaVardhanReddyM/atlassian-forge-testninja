@@ -19,6 +19,8 @@ async function call(path, body) {
     || res.body?.error || `TestNinja service answered ${res.status}`;
   const err = new Error(typeof message === 'string' ? message : JSON.stringify(message));
   err.status = res.status;
+  // A next step the backend suggests, such as 'github_sign_in' before approving on GitHub.
+  if (typeof detail === 'object' && detail?.action) err.action = detail.action;
   throw err;
 }
 
@@ -41,6 +43,15 @@ export const listWorkspaces = async () => (DEV ? (await mock).mockWorkspaces() :
 export const linkWorkspace = async (installationId, link) => (DEV ? (await mock).mockWorkspaces(true) : call('/forge/settings/bitbucket/link', { installationId, link }));
 // Let pull request authors approve their own commits (off by default).
 export const setSelfApproval = async (allow) => (DEV ? (await mock).mockWorkspaces(true, allow) : call('/forge/settings/bitbucket/self-approval', { allow }));
+export const setPrMedia = async (value) => (DEV ? { ...(await mock).mockWorkspaces(true), prMedia: value } : call('/forge/settings/pr-media', { value }));
+
+// GitHub (settings page): connecting installs the TestNinja GitHub App through GitHub, which sends
+// the admin back to the backend; the page then sees the new installation on its next read.
+export const getGitHub = async () => (DEV ? (await mock).mockGitHub() : call('/forge/settings/github/get', {}));
+export const connectGitHub = async () => (DEV ? { url: 'https://github.com/apps/testninja/installations/new' } : call('/forge/settings/github/connect', {}));
+export const disconnectGitHub = async (installationId) => (DEV ? (await mock).mockGitHub(false) : call('/forge/settings/github/disconnect', { installationId }));
+// Approvers of GitHub pull requests sign in with GitHub once, so TestNinja knows who wrote what.
+export const githubSignIn = async () => (DEV ? { url: 'https://github.com/login/oauth/authorize' } : call('/forge/jira/github/sign-in', {}));
 
 // Vercel (settings page): the token goes in once and never comes back; the page only learns the
 // account name. Used to find a commit's preview when Bitbucket's build status links to Vercel's

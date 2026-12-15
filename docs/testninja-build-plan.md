@@ -187,12 +187,20 @@ Later, from the same record: testing after merge on staging, fixed outbound addr
 
 ## Phase 3 — GitHub
 
-- GitHub App with installation linked to the Jira site, following the same pairing step.
-- GitHub deployment records as one more source for `previews.discover`, then the same sources as Bitbucket; the GitHub Action for the TestNinja step; Vercel and Netlify tested.
-- Required check through the Checks API with the same status text.
-- The same single comment and comment commands.
+Code: `services/backend/src/testninja_backend/github.py`; the shared flow in `pullrequests.py` now goes through a small host object (`BitbucketHost`, `GitHubHost`).
 
-**Done when** the Phase 2 demo passes unchanged on the GitHub copy of the sample repository.
+- The TestNinja GitHub App (permissions: checks, pull requests and issues to write; statuses and deployments to read). Webhooks: pull requests, issue comments, statuses, check runs, deployment statuses.
+- Connecting: Connect GitHub in TestNinja settings installs the app and has the admin sign in with GitHub. The installation is linked to the Jira site only when GitHub confirms the signed-in user can manage it, so nobody can link someone else's account.
+- GitHub deployment records are the second source for `previews.discover`, after the TestNinja step: Vercel, Netlify, Render and any workflow job with an environment and a url write them. Other apps' check runs count as build statuses.
+- The TestNinja check run on the head commit carries the same status text and the full comment: waiting and testing are queued or in progress, approved passes, no work item is neutral (never blocks), anything else asks for action. GitHub's own Re-run button on the check re-tests the commit. The previous commit's unfinished check is closed as outdated.
+- The same single comment; commands are answered in a new comment that quotes them (GitHub has no comment threads), with a reaction on the command.
+- Approving: GitHub accounts are not Atlassian accounts, so while self-approval is off, approvers sign in with GitHub once and TestNinja compares them with the pull request's author.
+- Pull requests from forks (both hosts) are tested without signing in to a test account: their preview runs code from outside the team.
+- Settings: a Code hosts tab with Bitbucket, GitHub, Vercel and the self-approval switch; a GitHub Actions tab for the TestNinja step.
+
+**Done when** the Phase 2 demo passes unchanged on the GitHub copy of the sample repository (`AdithyaVardhanReddyM/ninja-tasks`, deployed by the Vercel project `ninja-tasks-gh`).
+
+Passed on 15 Dec 2026: pull request #1 failed on the seeded bug (also on `main`, which has the same bug), the fix passed, the approval in Jira turned the required check green, and the merge went through.
 
 ## Phase 4 — The agent
 

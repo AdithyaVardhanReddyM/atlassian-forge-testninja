@@ -16,7 +16,7 @@ import {
   Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Pencil, Play, RotateCw,
   Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Wifi,
 } from 'lucide-react';
-import { cancelRun, getIssueState, getRun, reviewPullRequest, startRun } from './api.js';
+import { cancelRun, getIssueState, getRun, githubSignIn, reviewPullRequest, startRun } from './api.js';
 import RichText, { shortUrl } from './RichText.jsx';
 import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -458,7 +458,9 @@ function PullRequestCard({ pr, me, onReviewed }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [needsGitHub, setNeedsGitHub] = useState(false);
   const isAuthor = pr.authorAccountId && me && pr.authorAccountId === me;
+  const check = pr.host === 'github' ? 'TestNinja check' : 'TestNinja merge check';
   const blockedAsAuthor = isAuthor && !pr.authorMayApprove;
   const canReview = pr.state === 'open' && /Awaiting approval|Approved|Changes requested/.test(pr.status);
   const tone = PR_TONE(pr);
@@ -468,8 +470,8 @@ function PullRequestCard({ pr, me, onReviewed }) {
     : pr.state === 'declined'
       ? { label: 'Declined', text: 'This pull request was closed without merging.' }
       : pr.mergeAllowed
-        ? { label: 'Merge allowed', text: `The TestNinja merge check passes for commit ${short}.` }
-        : { label: 'Merge blocked', text: canReview ? `Approve commit ${short} to unlock the merge.` : 'The merge check passes once the current commit is approved here.' };
+        ? { label: 'Merge allowed', text: `The ${check} passes for commit ${short}.` }
+        : { label: 'Merge blocked', text: canReview ? `Approve commit ${short} to unlock the merge.` : `The ${check} passes once the current commit is approved here.` };
   const GateIcon = pr.mergeAllowed || pr.state === 'merged' ? LockOpen : Lock;
 
   const submit = async () => {
@@ -480,8 +482,10 @@ function PullRequestCard({ pr, me, onReviewed }) {
       setMode(null);
       setReason('');
       setError(null);
+      setNeedsGitHub(false);
     } catch (e) {
       setError(e.message);
+      setNeedsGitHub(e.action === 'github_sign_in');
     } finally {
       setBusy(false);
     }
@@ -499,7 +503,9 @@ function PullRequestCard({ pr, me, onReviewed }) {
           </a>
           <div className="mt-px flex flex-wrap gap-x-3 text-xs leading-[18px] text-muted">
             <span className="inline-flex items-center gap-1"><GitBranch className="size-3" aria-hidden="true" />{pr.branch}</span>
-            <span>{pr.repo}</span>
+            <span>{pr.host === 'github' ? 'GitHub' : 'Bitbucket'}, {pr.repo}</span>
+            {pr.authorName && <span>by {pr.authorName}</span>}
+            {pr.fromFork && <span>from a fork</span>}
           </div>
         </div>
         <Badge tone={tone}><GateIcon aria-hidden="true" />{pr.state === 'open' ? gate.label : (pr.state === 'merged' ? 'Merged' : 'Declined')}</Badge>
@@ -540,8 +546,13 @@ function PullRequestCard({ pr, me, onReviewed }) {
             <Textarea rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
               placeholder={mode === 'approved' ? 'Why this is fine to merge' : 'For example: search must ignore case'} />
           </Field>
-          <div className="flex justify-end gap-2">
-            <Button variant="subtle" onClick={() => { setMode(null); setError(null); }}>Cancel</Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {needsGitHub && (
+              <Button className="mr-auto" onClick={async () => {
+                try { openLink(null, (await githubSignIn()).url); } catch (e) { setError(e.message); }
+              }}>Sign in with GitHub</Button>
+            )}
+            <Button variant="subtle" onClick={() => { setMode(null); setError(null); setNeedsGitHub(false); }}>Cancel</Button>
             <Button variant={mode === 'approved' ? 'primary' : 'secondary'} loading={busy} onClick={submit}>
               {mode === 'approved' ? `Approve commit ${short}` : 'Request changes'}
             </Button>
@@ -652,12 +663,16 @@ function MainCheck({ check, results }) {
     );
   }
   const old = failed.filter((r) => r.mainStatus === 'failed').length;
-  const caused = failed.filter((r) => r.mainStatus === 'passed').length;
+  // "absent": the branch does not have the feature yet, so the pull request is what adds it.
+  const absent = failed.filter((r) => r.mainStatus === 'absent').length;
+  const caused = failed.filter((r) => r.mainStatus === 'passed').length + absent;
   const fresh = failed.length - old;
   if (!old && caused === failed.length) {
     return (
       <Message tone="warning" title="New in this pull request">
-        {`${one ? 'The failure does' : `The ${failed.length} failures do`} not happen on ${branch}, so this pull request caused ${one ? 'it' : 'them'}.`}
+        {absent === failed.length
+          ? `${one ? 'This feature is' : 'These features are'} not on ${branch} yet, so this pull request caused ${one ? 'the failure' : 'the failures'}.`
+          : `${one ? 'The failure does' : `The ${failed.length} failures do`} not happen on ${branch}, so this pull request caused ${one ? 'it' : 'them'}.`}
       </Message>
     );
   }
@@ -699,7 +714,7 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch }) {
           <RichText text={r.criterion} className={cn('text-fg', problem && 'font-semibold')} />
         </span>
         <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
-          {r.status === 'failed' && r.mainStatus === 'passed' && <Badge tone="warning" size="sm">New in this PR</Badge>}
+          {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this PR</Badge>}
           {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
           {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
           {r.status === 'not_tested' && <Badge tone="neutral" size="sm">Not tested</Badge>}

@@ -1,7 +1,11 @@
-"""Pull requests: Bitbucket events in, runs started, one comment kept current, merge check out.
+"""Pull requests: code host events in, runs started, one comment kept current, merges gated.
+
+Bitbucket events arrive from the Forge Bitbucket app; GitHub events from the GitHub App
+(github.py). Everything after that is shared, through a small host object (BitbucketHost,
+github.GitHubHost) that reads statuses and comments and writes the comment.
 
 Flow for a pull request:
-  1. A PR event (created, updated, new commit) or a build status arrives from the Bitbucket app.
+  1. A PR event (created, updated, new commit) or a build status arrives from the code host.
   2. TestNinja finds the Jira work item key in the branch name or title, and where the commit is
      running (previews.discover: the TestNinja pipeline step, build statuses, Vercel, address
      rules, then links in comments and the description).
@@ -11,14 +15,19 @@ Flow for a pull request:
   4. A new commit marks earlier runs outdated; approvals are bound to a commit, so they no
      longer count.
   5. One PR comment is created once and then edited in place with the current state.
-  6. The merge check passes only when the current head commit is approved.
+  6. The merge passes only when the current head commit is approved: Bitbucket asks the merge
+     check, GitHub reads the TestNinja check run that a branch rule requires.
   7. When a run on a pull request has failures, the failed criteria are tried again on the
      branch it merges into (a baseline run). A failure that also happens there was not caused
-     by the pull request: it is labelled so, and approving over it needs no reason.
+     by the pull request: it is labelled so, and approving over it needs no reason. When that
+     branch does not have the feature at all (the pull request adds it), the failure is new.
 
 Comment commands: a line starting with /testninja in a PR comment re-runs the current commit,
 with the rest of the line passed to the tester as instructions ("/testninja re-run on a
-phone"); "/testninja help" lists them. TestNinja replies under the command.
+phone"); "/testninja help" lists them. TestNinja replies under the command (on GitHub, which has
+no comment threads, in a new comment that quotes it).
+
+A pull request from a fork runs someone else's code, so no test account signs in on it.
 
 Tokens: Forge sends a short-lived app token with every invocation. The latest one per
 installation is kept (installations.system_token) so that an event from one product can call
@@ -32,6 +41,7 @@ import html
 import logging
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -68,16 +78,60 @@ def in_background(coro) -> None:
 
 # ---------------------------------------------------------------- pure helpers
 
-def find_issue_key(*texts: str | None) -> str | None:
-    """First Jira key in the branch name, then the title. Branch names are often lower case
-    (feature/kan-3-search), so each text is also tried upper-cased."""
+def find_issue_keys(*texts: str | None) -> list[str]:
+    """Every word shaped like a Jira key in the branch name, then the title, in order. Branch
+    names are often lower case (feature/kan-3-search), so each text is also tried upper-cased."""
+    out: list[str] = []
     for text in texts:
-        if not text:
-            continue
-        m = ISSUE_KEY.search(text) or ISSUE_KEY.search(text.upper())
-        if m:
-            return m.group(1)
+        for t in (text or "", (text or "").upper()):
+            for m in ISSUE_KEY.finditer(t):
+                if m.group(1) not in out:
+                    out.append(m.group(1))
+    return out
+
+
+def find_issue_key(*texts: str | None, projects: set[str] | None = None) -> str | None:
+    """The first key in a project the Jira site has. Without the check, a branch such as
+    dependabot/npm/vite-6.1 would name the work item VITE-6. projects=None: not checked."""
+    for key in find_issue_keys(*texts):
+        if projects is None or key.rsplit("-", 1)[0] in projects:
+            return key
     return None
+
+
+_projects: dict[str, tuple[set[str], float]] = {}
+
+
+async def jira_projects(jira_installation: str | None) -> set[str] | None:
+    """The Jira site's project keys, kept for ten minutes; None when Jira cannot be asked."""
+    if not jira_installation:
+        return None
+    cached = _projects.get(jira_installation)
+    if cached and time.time() - cached[1] < 600:
+        return cached[0]
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            "select cloud_id, system_token from installations where installation_id = %s",
+            (jira_installation,))).fetchone()
+    if not row or not row[0] or not row[1]:
+        return None
+    keys: set[str] = set()
+    try:
+        jira, start = JiraClient(row[0], row[1]), 0
+        while start < 2000:
+            data = await jira.get("/rest/api/3/project/search", maxResults=100, startAt=start)
+            values = data.get("values") or []
+            keys |= {p["key"] for p in values if p.get("key")}
+            if data.get("isLast", True) or not values:
+                break
+            start += len(values)
+    except Exception as err:  # noqa: BLE001  (fall back to taking the first key)
+        log.warning("could not list Jira projects for %s: %s", jira_installation, err)
+        return None
+    if not keys:
+        return None
+    _projects[jira_installation] = (keys, time.time())
+    return keys
 
 
 def comment_text(comment: dict) -> str:
@@ -168,6 +222,9 @@ async def remember(ctx: ForgeContext, tokens: ForgeTokens) -> None:
              ctx.workspace_id, tokens.system, tokens.system, ctx.api_base_url))
 
 
+_private: dict[str, tuple[bool | None, float]] = {}
+
+
 class BitbucketClient:
     def __init__(self, workspace_uuid: str, token: str, api_base: str | None = None):
         """api_base is the installation's app.apiBaseUrl from the Forge invocation token: Forge
@@ -188,6 +245,19 @@ class BitbucketClient:
 
     async def pull_request(self, repo: str, number: int) -> dict:
         return await self._req("GET", f"/{repo}/pullrequests/{number}")
+
+    async def is_private(self, repo: str) -> bool | None:
+        """Whether the repository is private, kept for ten minutes; None when unknown."""
+        cached = _private.get(repo)
+        if cached and time.time() - cached[1] < 600:
+            return cached[0]
+        try:
+            value = (await self._req("GET", f"/{repo}")).get("is_private")
+        except RuntimeError as err:
+            log.info("could not read %s's visibility: %s", repo, err)
+            return None
+        _private[repo] = (value, time.time())
+        return value
 
     async def statuses(self, repo: str, commit: str) -> list[dict]:
         return (await self._req("GET", f"/{repo}/commit/{commit}/statuses",
@@ -225,6 +295,104 @@ async def bitbucket_for(conn, installation_id: str, workspace_uuid: str,
         (installation_id,))).fetchone()
     return BitbucketClient(workspace_uuid, token or (row[0] if row else None),
                            api_base=row[1] if row else None)
+
+
+class BitbucketHost:
+    """The Bitbucket side of the steps both code hosts share (github.GitHubHost is the other):
+    read a commit's statuses and the PR's comments, write the comment, reply to a command."""
+    name = "Bitbucket"
+
+    def __init__(self, client: BitbucketClient):
+        self.bb = client
+
+    async def statuses(self, pr: dict, commit: str) -> list[dict]:
+        return await self.bb.statuses(pr["repo_uuid"], commit)
+
+    async def deployments(self, pr: dict, commit: str) -> list[dict]:
+        return []                              # Bitbucket has no deployment records to read
+
+    async def comment_texts(self, pr: dict) -> list[str]:
+        return [((c.get("content") or {}).get("raw") or "")
+                for c in await self.bb.comments(pr["repo_uuid"], pr["pr_number"])
+                if str(c.get("id")) != (pr.get("comment_id") or "")]
+
+    async def put_comment(self, pr: dict, body: str) -> str:
+        return await self.bb.put_comment(pr["repo_uuid"], pr["pr_number"], body,
+                                         pr.get("comment_id"))
+
+    async def reply(self, pr: dict, comment_id, body: str, command: str | None) -> None:
+        await self.bb.reply(pr["repo_uuid"], pr["pr_number"], comment_id, body)
+
+    async def target(self, pr: dict) -> tuple[str | None, str | None]:
+        """The branch the pull request merges into, and the commit it points at now."""
+        dest = (await self.bb.pull_request(pr["repo_uuid"], pr["pr_number"])).get(
+            "destination") or {}
+        return ((dest.get("branch") or {}).get("name") or pr.get("destination_branch"),
+                (dest.get("commit") or {}).get("hash") or pr.get("destination_commit"))
+
+    async def publish_check(self, conn, pr: dict, st: dict, body: str, site: str | None) -> None:
+        return None                            # Bitbucket asks the merge check instead
+
+
+async def host_for(conn, pr: dict):
+    if pr["host"] == "github":
+        from .github import GitHubHost
+        return GitHubHost(pr["host_installation"])
+    return BitbucketHost(await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"]))
+
+
+async def upsert_pr(*, host: str, host_installation: str, jira_installation: str | None,
+                    workspace: str | None, repo_uuid: str, repo_slug: str | None,
+                    repo_full_name: str | None, number: int, title: str | None,
+                    author: str | None, author_name: str | None, branch: str | None,
+                    head: str | None, state: str, draft: bool, dest_branch: str | None,
+                    dest_commit: str | None, html_url: str | None = None,
+                    from_fork: bool = False, repo_private: bool | None = None) -> str:
+    """Save what the code host says about a pull request. A new head commit clears what was
+    found for the old one, and makes its runs outdated (approvals are per commit already)."""
+    issue_key = find_issue_key(branch, title, projects=await jira_projects(jira_installation))
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """insert into pull_requests (host, host_installation, jira_installation,
+                                          workspace_uuid, repo_uuid, repo_slug, repo_full_name,
+                                          pr_number, title, author_account_id, source_branch,
+                                          head_commit, state, draft, issue_key,
+                                          destination_branch, destination_commit, author_name,
+                                          html_url, from_fork, repo_private)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s, %s)
+               on conflict (host, repo_uuid, pr_number) do update set
+                 jira_installation = excluded.jira_installation, title = excluded.title,
+                 source_branch = excluded.source_branch, head_commit = excluded.head_commit,
+                 state = excluded.state, draft = excluded.draft, issue_key = excluded.issue_key,
+                 repo_full_name = excluded.repo_full_name, updated_at = now(),
+                 destination_branch = excluded.destination_branch,
+                 destination_commit = excluded.destination_commit,
+                 author_name = coalesce(excluded.author_name, pull_requests.author_name),
+                 html_url = coalesce(excluded.html_url, pull_requests.html_url),
+                 from_fork = excluded.from_fork,
+                 repo_private = coalesce(excluded.repo_private, pull_requests.repo_private),
+                 preview_url = case when pull_requests.head_commit = excluded.head_commit
+                                    then pull_requests.preview_url end,
+                 preview_source = case when pull_requests.head_commit = excluded.head_commit
+                                       then pull_requests.preview_source end,
+                 preview_trusted = case when pull_requests.head_commit = excluded.head_commit
+                                        then pull_requests.preview_trusted else true end,
+                 preview_state = case when pull_requests.head_commit = excluded.head_commit
+                                      then pull_requests.preview_state end,
+                 preview_note = case when pull_requests.head_commit = excluded.head_commit
+                                     then pull_requests.preview_note end
+               returning id""",
+            (host, host_installation, jira_installation, workspace, repo_uuid, repo_slug,
+             repo_full_name, number, title, author, branch, head, state, draft,
+             issue_key, dest_branch, dest_commit, author_name, html_url,
+             from_fork, repo_private))).fetchone()
+        pr_id = str(row[0])
+        await conn.execute(
+            """update runs set outdated = true
+               where pull_request_id = %s and coalesce(commit_sha, '') <> %s""",
+            (pr_id, head or ""))
+    return pr_id
 
 
 # ---------------------------------------------------------------- Forge routes: Bitbucket app
@@ -294,48 +462,25 @@ async def on_pull_request(bb_installation: str, workspace: str, repo: str, numbe
     repo_info = dest.get("repository") or {}
     dest_branch = (dest.get("branch") or {}).get("name")
     dest_commit = (dest.get("commit") or {}).get("hash")
-    async with db.pool.connection() as conn:
-        # The workspace's name for Jira settings: the first part of "testninja1/ninja-tasks".
-        if "/" in (repo_info.get("full_name") or ""):
+    source_repo = ((data.get("source") or {}).get("repository") or {}).get("uuid")
+    if "/" in (repo_info.get("full_name") or ""):
+        async with db.pool.connection() as conn:
+            # The workspace's name for Jira settings: the first part of "testninja1/ninja-tasks".
             await conn.execute(
                 """update installations set workspace_slug = %s where installation_id = %s""",
                 (repo_info["full_name"].split("/")[0], bb_installation))
-        row = await (await conn.execute(
-            """insert into pull_requests (host, host_installation, jira_installation,
-                                          workspace_uuid, repo_uuid, repo_slug, repo_full_name,
-                                          pr_number, title, author_account_id, source_branch,
-                                          head_commit, state, draft, issue_key,
-                                          destination_branch, destination_commit)
-               values ('bitbucket', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s)
-               on conflict (host, repo_uuid, pr_number) do update set
-                 jira_installation = excluded.jira_installation, title = excluded.title,
-                 source_branch = excluded.source_branch, head_commit = excluded.head_commit,
-                 state = excluded.state, draft = excluded.draft, issue_key = excluded.issue_key,
-                 repo_full_name = excluded.repo_full_name, updated_at = now(),
-                 destination_branch = excluded.destination_branch,
-                 destination_commit = excluded.destination_commit,
-                 preview_url = case when pull_requests.head_commit = excluded.head_commit
-                                    then pull_requests.preview_url end,
-                 preview_source = case when pull_requests.head_commit = excluded.head_commit
-                                       then pull_requests.preview_source end,
-                 preview_trusted = case when pull_requests.head_commit = excluded.head_commit
-                                        then pull_requests.preview_trusted else true end,
-                 preview_state = case when pull_requests.head_commit = excluded.head_commit
-                                      then pull_requests.preview_state end,
-                 preview_note = case when pull_requests.head_commit = excluded.head_commit
-                                     then pull_requests.preview_note end
-               returning id, (xmax = 0) as inserted""",
-            (bb_installation, link[0] if link else None, workspace, repo,
-             repo_info.get("name"), repo_info.get("full_name"), number, data.get("title"),
-             (data.get("author") or {}).get("account_id"), branch, head, state,
-             bool(data.get("draft")), find_issue_key(branch, data.get("title")),
-             dest_branch, dest_commit))).fetchone()
-        pr_id = str(row[0])
-        # A new commit makes earlier results outdated (approvals are per commit already).
-        await conn.execute(
-            """update runs set outdated = true
-               where pull_request_id = %s and coalesce(commit_sha, '') <> %s""", (pr_id, head))
+    pr_id = await upsert_pr(
+        host="bitbucket", host_installation=bb_installation,
+        jira_installation=link[0] if link else None, workspace=workspace, repo_uuid=repo,
+        repo_slug=repo_info.get("name"), repo_full_name=repo_info.get("full_name"),
+        number=number, title=data.get("title"),
+        author=(data.get("author") or {}).get("account_id"),
+        author_name=(data.get("author") or {}).get("display_name"), branch=branch, head=head,
+        state=state, draft=bool(data.get("draft")), dest_branch=dest_branch,
+        dest_commit=dest_commit,
+        html_url=((data.get("links") or {}).get("html") or {}).get("href"),
+        from_fork=bool(source_repo and repo_info.get("uuid") and source_repo != repo_info["uuid"]),
+        repo_private=await bb.is_private(repo))
     await sync(pr_id, description=data.get("description") or data.get("summary", {}).get("raw"))
 
 
@@ -365,15 +510,20 @@ async def sync(pr_id: str, description: str | None = None) -> None:
 @asynccontextmanager
 async def pr_lock(pr_id: str):
     """One writer at a time per pull request: syncs, commands and finished runs all start
-    runs or edit the comment, here and on other instances."""
+    runs or edit the comment, here and on other instances.
+
+    Neon's pooled connections hand each statement to whichever server session is free, so a
+    session-level advisory lock could be taken on one server session and "released" on another,
+    leaving it held for ever. A transaction keeps its server session, so the lock is held by an
+    open transaction on its own connection (released when it ends, whatever happens), and the
+    work runs on a second connection that commits as it goes."""
     lock = _sync_locks.setdefault(pr_id, asyncio.Lock())
     async with lock:
-        async with db.pool.connection() as conn:
-            await conn.execute("select pg_advisory_lock(hashtext(%s))", (pr_id,))
-            try:
-                yield conn
-            finally:
-                await conn.execute("select pg_advisory_unlock(hashtext(%s))", (pr_id,))
+        async with db.pool.connection() as holder:
+            async with holder.transaction():
+                await holder.execute("select pg_advisory_xact_lock(hashtext(%s))", (pr_id,))
+                async with db.pool.connection() as conn:
+                    yield conn
 
 
 async def _sync(conn, pr_id: str, description: str | None) -> None:
@@ -382,13 +532,14 @@ async def _sync(conn, pr_id: str, description: str | None) -> None:
         if pr:
             await update_comment(conn, pr)
         return
-    bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
+    host = await host_for(conn, pr)
     preview_problem = None
     if not pr["preview_url"] and pr["head_commit"]:
-        preview_problem = await find_preview_for(conn, pr, bb, description)
+        preview_problem = await find_preview_for(conn, pr, host, description)
     blocked = None
     if not pr["jira_installation"]:
-        blocked = "Workspace not connected to a Jira site"
+        blocked = ("GitHub account not connected to a Jira site" if pr["host"] == "github"
+                   else "Workspace not connected to a Jira site")
     elif not pr["issue_key"]:
         blocked = "No Jira work item key in the branch name or title"
     elif preview_problem and not pr["preview_url"]:
@@ -404,19 +555,18 @@ async def _sync(conn, pr_id: str, description: str | None) -> None:
     await update_comment(conn, pr)
 
 
-async def find_preview_for(conn, pr: dict, bb, description: str | None) -> str | None:
+async def find_preview_for(conn, pr: dict, host, description: str | None) -> str | None:
     """Look for the head commit's preview and keep what was found on the pull request (pr is
     updated in place). Returns a setup problem that blocks testing, such as Vercel not being
     connected, or None."""
-    statuses = await bb.statuses(pr["repo_uuid"], pr["head_commit"])
-    comments = [((c.get("content") or {}).get("raw") or "")
-                for c in await bb.comments(pr["repo_uuid"], pr["pr_number"])
-                if str(c.get("id")) != (pr["comment_id"] or "")]
+    statuses = await host.statuses(pr, pr["head_commit"])
+    deployments = await host.deployments(pr, pr["head_commit"])
+    comments = await host.comment_texts(pr)
     found = await previews.discover(
         conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
         repo_full_name=pr["repo_full_name"], commit=pr["head_commit"],
         pr_number=pr["pr_number"], branch=pr["source_branch"], statuses=statuses,
-        comments=comments, description=description)
+        deployments=deployments, comments=comments, description=description)
     p = found.preview
     pr.update(preview_url=p.url if p else None, preview_source=p.source if p else None,
               preview_trusted=p.trusted if p else True, preview_state=found.state,
@@ -451,8 +601,9 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         return None, f"Could not read {pr['issue_key']} from Jira"
     if not ticket["criteria"]:
         return None, f"{pr['issue_key']} has no acceptance criteria"
-    # The account the last run on this pull request used, else the site's default.
-    account = await (await conn.execute(
+    # The account the last run on this pull request used, else the site's default. None for a
+    # fork: its preview runs code from outside the team, which could capture the password.
+    account = None if pr.get("from_fork") else await (await conn.execute(
         """select test_account_id from runs where pull_request_id = %s and purpose = 'test'
              and test_account_id is not null order by created_at desc limit 1""",
         (pr["id"],))).fetchone() or await (await conn.execute(
@@ -480,23 +631,39 @@ async def find_pr_id(host_installation: str, repo: str, number: int) -> str | No
     return str(row[0]) if row else None
 
 
+def comment_command(text: str) -> tuple[dict | None, str | None]:
+    """The /testninja command in a comment and the line it was on, or (None, None)."""
+    m = COMMAND.search(text or "")
+    return (parse_command(text), m.group(0).strip()) if m else (None, None)
+
+
 async def on_command(bb_installation: str, workspace: str, repo: str, number: int,
                      comment_id: str | int | None, actor: str | None, cmd: dict) -> None:
-    """Act on a /testninja comment and reply under it."""
+    """Act on a /testninja comment on Bitbucket and reply under it."""
     pr_id = await find_pr_id(bb_installation, repo, number)
     if not pr_id:  # a command on a PR TestNinja has not seen yet
         await on_pull_request(bb_installation, workspace, repo, number, "command")
         pr_id = await find_pr_id(bb_installation, repo, number)
     if not pr_id:
         return
+    await answer_command(pr_id, comment_id, actor, cmd, None)
+
+
+async def answer_command(pr_id: str, comment_id: str | int | None, actor: str | None,
+                         cmd: dict, line: str | None, reply: bool = True) -> None:
+    """Carry out a command on any code host and answer it (reply=False: a re-run asked for
+    from the code host's own button, which shows its result on the check itself)."""
     async with pr_lock(pr_id) as conn:
         pr = await load_pr(conn, pr_id)
+        if not pr:
+            return
         answer = await run_command(conn, pr, actor, cmd)
-        try:
-            bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
-            await bb.reply(pr["repo_uuid"], pr["pr_number"], comment_id, answer)
-        except Exception:
-            log.exception("could not reply to the command on %s", pr_id)
+        if reply:
+            try:
+                host = await host_for(conn, pr)
+                await host.reply(pr, comment_id, answer, line)
+            except Exception:
+                log.exception("could not reply to the command on %s", pr_id)
         if cmd["action"] != "help":
             await update_comment(conn, pr)
 
@@ -509,8 +676,9 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
     if pr["state"] != "open":
         return f"This pull request is {pr['state']}, so TestNinja no longer tests it."
     if not pr["jira_installation"]:
-        return ("This workspace is not connected to a Jira site yet. A Jira admin can connect "
-                "it in TestNinja settings.")
+        return (f"This {'GitHub account' if pr['host'] == 'github' else 'workspace'} is not "
+                "connected to a Jira site yet. A Jira admin can connect it in TestNinja "
+                "settings.")
     if not pr["issue_key"]:
         return ("There is no Jira work item key in the branch name or title, so TestNinja "
                 "has no acceptance criteria to test.")
@@ -556,9 +724,9 @@ async def pr_state(conn, pr: dict) -> dict:
     results = []
     baseline = None
     if current:
-        results = [dict(zip(("position", "criterion", "status", "main_status"), r))
+        results = [dict(zip(("position", "criterion", "status", "main_status", "blocker"), r))
                    for r in await (await conn.execute(
-            """select position, criterion, status, main_status from criterion_results
+            """select position, criterion, status, main_status, blocker from criterion_results
                where run_id = %s order by position""", (current["id"],))).fetchall()]
         baseline = await main_check(conn, current)
     cur = await conn.execute(
@@ -578,115 +746,41 @@ def new_failures(results: list[dict]) -> list[dict]:
     return [r for r in results if r["status"] == "failed" and r.get("main_status") != "failed"]
 
 
-SOURCE_WORDS = {"pipeline": "reported by your pipeline", "vercel": "from Vercel",
-                "build_status": "from the commit's build status",
-                "address_rule": "from your address rule", "comment": "from a comment",
-                "description": "from the description"}
-
-ICON = {"passed": "✅", "failed": "❌", "could_not_verify": "⚠️", "not_tested": "➖",
-        "overridden": "☑️", "pending": "⏳"}
-
-
-def render_comment(pr: dict, st: dict, site_url: str | None) -> str:
-    key = pr.get("issue_key")
-    link = f"[{key}]({site_url.rstrip('/')}/browse/{key})" if key and site_url else (key or "")
-    lines = [f"**TestNinja: {st['status']}**", ""]
-    run = st["current"]
-    if pr.get("preview_note") and not pr.get("preview_url") and pr.get("state") == "open":
-        lines += [pr["preview_note"], ""]
-    base = st.get("baseline")
-    branch = f"`{base['branch']}`" if base and base.get("branch") else "the target branch"
-    if run and run.get("trigger") == "comment":
-        screen = ("" if run.get("viewport") in (None, "desktop")
-                  else f" on a {run['viewport']}-sized screen")
-        asked = f"Re-run requested in a comment{screen}"
-        lines += [asked + (f": \"{run['steering']}\"" if run.get("steering") else "."), ""]
-    if run and run["state"] in ("finished", "error"):
-        lines += [summary_sentence(st["results"], run["state"]), ""]
-        failed = [r for r in st["results"] if r["status"] == "failed"]
-        if failed and base and base["state"] in ("queued", "running"):
-            lines += [f"Checking whether {_n(len(failed), 'failure')} also "
-                      f"{'happens' if len(failed) == 1 else 'happen'} on {branch}…", ""]
-        elif failed and base and base["state"] in ("finished", "error"):
-            old = len(failed) - len(new_failures(st["results"]))
-            new = len(failed) - old
-            if old:
-                lines.append(f"{_n(old, 'failure')} also {'happens' if old == 1 else 'happen'} "
-                             f"on {branch} (commit `{(base['commit'] or '')[:7]}`), so this pull "
-                             f"request did not cause {'it' if old == 1 else 'them'}.")
-            if new:
-                lines.append(f"{_n(new, 'failure')} {'is' if new == 1 else 'are'} new in this "
-                             "pull request.")
-            lines.append("")
-        elif failed and base and base.get("note"):
-            lines += [base["note"], ""]
-    if st["results"]:
-        lines += ["| | Criterion | Result |", "|---|---|---|"]
-        for r in st["results"]:
-            label = {"passed": "Passed",
-                     "failed": {"failed": f"Failed, also on {branch}",
-                                "passed": f"Failed, passes on {branch}"}.get(
-                                    r.get("main_status") or "", "Failed"),
-                     "could_not_verify": "Could not verify",
-                     "not_tested": "Not tested", "overridden": "Accepted",
-                     "pending": "Testing" if run and run["state"] in ("queued", "running")
-                     else "Waiting"}.get(r["status"], r["status"])
-            text = r["criterion"].replace("|", "\\|")
-            lines.append(f"| {ICON.get(r['status'], '')} | {text} | {label} |")
-        lines.append("")
-    detail = []
-    if link:
-        detail.append(f"Work item {link}")
-    if pr.get("head_commit"):
-        detail.append(f"commit `{pr['head_commit'][:7]}`")
-    if pr.get("preview_url"):
-        source = SOURCE_WORDS.get(pr.get("preview_source") or "")
-        detail.append(f"preview {pr['preview_url']}" + (f" ({source})" if source else ""))
-    if detail:
-        lines.append(", ".join(detail).capitalize() if not link else ", ".join(detail))
-    if pr.get("preview_url") and pr.get("preview_note"):
-        lines.append(pr["preview_note"])
-    if st["approval"]:
-        a = st["approval"]
-        verb = "Approved" if a["decision"] == "approved" else "Changes requested"
-        lines.append(f"{verb} in Jira" + (f": {a['reason']}" if a.get("reason") else "."))
-    elif run and run["state"] == "finished":
-        lines.append(f"Review the results and the recording on {link or 'the Jira work item'}, "
-                     "then approve or request changes there.")
-    if st["earlier"]:
-        lines += ["", "Earlier rounds:"]
-        for r in st["earlier"]:
-            why = ("replaced by a re-run" if r["commit_sha"] == pr.get("head_commit")
-                   else "outdated")
-            lines.append(f"- `{(r['commit_sha'] or '')[:7]}`: {r['summary'] or r['state']} "
-                         f"({why})")
-    if pr.get("state") == "open":
-        lines += ["", "Comment `/testninja re-run` to test again, with any instructions for the "
-                      "tester after it."]
-    return "\n".join(lines)
-
-
-def _n(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
+def render_comment(pr: dict, st: dict, site_url: str | None, ctx: dict | None = None) -> str:
+    """The pull request comment (see comment.py); without ctx, only what the PR row holds."""
+    from . import comment
+    ctx = ctx or {"site": site_url,
+                  "flavor": "github" if pr.get("host") == "github" else "bitbucket"}
+    return comment.render(pr, st, ctx)
 
 
 async def update_comment(conn, pr: dict) -> None:
     try:
+        from . import comment
         st = await pr_state(conn, pr)
-        site = None
-        if pr.get("jira_installation"):
-            row = await (await conn.execute(
-                "select site_url from installations where installation_id = %s",
-                (pr["jira_installation"],))).fetchone()
-            site = row[0] if row else None
-        bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
-        comment_id = await bb.put_comment(pr["repo_uuid"], pr["pr_number"],
-                                          render_comment(pr, st, site), pr.get("comment_id"))
+        ctx = await comment.context(conn, pr, st)
+        site = ctx.get("site")
+        host = await host_for(conn, pr)
+        body = comment.render(pr, st, ctx)
+        # Nothing to test (no work item key, such as a dependency update, or no Jira site yet):
+        # no new comment on the pull request. The GitHub check still says why, without
+        # blocking; an existing comment is kept up to date.
+        quiet = not pr.get("issue_key") or not pr.get("jira_installation")
+        if quiet and not pr.get("comment_id"):
+            await host.publish_check(conn, pr, st, body, site)
+            return
+        comment_id = await host.put_comment(pr, body)
         if comment_id != pr.get("comment_id"):
+            pr["comment_id"] = comment_id
             await conn.execute("update pull_requests set comment_id = %s where id = %s",
                                (comment_id, pr["id"]))
     except Exception:
         log.exception("could not update the PR comment for %s", pr.get("id"))
+        return
+    try:
+        await host.publish_check(conn, pr, st, body, site)
+    except Exception:
+        log.exception("could not update the TestNinja check for %s", pr.get("id"))
 
 
 async def on_run_finished(run_id: str) -> None:
@@ -711,8 +805,23 @@ async def on_run_finished(run_id: str) -> None:
         await update_comment(conn, pr)
 
 
-BASELINE_STEERING = ("This is the {branch} branch, without the pull request's changes. Check "
-                     "these criteria exactly as written and report what this version does.")
+# A baseline result the tester could not check because the branch lacks the feature.
+ABSENT_BLOCKER = "not on this branch"
+
+BASELINE_STEERING = (
+    "This is the {branch} branch, without the pull request's changes. Check these criteria "
+    "exactly as written and report what this version does. The pull request may be what adds "
+    "a criterion's feature: when this branch does not have what the criterion needs at all "
+    "(the control, page or option is not there), record could_not_verify with the blocker "
+    f'"{ABSENT_BLOCKER}", not failed. Record failed only when the feature is here and does '
+    "not behave as the criterion says.")
+
+
+def baseline_status(status: str, blocker: str | None) -> str:
+    """The main-branch result for a criterion: "absent" when the branch lacks the feature."""
+    if status == "could_not_verify" and ABSENT_BLOCKER in (blocker or "").lower():
+        return "absent"
+    return status
 
 
 async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
@@ -736,16 +845,15 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
     branch, commit = pr.get("destination_branch"), pr.get("destination_commit")
     preview = None
     try:
-        bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
-        dest = (await bb.pull_request(pr["repo_uuid"], pr["pr_number"])).get("destination") or {}
-        branch = (dest.get("branch") or {}).get("name") or branch
-        commit = (dest.get("commit") or {}).get("hash") or commit
+        host = await host_for(conn, pr)
+        got_branch, got_commit = await host.target(pr)
+        branch, commit = got_branch or branch, got_commit or commit
         if commit:
-            statuses = await bb.statuses(pr["repo_uuid"], commit)
             found = await previews.discover(
                 conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
                 repo_full_name=pr["repo_full_name"], commit=commit, pr_number=None,
-                branch=branch, statuses=statuses)
+                branch=branch, statuses=await host.statuses(pr, commit),
+                deployments=await host.deployments(pr, commit))
             preview = found.preview.url if found.preview else None
     except Exception as err:
         log.warning("could not find a preview of %s for %s: %s", branch, pr["id"], err)
@@ -769,13 +877,13 @@ async def apply_baseline(baseline_id: str, run_id: str) -> str | None:
     """Copy a baseline run's results onto the PR run it checked. Returns the PR's id."""
     async with db.pool.connection() as conn:
         rows = await (await conn.execute(
-            "select criterion, status from criterion_results where run_id = %s",
+            "select criterion, status, blocker from criterion_results where run_id = %s",
             (baseline_id,))).fetchall()
-        for criterion, status in rows:
+        for criterion, status, blocker in rows:
             await conn.execute(
                 """update criterion_results set main_status = %s
                    where run_id = %s and criterion = %s and status = 'failed'""",
-                (status, run_id, criterion))
+                (baseline_status(status, blocker), run_id, criterion))
         row = await (await conn.execute(
             "select pull_request_id from runs where id = %s", (run_id,))).fetchone()
     return str(row[0]) if row and row[0] else None
@@ -847,7 +955,10 @@ async def prs_for_issue(conn, installation_id: str, issue_key: str) -> list[dict
             "number": pr["pr_number"], "title": pr["title"], "branch": pr["source_branch"],
             "commit": pr["head_commit"], "state": pr["state"], "draft": pr["draft"],
             "previewUrl": pr["preview_url"], "previewSource": pr.get("preview_source"),
-            "previewNote": pr.get("preview_note"), "authorAccountId": pr["author_account_id"],
+            "previewNote": pr.get("preview_note"),
+            # GitHub authors are GitHub users, not Atlassian accounts: no account id to match.
+            "authorAccountId": pr["author_account_id"] if pr["host"] != "github" else None,
+            "authorName": pr.get("author_name"), "fromFork": bool(pr.get("from_fork")),
             "authorMayApprove": self_ok,
             "status": st["status"], "mergeAllowed": st["passes"],
             "currentRunId": str(st["current"]["id"]) if st["current"] else None,
@@ -856,10 +967,43 @@ async def prs_for_issue(conn, installation_id: str, issue_key: str) -> list[dict
                          "accountId": st["approval"]["account_id"],
                          "at": st["approval"]["created_at"].isoformat()}
             if st["approval"] else None,
-            "url": f"https://bitbucket.org/{pr['repo_full_name']}/pull-requests/{pr['pr_number']}"
-            if pr["host"] == "bitbucket" and pr["repo_full_name"] else None,
+            "url": pr_url(pr),
         })
     return out
+
+
+def pr_url(pr: dict) -> str | None:
+    if pr.get("html_url"):
+        return pr["html_url"]
+    if not pr.get("repo_full_name"):
+        return None
+    if pr["host"] == "github":
+        return f"https://github.com/{pr['repo_full_name']}/pull/{pr['pr_number']}"
+    return f"https://bitbucket.org/{pr['repo_full_name']}/pull-requests/{pr['pr_number']}"
+
+
+async def check_not_author(conn, pr: dict, ctx: ForgeContext) -> None:
+    """The author of a pull request may not approve it, unless the site allows it. Bitbucket
+    authors are Atlassian accounts; a GitHub author is matched through the approver's linked
+    GitHub account, which they link once by signing in with GitHub."""
+    if await self_approval_allowed(conn, ctx.installation_id):
+        return
+    if pr["host"] == "github":
+        from .github import github_user_id
+        mine = await github_user_id(conn, ctx.installation_id, ctx.account_id)
+        if not mine:
+            raise HTTPException(403, {
+                "error": "Sign in with GitHub once before approving GitHub pull requests, so "
+                         "TestNinja can check you did not write this one.",
+                "action": "github_sign_in"})
+        if pr["author_account_id"] and mine == pr["author_account_id"]:
+            raise HTTPException(403, {"error": "You opened this pull request on GitHub, so you "
+                                               "cannot approve it. A Jira admin can allow this "
+                                               "in TestNinja settings."})
+        return
+    if pr["author_account_id"] and pr["author_account_id"] == ctx.account_id:
+        raise HTTPException(403, {"error": "The author of a pull request cannot approve it. "
+                                           "A Jira admin can allow this in TestNinja settings."})
 
 
 class Decision(BaseModel):
@@ -877,10 +1021,8 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
             raise HTTPException(404, {"error": "Pull request not found"})
         if pr["state"] != "open":
             raise HTTPException(409, {"error": f"This pull request is already {pr['state']}."})
-        if (pr["author_account_id"] and pr["author_account_id"] == ctx.account_id
-                and not await self_approval_allowed(conn, ctx.installation_id)):
-            raise HTTPException(403, {"error": "The author of a pull request cannot approve it. "
-                                               "A Jira admin can allow this in TestNinja settings."})
+        if body.decision == "approved":
+            await check_not_author(conn, pr, ctx)
         st = await pr_state(conn, pr)
         run = st["current"]
         if not run or run["state"] in ("queued", "running"):
@@ -916,10 +1058,13 @@ async def bitbucket_list(ctx: Annotated[ForgeContext, Depends(forge_context)]) -
                order by last_seen_at desc""", (ctx.installation_id,))
         rows = await cur.fetchall()
         self_ok = await self_approval_allowed(conn, ctx.installation_id)
+        media = await (await conn.execute(
+            "select pr_media from installations where installation_id = %s",
+            (ctx.installation_id,))).fetchone()
     return {"workspaces": [{"installationId": r[0], "workspaceUuid": r[1], "name": r[2] or r[1],
                             "linked": r[3] == ctx.installation_id,
                             "lastSeenAt": r[4].isoformat()} for r in rows],
-            "allowSelfApproval": self_ok}
+            "allowSelfApproval": self_ok, "prMedia": (media[0] if media else None) or "private"}
 
 
 class LinkWorkspace(BaseModel):
@@ -947,6 +1092,26 @@ async def bitbucket_link(body: LinkWorkspace,
 
 class SelfApproval(BaseModel):
     allow: bool
+
+
+class PrMedia(BaseModel):
+    value: str
+
+
+@router.post("/forge/settings/pr-media")
+async def set_pr_media(body: PrMedia, ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
+    """Where pull request comments may show clips and link the recording (see media.py)."""
+    from .accounts import require_settings
+    from .media import MEDIA_CHOICES
+    from .runs import upsert_installation
+    require_settings(ctx)
+    if body.value not in MEDIA_CHOICES:
+        raise HTTPException(400, {"error": "Choose private, always or never."})
+    await upsert_installation(ctx)
+    async with db.pool.connection() as conn:
+        await conn.execute("update installations set pr_media = %s where installation_id = %s",
+                           (body.value, ctx.installation_id))
+    return await bitbucket_list(ctx)
 
 
 @router.post("/forge/settings/bitbucket/self-approval")

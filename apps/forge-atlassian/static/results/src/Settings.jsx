@@ -1,12 +1,12 @@
 // TestNinja settings (Jira settings > Apps > TestNinja, site admins only).
 //
 // Header: the app, a "Check my setup" shortcut and the last 14 days on this site.
-// Tabs:   Test accounts (sign-in passes), Bitbucket and Vercel, Previews, Sample project.
+// Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Sample project.
 // Each tab loads its own data, so a slow call on one tab never holds up another.
 import React, { useEffect, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { FlaskConical, GitBranch, Globe, ShieldCheck, User } from 'lucide-react';
-import { listAccounts, listWorkspaces } from './api.js';
+import { getGitHub, listAccounts, listWorkspaces } from './api.js';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/overlays';
@@ -27,7 +27,9 @@ export default function Settings() {
   // Small status marks on the tabs: account count, whether a workspace is connected.
   useEffect(() => {
     listAccounts().then((r) => setAccounts(r.accounts)).catch(() => {});
-    listWorkspaces().then((r) => setHostsOk(r.workspaces.some((w) => w.linked))).catch(() => {});
+    Promise.allSettled([listWorkspaces(), getGitHub()]).then(([bb, gh]) => setHostsOk(
+      (bb.status === 'fulfilled' && bb.value.workspaces.some((w) => w.linked))
+      || (gh.status === 'fulfilled' && gh.value.installations.length > 0)));
   }, []);
 
   const checkSetup = () => { setTab('previews'); setCheckRequest((n) => n + 1); };
@@ -36,7 +38,7 @@ export default function Settings() {
   const tabs = [
     { value: 'accounts', label: 'Test accounts', Icon: User,
       extra: accounts?.length ? <Count n={accounts.length} danger={failing > 0} title={failing ? `${failing} cannot sign in` : undefined} /> : null },
-    { value: 'hosts', label: 'Bitbucket and Vercel', Icon: GitBranch,
+    { value: 'hosts', label: 'Code hosts', Icon: GitBranch,
       extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
     { value: 'previews', label: 'Previews', Icon: Globe,
       extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
@@ -60,7 +62,7 @@ export default function Settings() {
             <Tabs.List aria-label="Settings sections" className="mt-3.5 flex flex-wrap gap-1">
               {tabs.map((t) => (
                 <Tabs.Trigger key={t.value} value={t.value}
-                  className={cn('-mb-px inline-flex items-center gap-2 rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-3 py-2.5 text-sm font-medium text-muted transition-colors duration-150 hover:text-fg',
+                  className={cn('-mb-px inline-flex items-center gap-2 rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-3 py-2.5 text-sm font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
                     'data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg [&>svg:first-child]:size-4')}>
                   <t.Icon aria-hidden="true" />{t.label}{t.extra}
                 </Tabs.Trigger>

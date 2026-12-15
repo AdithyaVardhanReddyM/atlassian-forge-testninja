@@ -37,6 +37,25 @@ Without the pipe, with curl in any build image:
 
 ## GitHub Actions
 
+Often no step is needed on GitHub: Vercel, Netlify and Render write a deployment record for each commit, and so does any workflow job that deploys with an `environment` that has a `url`. TestNinja reads those. Add the step when a deploy creates no deployment record.
+
+With curl (works today):
+
+```yaml
+- name: Tell TestNinja where this commit runs
+  run: >-
+    curl -sS -X POST "https://testninja-backend-958932356400.us-east4.run.app/report/deployment"
+    -H "Authorization: Bearer $TESTNINJA_KEY" -H "Content-Type: application/json"
+    -d "{\"url\": \"https://pr-${{ github.event.number }}.preview.acme.com\",
+    \"commit\": \"${{ github.event.pull_request.head.sha || github.sha }}\",
+    \"repository\": \"${{ github.repository }}\", \"host\": \"github\"}"
+    || true
+  env:
+    TESTNINJA_KEY: ${{ secrets.TESTNINJA_KEY }}
+```
+
+With the action, once it is published from a public repository (this one is private until submission):
+
 ```yaml
 - uses: AdithyaVardhanReddyM/atlassian-forge-testninja/integrations/github-action@main
   with:

@@ -75,7 +75,7 @@ Rules that keep the summary honest:
 
 ### On the pull request
 
-- **One comment, edited in place,** with earlier rounds collapsed at the bottom.
+- **One comment, edited in place,** with earlier rounds collapsed at the bottom. It leads with the status, the work item and its Confluence pages, and one callout with the result and the next step. Each failed criterion gets what was expected, what the tester saw, and a short cropped clip of that step that opens the recording there. Clips and the recording link appear on private repositories by default; a setting allows them everywhere or nowhere, since anyone who can read a public pull request can open them.
 - **A merge check with plain status text:** "Waiting for preview", "Pull request is a draft", "Queued", "Awaiting approval", "Approved for commit a1b2c3".
 - **Comment commands** to re-run or to steer ("test this as an admin user").
 - **The same behaviour on GitHub and Bitbucket.**
@@ -174,9 +174,11 @@ TestNinja keeps its own copy of every recording regardless. No Marketplace app f
 
 | | GitHub | Bitbucket |
 |---|---|---|
-| Result on the pull request | Required check | Merge check (blocking needs the Premium plan) |
-| Finding the preview | Deployment records, the TestNinja step, address rules, then comments | The TestNinja step, build statuses, Vercel, address rules, then comments |
-| Connecting to Jira | Jira admin installs TestNinja, GitHub owner installs the GitHub app | Jira admin installs TestNinja, workspace admin installs the Bitbucket app |
+| Result on the pull request | The TestNinja check run; a branch rule that requires it blocks the merge | Merge check (blocking needs the Premium plan) |
+| Finding the preview | The TestNinja step, deployment records, build statuses and check runs, address rules, then comments | The TestNinja step, build statuses, Vercel, address rules, then comments |
+| Connecting to Jira | Jira admin clicks Connect GitHub, installs the GitHub app and signs in with GitHub; only an installation they can manage is linked | Jira admin installs TestNinja, workspace admin installs the Bitbucket app |
+| The author may not approve | Approvers sign in with GitHub once, so TestNinja can match them to the pull request's author | Bitbucket and Jira share Atlassian accounts |
+| Pull requests from forks | Tested without signing in to a test account | The same |
 
 The same backend design extends to GitLab and Azure DevOps later.
 

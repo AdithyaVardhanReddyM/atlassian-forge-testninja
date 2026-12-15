@@ -157,7 +157,7 @@ def test_pipeline_step_access_and_trust(env):
     inputs = runner_inputs(c, c.launched[0])
     assert inputs["previewUrl"] == "https://pr-11.preview.acme.com"
     assert "pr-11.preview.acme.com" in inputs["passwordHosts"]
-    assert "preview https://pr-11.preview.acme.com (reported by your pipeline)" in \
+    assert "[Preview](https://pr-11.preview.acme.com) reported by your pipeline" in \
         FakeBitbucket.comments_posted[-1][1]
 
     # Preview access: the secret reaches the runner for this address only, never the page.

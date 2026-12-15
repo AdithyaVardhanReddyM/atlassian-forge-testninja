@@ -7,8 +7,8 @@
 // - Report previews from your pipeline: one step after the team's deploy tells TestNinja where a
 //   commit runs. The key is shown once; only a hint is kept.
 // - Address rules: build a preview's address from the pull request when nothing reports it.
-// - Trusted addresses and access: hosts where previews live (test passwords are typed only there)
-//   and secrets that get past a preview's protection, sent only to their addresses.
+// - Trusted addresses: hosts where previews live (test passwords are typed only there).
+// - Preview access: secrets that get past a preview's protection, sent only to their addresses.
 import React, { useEffect, useRef, useState } from 'react';
 import { FileCode2, KeyRound, Plus, RotateCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { checkPreviews, createReportKey, deleteAccess, deleteRule, getPreviews, saveAccess, saveAddresses, saveRule } from '../api.js';
@@ -70,11 +70,14 @@ export default function Previews({ active, checkRequest, onProblems }) {
       {data && (
         <>
           <div ref={stepRef} className="scroll-mt-4"><PipelineStep data={data} busy={busy} act={act} newKey={newKey} onHideKey={() => setNewKey(null)} /></div>
-          <div className="grid items-start gap-4 @3xl:grid-cols-2">
+          {/* Two short settings side by side at the same height, then access secrets at full
+              width, where their form's fields have room. */}
+          <div className="grid gap-4 @3xl:grid-cols-2">
             <Rules data={data} busy={busy} act={act} />
-            <div ref={accessRef} className="scroll-mt-4">
-              <Trusted data={data} busy={busy} act={act} draft={accessDraft} setDraft={setAccessDraft} />
-            </div>
+            <Trusted data={data} busy={busy} act={act} />
+          </div>
+          <div ref={accessRef} className="scroll-mt-4">
+            <Access data={data} busy={busy} act={act} draft={accessDraft} setDraft={setAccessDraft} />
           </div>
         </>
       )}
@@ -125,7 +128,7 @@ function OpenPullRequests({ active, checkRequest, onProblems, onFixAccess, onFix
       {state.phase === 'error' && <div className="border-t border-line p-4"><Message tone="danger" title="Could not check">{state.error}</Message></div>}
       {(state.phase === 'checking' && !state.prs) && <div className="border-t border-line p-5"><Skeleton className="h-12" /></div>}
       {state.phase === 'done' && prs.length === 0 && (
-        <p className="m-0 border-t border-line px-5 py-4 text-[13px] text-fg-2">No open pull requests yet. Open one in a connected Bitbucket workspace, then check again.</p>
+        <p className="m-0 border-t border-line px-5 py-4 text-[13px] text-fg-2">No open pull requests yet. Open one in a connected Bitbucket workspace or GitHub account, then check again.</p>
       )}
       {prs.length > 0 && (
         <>
@@ -181,6 +184,20 @@ function snippet(tab, url) {
       '  || true',
     ].join('\n');
   }
+  if (tab === 'github') {
+    return [
+      '- name: Tell TestNinja where this commit runs',
+      '  run: >-',
+      `    curl -sS -X POST "${url}"`,
+      '    -H "Authorization: Bearer $TESTNINJA_KEY" -H "Content-Type: application/json"',
+      '    -d "{\\"url\\": \\"https://pr-${{ github.event.number }}.preview.acme.com\\",',
+      '    \\"commit\\": \\"${{ github.event.pull_request.head.sha || github.sha }}\\",',
+      '    \\"repository\\": \\"${{ github.repository }}\\", \\"host\\": \\"github\\"}"',
+      '    || true',
+      '  env:',
+      '    TESTNINJA_KEY: ${{ secrets.TESTNINJA_KEY }}',
+    ].join('\n');
+  }
   return [
     `curl -sS -X POST "${url}" \\`,
     '  -H "Authorization: Bearer $TESTNINJA_KEY" \\',
@@ -204,7 +221,7 @@ function PipelineStep({ data, busy, act, newKey, onHideKey }) {
   const used = !!data.key?.lastUsedAt;
   const steps = [
     { title: 'Create a key', done: !!data.key },
-    { title: tab === 'bitbucket' ? 'Save it in Bitbucket' : 'Save it in your CI', done: used },
+    { title: { bitbucket: 'Save it in Bitbucket', github: 'Save it in GitHub' }[tab] || 'Save it in your CI', done: used },
     { title: 'Add this step after your deploy', done: used },
   ];
   const current = steps.findIndex((s) => !s.done);
@@ -214,7 +231,7 @@ function PipelineStep({ data, busy, act, newKey, onHideKey }) {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <CardHead title="Report previews from your pipeline">For any hosting: your own servers, Kubernetes, AWS, a shared QA box.</CardHead>
         <Segmented label="CI system" value={tab} onChange={setTab}
-          options={[{ value: 'bitbucket', label: 'Bitbucket Pipelines' }, { value: 'other', label: 'Any other CI' }]} />
+          options={[{ value: 'bitbucket', label: 'Bitbucket Pipelines' }, { value: 'github', label: 'GitHub Actions' }, { value: 'other', label: 'Any other CI' }]} />
       </div>
       <ol className="m-0 flex list-none flex-col p-0">
         {steps.map((s, i) => (
@@ -262,19 +279,19 @@ function PipelineStep({ data, busy, act, newKey, onHideKey }) {
                   <span className="inline-flex h-6 items-center gap-1 rounded-[7px] border border-line pl-2 font-mono text-xs text-fg">
                     TESTNINJA_KEY<CopyButton text="TESTNINJA_KEY" iconOnly variant="subtle" className="size-6 [&_svg]:size-3" label="Copy the variable name" />
                   </span>
-                  {tab === 'bitbucket' ? 'in Workspace settings, then Workspace variables.' : 'in your CI’s secret settings.'}
+                  {{ bitbucket: 'in Workspace settings, then Workspace variables.', github: 'in the repository’s or organization’s Settings, then Secrets and variables, Actions.' }[tab] || 'in your CI’s secret settings.'}
                 </div>
               )}
               {i === 2 && (
                 <div className="flex flex-col gap-2.5">
                   <p className="m-0 text-[13px] leading-5 text-muted">
-                    {tab === 'bitbucket'
-                      ? 'Change the address to wherever your deploy put this commit. BITBUCKET_PR_ID is set in pull-request pipelines. The step never fails your build.'
-                      : 'Send it after every deploy, shared servers included, so TestNinja never tests a commit at an address that has moved on.'}
+                    {{ bitbucket: 'Change the address to wherever your deploy put this commit. BITBUCKET_PR_ID is set in pull-request pipelines. The step never fails your build.',
+                      github: 'Add it to the job that deploys, after the deploy, and change the address to where it put this commit. A deploy job that declares an environment with a url already creates a GitHub deployment, which TestNinja reads without this step.' }[tab]
+                      || 'Send it after every deploy, shared servers included, so TestNinja never tests a commit at an address that has moved on.'}
                   </p>
                   <div className="overflow-hidden rounded-xl bg-code">
                     <div className="flex items-center justify-between border-b border-white/10 py-2 pl-3.5 pr-2">
-                      <span className="flex items-center gap-2 font-mono text-xs text-[#a3a2a1]"><FileCode2 className="size-3.5" aria-hidden="true" />{tab === 'bitbucket' ? 'bitbucket-pipelines.yml' : 'deploy step'}</span>
+                      <span className="flex items-center gap-2 font-mono text-xs text-[#a3a2a1]"><FileCode2 className="size-3.5" aria-hidden="true" />{{ bitbucket: 'bitbucket-pipelines.yml', github: '.github/workflows/deploy.yml' }[tab] || 'deploy step'}</span>
                       <CopyButton text={code} className="h-7 border-white/15 bg-transparent text-white hover:bg-white/10" />
                     </div>
                     <pre className="m-0 overflow-x-auto px-4 py-3.5 font-mono [font-variant-ligatures:none] text-[12.5px] leading-5 text-[#e4e2e1]"><code><Code text={code} /></code></pre>
@@ -360,23 +377,17 @@ function Rules({ data, busy, act }) {
 
 // ---------------------------------------------------------------- trusted addresses and access
 
-function Trusted({ data, busy, act, draft, setDraft }) {
+function Trusted({ data, busy, act }) {
   const [text, setText] = useState('');
   const add = async (e) => {
     e.preventDefault();
     const value = text.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     if (value && await act(() => saveAddresses([...new Set([...data.addresses, value])]))) setText('');
   };
-  const set = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
-  const valid = draft && draft.addresses.trim() && draft.secret.trim() && (draft.kind === 'vercel' || draft.name.trim());
-  const saveDraft = async (e) => {
-    e.preventDefault();
-    if (valid && await act(() => saveAccess({ addresses: draft.addresses.trim(), kind: draft.kind, name: draft.name.trim() || null, secret: draft.secret }))) setDraft(null);
-  };
 
   return (
     <Card className="flex flex-col gap-3.5 rounded-[18px] p-5">
-      <CardHead title="Trusted addresses and access">Test passwords are typed only on these hosts and on each account’s sign-in page.</CardHead>
+      <CardHead title="Trusted addresses">Test passwords are typed only on these hosts and on each account’s sign-in page.</CardHead>
       <form onSubmit={add} className="flex flex-wrap items-center gap-2 rounded-xl border border-line-strong p-1.5 focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-ring">
         {data.addresses.map((a) => (
           <span key={a} className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line pl-2 font-mono text-xs">
@@ -389,12 +400,30 @@ function Trusted({ data, busy, act, draft, setDraft }) {
           className="h-7 min-w-[140px] flex-1 border-0 bg-transparent px-1.5 font-mono text-[13px] text-fg outline-none placeholder:text-faint" />
       </form>
       <p className="m-0 text-xs leading-[18px] text-muted">Press Enter to add. On shared hosts, include your project’s part of the name, such as <span className="font-mono">my-app-*.vercel.app</span>: anyone can publish on vercel.app.</p>
+    </Card>
+  );
+}
 
-      <div className="flex items-center justify-between gap-2 border-t border-line pt-3.5">
-        <span className="text-[13px] font-semibold">Access secrets</span>
-        {!draft && <Button size="sm" onClick={() => setDraft({ kind: 'vercel', addresses: '', name: '', secret: '' })}><Plus aria-hidden="true" />Add access</Button>}
-      </div>
-      {data.access.map((a) => (
+// ---------------------------------------------------------------- preview access
+
+// Secrets that get a browser past a preview's protection, each sent only to its own addresses.
+function Access({ data, busy, act, draft, setDraft }) {
+  const set = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
+  const valid = draft && draft.addresses.trim() && draft.secret.trim() && (draft.kind === 'vercel' || draft.name.trim());
+  const saveDraft = async (e) => {
+    e.preventDefault();
+    if (valid && await act(() => saveAccess({ addresses: draft.addresses.trim(), kind: draft.kind, name: draft.name.trim() || null, secret: draft.secret }))) setDraft(null);
+  };
+
+  return (
+    <Card className="flex flex-col gap-3.5 rounded-[18px] p-5">
+      <CardHead title="Preview access"
+        action={!draft && <Button size="sm" onClick={() => setDraft({ kind: 'vercel', addresses: '', name: '', secret: '' })}><Plus aria-hidden="true" />Add access</Button>}>
+        For previews behind a login of their own: Vercel’s, a password or a service token. Each secret is sent only to its addresses.
+      </CardHead>
+      {data.access.length > 0 && (
+        <div className="grid gap-2.5 @3xl:grid-cols-2">
+          {data.access.map((a) => (
         <div key={a.id} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2.5">
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-[9px]', a.kind === 'vercel' ? 'bg-[#17181a]' : 'border border-line text-muted')}>
             {a.kind === 'vercel' ? <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="#fff" /></svg> : <KeyRound className="size-4" aria-hidden="true" />}
@@ -407,8 +436,10 @@ function Trusted({ data, busy, act, draft, setDraft }) {
             <Button variant="subtle" size="icon-sm" className="size-7" aria-label={`Delete ${KIND[a.kind]} for ${a.addresses}`} disabled={busy} onClick={() => act(() => deleteAccess(a.id))}><Trash2 /></Button>
           </Tooltip>
         </div>
-      ))}
-      {!data.access.length && !draft && <p className="m-0 text-[13px] text-muted">None. Add one if previews sit behind Vercel’s login, a password or a service token.</p>}
+          ))}
+        </div>
+      )}
+      {!data.access.length && !draft && <p className="m-0 text-[13px] text-muted">None yet. Most previews don’t need one.</p>}
       {draft && (
         <form onSubmit={saveDraft} className="flex flex-col gap-3.5 rounded-xl border border-line p-4">
           <div className="grid gap-3.5 @2xl:grid-cols-2">

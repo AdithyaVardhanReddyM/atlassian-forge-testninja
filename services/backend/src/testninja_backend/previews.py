@@ -4,6 +4,8 @@ browser gets past the preview's protection.
 Every way TestNinja learns a preview ends up as a Candidate for one commit:
 
   pipeline      the TestNinja step in the team's pipeline reported it (POST /report/deployment)
+  deployment    a GitHub deployment record on the commit: Vercel, Netlify, Render and others
+                write one, and so does a workflow job with an environment and a url
   vercel        Vercel's API, when its Bitbucket build status links to the dashboard
   build_status  a link on a known host (vercel.app, netlify.app...) or on the team's own
                 addresses, in a successful build status on the commit
@@ -65,8 +67,8 @@ DASHBOARD_HOSTS = re.compile(
     r"buildkite\.com|vercel\.com|netlify\.com|render\.com|railway\.app|fly\.io|"
     r"cloudflare\.com|amazon\.com|aws\.amazon\.com|google\.com|azure\.com|"
     r"dev\.azure\.com|atlassian\.net|codemagic\.io|bitrise\.io|expo\.dev)$", re.IGNORECASE)
-SOURCE_RANK = {"pipeline": 0, "vercel": 1, "build_status": 2, "address_rule": 3,
-               "comment": 4, "description": 5}
+SOURCE_RANK = {"pipeline": 0, "deployment": 1, "vercel": 2, "build_status": 3,
+               "address_rule": 4, "comment": 5, "description": 6}
 URL = re.compile(r"https?://[^\s<>()\[\]\"'`|]+")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 TEMPLATE_KEYS = {"pr", "branch", "commit", "short", "repo"}
@@ -529,7 +531,8 @@ async def remember(conn, *, jira: str, host: str, repo_uuid: str | None,
 async def discover(conn, *, jira: str | None, host: str, repo_uuid: str | None,
                    repo_full_name: str | None, commit: str, pr_number: int | None,
                    branch: str | None, statuses: list[dict], comments: list[str] | None = None,
-                   description: str | None = None, check_versions: bool = True) -> Discovery:
+                   description: str | None = None, check_versions: bool = True,
+                   deployments: list[dict] | None = None) -> Discovery:
     """Where this commit is running, from every source, best first; or why there is none."""
     found = Discovery()
     patterns = await app_addresses(conn, jira)
@@ -548,11 +551,32 @@ async def discover(conn, *, jira: str | None, host: str, repo_uuid: str | None,
     reported_building = [r["source_detail"] or "The deploy step" for r in rep
                          if r["state"] == "building"]
 
-    # 2. Build statuses on the commit: links on known hosts or the team's own addresses.
+    # 2. GitHub deployment records: where Vercel, Netlify, Render or the team's own workflow
+    # deployed this commit. Only people and apps that can write to the repository create them.
+    # "inactive" counts too: GitHub marks a deployment inactive when another one succeeds in the
+    # same environment, and Vercel puts every branch in one "Preview" environment, so the
+    # commit's own deployment goes inactive as soon as any other branch deploys.
+    newest: set[str] = set()
+    for d in deployments or []:              # newest first: one per environment
+        name = d.get("environment") or "A deployment"
+        if name in newest:
+            continue
+        newest.add(name)
+        url = clean_url(d.get("url") or "")
+        if d.get("state") in ("success", "inactive") and url \
+                and not is_dashboard(host_of(url)) and not vercel.deployment_ref(url):
+            by = d.get("by")
+            candidates.append(Candidate(url, "deployment", f"{by} ({name})" if by else name))
+        elif d.get("state") in ("pending", "queued", "in_progress"):
+            reported_building.append(name)
+        elif d.get("state") in ("failure", "error"):
+            reported_failed.append(name)
+
+    # 3. Build statuses on the commit: links on known hosts or the team's own addresses.
     sts = read_statuses(statuses, patterns)
     candidates += sts["candidates"]
 
-    # 3. Vercel on Bitbucket links its dashboard: ask Vercel for the deployment's address.
+    # 4. Vercel on Bitbucket links its dashboard: ask Vercel for the deployment's address.
     waiting_on = None
     if not candidates and jira:
         url, problem = await vercel.find_preview(conn, jira, statuses)
@@ -563,7 +587,7 @@ async def discover(conn, *, jira: str | None, host: str, repo_uuid: str | None,
         elif vercel.builds(statuses) and not sts["building"]:
             waiting_on = f"Waiting for Vercel to finish deploying commit `{commit[:7]}`."
 
-    # 4. Address rules, once the commit's builds are done (and its version page shows it).
+    # 5. Address rules, once the commit's builds are done (and its version page shows it).
     if not candidates and not found.blocked and not waiting_on:
         for rule in await address_rules(conn, jira):
             if not _repo_matches(rule["repository"], repo_full_name):
@@ -592,7 +616,7 @@ async def discover(conn, *, jira: str | None, host: str, repo_uuid: str | None,
                                         confirmed=bool(statuses or rep)))
             break
 
-    # 5. Links in comments and the description, only when nothing else reports a preview.
+    # 6. Links in comments and the description, only when nothing else reports a preview.
     # Not when Vercel builds the commit: its comment links the branch's address, which moves
     # to each new build, so an older build could be tested as this commit.
     unknown_comment_links: list[str] = []
@@ -669,24 +693,30 @@ async def _tenant_for_key(conn, authorization: str) -> str:
 
 
 async def _check_repository(conn, jira: str, body: DeploymentReport) -> None:
-    """The repository must be in a Bitbucket workspace connected to this Jira site."""
-    if body.host != "bitbucket":
-        return
-    workspace = body.repository.split("/")[0].lower()
-    ok = await (await conn.execute(
-        """select 1 from installations where product = 'bitbucket'
-             and linked_jira_installation = %s
-             and (lower(workspace_slug) = %s or workspace_uuid = %s) limit 1""",
-        (jira, workspace, body.workspaceUuid or ""))).fetchone()
+    """The repository must belong to a Bitbucket workspace or GitHub account connected to this
+    Jira site (or already have pull requests here)."""
+    owner = body.repository.split("/")[0].lower()
+    if body.host == "github":
+        ok = await (await conn.execute(
+            """select 1 from github_installations where linked_jira_installation = %s
+                 and lower(account_login) = %s and removed_at is null limit 1""",
+            (jira, owner))).fetchone()
+    else:
+        ok = await (await conn.execute(
+            """select 1 from installations where product = 'bitbucket'
+                 and linked_jira_installation = %s
+                 and (lower(workspace_slug) = %s or workspace_uuid = %s) limit 1""",
+            (jira, owner, body.workspaceUuid or ""))).fetchone()
     if not ok:
         ok = await (await conn.execute(
             """select 1 from pull_requests where jira_installation = %s
                  and (repo_uuid = %s or lower(repo_full_name) = %s) limit 1""",
             (jira, body.repositoryUuid or "", body.repository.lower()))).fetchone()
     if not ok:
-        raise HTTPException(400, {"error": f"{body.repository} is not in a Bitbucket workspace "
-                                           "connected to this TestNinja site. Connect the "
-                                           "workspace in TestNinja settings first."})
+        where = ("a GitHub account" if body.host == "github" else "a Bitbucket workspace")
+        raise HTTPException(400, {"error": f"{body.repository} is not in {where} connected to "
+                                           "this TestNinja site. Connect it in TestNinja "
+                                           "settings first."})
 
 
 @router.post("/report/deployment")
@@ -949,7 +979,7 @@ async def key_create(ctx: Annotated[ForgeContext, Depends(forge_context)]) -> di
 async def previews_check(ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
     """"Check my setup": for the most recent open pull requests, where TestNinja would test
     each one and whether the browser can get in. Changes nothing."""
-    from .pullrequests import bitbucket_for
+    from .pullrequests import host_for
     out = []
     async with db.pool.connection() as conn:
         cur = await conn.execute(
@@ -962,19 +992,18 @@ async def previews_check(ctx: Annotated[ForgeContext, Depends(forge_context)]) -
                     "commit": pr["head_commit"], "preview": None, "source": None, "note": None,
                     "reachable": None, "problem": None}
             try:
-                bb = await bitbucket_for(conn, pr["host_installation"], pr["workspace_uuid"])
-                statuses = await bb.statuses(pr["repo_uuid"], pr["head_commit"])
-                comments = [((c.get("content") or {}).get("raw") or "")
-                            for c in await bb.comments(pr["repo_uuid"], pr["pr_number"])
-                            if str(c.get("id")) != (pr["comment_id"] or "")]
+                host = await host_for(conn, pr)
                 found = await discover(
                     conn, jira=ctx.installation_id, host=pr["host"], repo_uuid=pr["repo_uuid"],
                     repo_full_name=pr["repo_full_name"], commit=pr["head_commit"],
-                    pr_number=pr["pr_number"], branch=pr["source_branch"], statuses=statuses,
-                    comments=comments)
+                    pr_number=pr["pr_number"], branch=pr["source_branch"],
+                    statuses=await host.statuses(pr, pr["head_commit"]),
+                    deployments=await host.deployments(pr, pr["head_commit"]),
+                    comments=await host.comment_texts(pr))
             except Exception as err:  # noqa: BLE001  (one pull request must not hide the rest)
                 log.warning("setup check failed for %s: %s", pr["id"], err)
-                item["note"] = "TestNinja could not read this pull request from Bitbucket."
+                item["note"] = ("TestNinja could not read this pull request from "
+                                f"{'GitHub' if pr['host'] == 'github' else 'Bitbucket'}.")
                 out.append(item)
                 continue
             item["note"] = found.blocked or found.note
