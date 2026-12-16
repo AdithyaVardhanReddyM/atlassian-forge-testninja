@@ -158,6 +158,18 @@ async def context(conn, pr: dict, st: dict) -> dict:
     run = st.get("current")
     if run:
         ctx["run_id"] = str(run["id"])
+        if ctx["media"]:
+            from .live import live_url
+            ctx["live"] = live_url(str(run["id"]))
+        impact_row = await (await conn.execute(
+            """select m.id, m.graph from runs r join impact_maps m on m.id = r.impact_id
+               where r.id = %s""", (run["id"],))).fetchone()
+        if impact_row:
+            from .impact import image_url
+            g = impact_row[1] or {}
+            ctx["impact"] = {"image": image_url(str(impact_row[0])), "summary": g.get("summary"),
+                             "areas": g.get("areas") or [], "picked": g.get("pickedSuite") or 0,
+                             "files": g.get("files") or 0}
         ctx["screens"] = run.get("screens") or [run.get("viewport") or "desktop"]
         cur = await conn.execute(
             """select position, expected, observed, started_at_s, judged_at_s,
@@ -249,6 +261,8 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
                                                   else "-sized screen"))
     if facts:
         out += [" · ".join(facts), ""]
+    if run and run["state"] in ("queued", "running") and ctx.get("live"):
+        out += [f"🔴 [Watch TestNinja test it live]({ctx['live']})", ""]
     if run and run.get("trigger") == "comment":
         from .screens import describe
         screen = describe(run_screens)
@@ -272,6 +286,18 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
             out.append(f"| {ICON.get(r['status'], '')} | {cell(check_name(r, run_screens))} | "
                        f"{result_label(r, run, branch)} |")
         out.append("")
+
+    # What the change reaches, and the suite tests picked for it.
+    imp = ctx.get("impact")
+    if imp:
+        areas = ", ".join(cell(a) for a in imp["areas"][:5])
+        picked = (f" {_n(imp['picked'], 'suite test')} picked for it." if imp["picked"]
+                  else " No suite test reaches it.")
+        line = (f"🎯 **Blast radius:** {cell(imp['summary']) if imp.get('summary') else ''}"
+                f"{' Areas: ' + areas + '.' if areas else ''}{picked}")
+        out += [line, ""]
+        if ctx.get("media"):
+            out += [f"![Blast radius]({imp['image']})", ""]
 
     # A section per failed or unverified criterion.
     if finished:
@@ -407,12 +433,16 @@ def callout(pr: dict, st: dict, ctx: dict, link: str, branch: str,
 
 
 def check_name(r: dict, run_screens: list[str]) -> str:
-    """The criterion, with its screen when the run covered several or a non-desktop one."""
+    """The criterion, with its screen when the run covered several or a non-desktop one. A
+    suite test picked by the blast radius shows its title and says it is from a suite."""
     from .screens import label
+    name = (r.get("criterion") or "").split("\n")[0]
+    if r.get("test_id"):
+        name = f"{name} (suite test)"
     screen = r.get("screen")
     if screen and (len(run_screens) > 1 or screen != "desktop"):
-        return f"{r['criterion']} ({label(screen)})"
-    return r["criterion"]
+        return f"{name} ({label(screen)})"
+    return name
 
 
 def base_running(st: dict) -> bool:

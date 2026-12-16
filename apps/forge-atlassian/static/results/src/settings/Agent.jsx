@@ -7,20 +7,14 @@
 //   Claude Code, Cursor or VS Code. The agent can then test a work item, wait, read the failures,
 //   fix and test again.
 import React, { useEffect, useState } from 'react';
-import { AtSign, Bot, FileCode2, KeyRound, Monitor, Plus, Smartphone, Tablet, Trash2, UserCheck, Workflow, X } from 'lucide-react';
+import { AtSign, Bot, FileCode2, KeyRound, Plus, Trash2, UserCheck, Workflow, X } from 'lucide-react';
 import { createAgentKey, getAgentSettings, revokeAgentKey, saveAgentSettings } from '../api.js';
 import { ago, cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Card, Input, MultiSegmented, Segmented } from '@/components/ui/controls';
+import { Card, Input, Segmented } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { CopyButton, Message, Skeleton } from '@/components/kit';
-import { CardHead, InlineConfirm, SectionHead } from './parts.jsx';
-
-const SCREENS = [
-  { value: 'desktop', label: 'Desktop', title: '1440 × 900', icon: <Monitor aria-hidden="true" /> },
-  { value: 'tablet', label: 'Tablet', title: 'iPad size, 820 × 1180', icon: <Tablet aria-hidden="true" /> },
-  { value: 'phone', label: 'Phone', title: 'iPhone size, 393 × 852', icon: <Smartphone aria-hidden="true" /> },
-];
+import { CardHead, InlineConfirm, ScreenPicker, SectionHead } from './parts.jsx';
 
 export default function Agent() {
   const [data, setData] = useState(null);
@@ -116,9 +110,9 @@ function InJira({ data, busy, act }) {
         </div>
         <div className="flex flex-col gap-2">
           <span className="text-[13px] font-semibold">Screens for these runs</span>
-          <MultiSegmented label="Screens for runs the agent starts" value={screens} onChange={setScreens} className="self-start" options={SCREENS} />
+          <ScreenPicker value={screens} onChange={setScreens} required />
           <p className="m-0 text-xs leading-[18px] text-muted">
-            {screens.length > 1 ? 'Each criterion is checked on every screen, one after another, in one recording.' : 'A comment can still ask for another screen, as in “re-test on a phone”.'}
+            {screens.length > 1 ? 'Each criterion is checked on every screen. Other browsers run at the same time as Chrome, each with its own recording.' : 'A comment can still ask for another screen or browser, as in “re-test on a phone” or “check it in Firefox”.'}
           </p>
         </div>
       </div>

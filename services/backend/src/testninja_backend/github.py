@@ -236,6 +236,20 @@ class GitHubHost:
     async def deployments(self, pr: dict, commit: str) -> list[dict]:
         return await self.gh.deployments(pr["repo_full_name"], commit)
 
+    async def changed_files(self, pr: dict) -> list[dict]:
+        """Files the pull request changes (at most 300), with a short piece of each patch."""
+        out: list[dict] = []
+        for page in range(1, 4):
+            files = await self.gh._req("GET", f"/repos/{pr['repo_full_name']}/pulls/"
+                                       f"{pr['pr_number']}/files",
+                                       params={"per_page": 100, "page": page})
+            out += [{"path": f.get("filename"), "added": f.get("additions") or 0,
+                     "removed": f.get("deletions") or 0, "status": f.get("status"),
+                     "patch": (f.get("patch") or "")[:1200]} for f in files or []]
+            if len(files or []) < 100:
+                break
+        return out
+
     async def comment_texts(self, pr: dict) -> list[str]:
         return [c.get("body") or "" for c in await self.gh.comments(pr["repo_full_name"],
                                                                     pr["pr_number"])

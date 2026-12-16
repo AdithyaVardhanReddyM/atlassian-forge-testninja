@@ -39,11 +39,14 @@ from .feedback import router as feedback_router
 from .presets import router as presets_router
 from .rules import router as rules_router
 from .sharing import router as sharing_router
+from .impact import router as impact_router
+from .live import router as live_router
+from .suites import router as suites_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 
 @asynccontextmanager
@@ -77,6 +80,9 @@ app.include_router(dashboards_router)
 app.include_router(rules_router)
 app.include_router(confluence_router)
 app.include_router(builds_router)
+app.include_router(live_router)
+app.include_router(suites_router)
+app.include_router(impact_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

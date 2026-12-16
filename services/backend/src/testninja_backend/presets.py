@@ -94,8 +94,9 @@ class SavePreset(BaseModel):
     colorScheme: Literal["dark", "light"] | None = None
     locale: str | None = Field(default=None, max_length=10)
     testAccountId: str | None = None
-    screens: list[Literal["desktop", "tablet", "phone"]] = Field(default_factory=list,
-                                                                  max_length=3)
+    screens: list[Literal["desktop", "tablet", "phone", "firefox", "edge", "safari"]] = Field(
+        default_factory=list,
+                                                                  max_length=6)
     steering: str | None = Field(default=None, max_length=1000)
 
 

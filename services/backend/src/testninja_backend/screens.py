@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import re
 
-ORDER = ("desktop", "tablet", "phone", "android", "ios")
-WEB = ("desktop", "tablet", "phone")
+ORDER = ("desktop", "tablet", "phone", "firefox", "edge", "safari", "android", "ios")
+# The preview in a browser: Chrome at three sizes, desktop Firefox and Edge, and Safari on a
+# cloud iPhone.
+WEB = ("desktop", "tablet", "phone", "firefox", "edge", "safari")
+BROWSERS = ("firefox", "edge", "safari")
 APPS = ("android", "ios")          # the app build on a cloud device, not a browser
 _WORDS = {
     "phone": re.compile(r"\b(phones?|mobiles?|iphones?|android phones?|small screens?)\b"),
@@ -17,6 +20,12 @@ _WORDS = {
     "desktop": re.compile(r"\b(desktops?|laptops?|large screens?|wide screens?)\b"),
 }
 _EVERY = re.compile(r"\b(all|every|each)\s+(screen|device)s?(\s+sizes?)?\b")
+_BROWSER_WORDS = {
+    "firefox": re.compile(r"\bfire\s?fox\b"),
+    "edge": re.compile(r"\b(ms |microsoft )?edge\b"),
+    "safari": re.compile(r"\bsafari\b"),
+}
+_ALL_BROWSERS = re.compile(r"\b(cross[- ]browser|(all|every|each|other) browsers?)\b")
 
 
 def normalise(screens: list[str] | tuple[str, ...] | None,
@@ -40,7 +49,8 @@ _BOTH_APPS = re.compile(r"\b(both platforms|mobile apps?|the app on (both|each)|
 def strip_words(text: str) -> str:
     """The text without the words that name screens or devices (what is left may be an
     instruction for the tester)."""
-    for rx in (*_WORDS.values(), *_APP_WORDS.values(), _BOTH_APPS, _IPHONE, _EVERY):
+    for rx in (*_WORDS.values(), *_APP_WORDS.values(), *_BROWSER_WORDS.values(), _BOTH_APPS,
+               _IPHONE, _EVERY, _ALL_BROWSERS):
         text = rx.sub(" ", text)
     return text
 
@@ -61,15 +71,21 @@ def from_text(text: str | None, apps: bool = False) -> list[str]:
         low = _APP_WORDS["android"].sub(" ", _APP_WORDS["ios"].sub(" ", low))
         if apps:
             low = _IPHONE.sub(" ", low)
+    browsers = list(BROWSERS) if _ALL_BROWSERS.search(low) else [
+        b for b in BROWSERS if _BROWSER_WORDS[b].search(low)]
+    if browsers and _ALL_BROWSERS.search(low) and "desktop" not in browsers:
+        browsers = ["desktop", *browsers]          # Chrome too, when every browser is asked for
     if _EVERY.search(low):
-        return list(WEB) + found
-    return [s for s in WEB if _WORDS[s].search(low)] + found
+        return normalise(["desktop", "tablet", "phone", *browsers, *found])
+    sizes = [s for s in ("desktop", "tablet", "phone") if _WORDS[s].search(low)]
+    return normalise(sizes + browsers + found) if (sizes or browsers or found) else []
 
 
 def label(screen: str) -> str:
     """How a screen is named on its own: Desktop, Tablet, Phone, Android, iPhone."""
     return {"desktop": "Desktop", "tablet": "Tablet", "phone": "Phone", "android": "Android",
-            "ios": "iPhone"}.get(screen, screen.title())
+            "ios": "iPhone", "firefox": "Firefox", "edge": "Edge",
+            "safari": "Safari on iPhone"}.get(screen, screen.title())
 
 
 def plan(criteria: list[str], screens: list[str]) -> list[tuple[str, str]]:
@@ -83,6 +99,7 @@ def describe(screens: list[str] | None) -> str:
     if screens == ["desktop"]:
         return ""
     names = [{"desktop": "desktop", "tablet": "a tablet", "phone": "a phone",
-              "android": "Android", "ios": "iPhone"}[s] for s in screens]
+              "android": "Android", "ios": "iPhone", "firefox": "Firefox", "edge": "Edge",
+              "safari": "Safari on iPhone"}[s] for s in screens]
     return " on " + (names[0] if len(names) == 1
                      else ", ".join(names[:-1]) + " and " + names[-1])

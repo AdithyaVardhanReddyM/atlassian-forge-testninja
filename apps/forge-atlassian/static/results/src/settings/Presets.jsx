@@ -5,13 +5,12 @@ import React, { useEffect, useState } from 'react';
 import { Languages, Moon, Palette, Pencil, Plus, Trash2, User } from 'lucide-react';
 import { deletePreset, listAccounts, listPresets, savePreset } from '../api.js';
 import { Button } from '@/components/ui/button';
-import { Card, Field, Input, MultiSegmented, Segmented, Textarea } from '@/components/ui/controls';
+import { Card, Field, Input, Segmented, Textarea } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { Message, Skeleton } from '@/components/kit';
-import { CardHead, InlineConfirm, SectionHead } from './parts.jsx';
+import { CardHead, InlineConfirm, ScreenPicker, SectionHead, screenLabel } from './parts.jsx';
 
 const BLANK = { name: '', colorScheme: null, locale: null, testAccountId: null, screens: [], steering: '' };
-const SCREENS = [{ value: 'desktop', label: 'Desktop' }, { value: 'tablet', label: 'Tablet' }, { value: 'phone', label: 'Phone' }];
 
 export default function Presets() {
   const [data, setData] = useState(null);
@@ -72,7 +71,7 @@ export default function Presets() {
                   {p.colorScheme && <li className="inline-flex items-center gap-1.5"><Moon className="size-3.5 text-muted" aria-hidden="true" />{p.colorScheme === 'dark' ? 'Dark mode' : 'Light mode'}</li>}
                   {p.locale && <li className="inline-flex items-center gap-1.5"><Languages className="size-3.5 text-muted" aria-hidden="true" />{langName(p.locale)}</li>}
                   {p.testAccountId && <li className="inline-flex items-center gap-1.5"><User className="size-3.5 text-muted" aria-hidden="true" />Signs in as {accountName(p.testAccountId) || 'a saved account'}</li>}
-                  {p.screens.length > 0 && <li>{p.screens.map((s) => s[0].toUpperCase() + s.slice(1)).join(', ')}</li>}
+                  {p.screens.length > 0 && <li>{p.screens.map(screenLabel).join(', ')}</li>}
                 </ul>
                 {p.steering && <p className="m-0 text-[13px] text-muted">{p.steering}</p>}
                 {confirm === p.id && <InlineConfirm busy={busy} onConfirm={() => remove(p.id)} onCancel={() => setConfirm(null)}>Delete the preset {p.name}?</InlineConfirm>}
@@ -105,8 +104,8 @@ function PresetForm({ initial, accounts, languages, busy, onSave, onCancel }) {
           <Select value={p.testAccountId || 'none'} onValueChange={(v) => set('testAccountId')(v === 'none' ? null : v)} aria-label="Sign in as"
             options={[{ value: 'none', label: 'The run’s usual account' }, ...accounts.map((a) => ({ value: a.id, label: a.label, hint: a.username }))]} />
         </Field>
-        <Field label="Screens" optional hint="Leave all off to keep the run’s screens.">
-          <MultiSegmented value={p.screens} onChange={set('screens')} label="Screens" options={SCREENS} className="self-start" />
+        <Field label="Screens and browsers" wide optional hint="Leave all off to keep the run’s screens.">
+          <ScreenPicker value={p.screens} onChange={set('screens')} />
         </Field>
         <Field label="Instructions for the tester" optional>
           <Textarea rows={2} value={p.steering} onChange={set('steering')} placeholder="For example: check that prices show in euros" />

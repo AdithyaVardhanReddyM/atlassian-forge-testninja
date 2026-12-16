@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 
 from google.adk.agents import LlmAgent
 
-from .agent import Checklist, build_model, guidance_parts, reporting_tools
+from .agent import Checklist, build_model, fixed, guidance_parts, reporting_tools
 from .devices import Device, DeviceSandbox
 from .sandbox import SandboxCommandError
 
@@ -72,6 +73,19 @@ How to work:
 - If you notice something relevant that you deliberately did not exercise (a purchase, a
   destructive account action, a real payment), call `note_not_tested` once for it.
 - Be efficient: no more than about ten device actions per criterion.
+- People watch the run live. When you start a criterion, and when you notice something that
+  matters, say so in one short plain sentence. Don't narrate every tap.
+
+APIs and data behind the screen:
+- For a criterion about an API, or to confirm what the app stored or sent (that an order was
+  saved, a total), call the API with `api_request` and judge it with `check_response`: status,
+  headers and values in the JSON body. Checks are evaluated exactly and shown to reviewers.
+- Keep values between steps with `save_value` (from a response) or `remember_value` (from the
+  screen), then use {{name}} in later API calls, checks and typed text.
+- A criterion with a failed check cannot be recorded as passed: record it as failed and quote
+  the check, or re-check if the check itself was wrong.
+- Never put tokens or passwords in requests yourself: saved access headers are added
+  automatically, and {{password}} stands for the test account password.
 - When every criterion has a result, reply with a one-line summary and stop.
 """
 
@@ -81,6 +95,12 @@ class DeviceRunState(Checklist):
     sandbox: DeviceSandbox | None = None
     device: Device | None = None
     password: str | None = None
+    # API testing, as for the browser tester (agent.RunState): where calls may go, the
+    # addresses the password may be sent to, saved access headers, values never to show.
+    api_hosts: list[str] | None = None
+    password_hosts: list[str] | None = None
+    access_for: Callable[[str], Awaitable[dict]] | None = None
+    secrets: list[str] = field(default_factory=list)
 
 
 def _target(target: str) -> str:
@@ -139,6 +159,22 @@ async def see(png: bytes, question: str) -> str:
         return f"ERROR: could not look at the screen ({type(err).__name__})."
 
 
+def device_words(cmd: list[str]) -> str | None:
+    """A phone command in words for the live step log; None for reading the screen."""
+    if not cmd or cmd[0] in ("snapshot", "screenshot", "get", "logs", "record", "wait"):
+        return None
+    verb, args = cmd[0], [a for a in cmd[1:] if a != "--settle"]
+    target = (args[0] if args else "").replace('label="', "“").rstrip('"')
+    target = target + "”" if target.startswith("“") else target
+    words = {"press": f"Tap {target}", "fill": f"Type “{args[1][:60]}” into {target}"
+             if len(args) > 1 and args[1] != "***" else f"Type into {target}",
+             "type": f"Type “{(args[0] if args else '')[:60]}”", "keyboard": f"Keyboard {target}",
+             "swipe": f"Swipe {' '.join(args)}", "scroll": f"Scroll {' '.join(args)}",
+             "longpress": f"Long-press {target}", "back": "Go back", "open": f"Open {target}",
+             "alert": f"System alert: {target}", "orientation": f"Rotate to {target}"}
+    return words.get(verb, " ".join([verb, *args])[:100])
+
+
 def _clip(out: str) -> str:
     out = out.strip()
     return out if len(out) <= MAX_OUTPUT else out[:MAX_OUTPUT] + "\n… (cut; call look again)"
@@ -150,12 +186,15 @@ def build_device_agent(state: DeviceRunState) -> LlmAgent:
     async def _run(*args: str, settle: bool = False, timeout: float = 90,
                    log_as: list[str] | None = None) -> str:
         cmd = list(args) + (["--settle"] if settle else [])
-        state.actions.append({"at": state.offset(), "screen": dev.platform,
+        state.actions.append({"at": state.offset(), "screen": dev.slot,
                               "command": log_as or cmd})
         try:
             out = await sbx.ad(dev, *cmd, timeout=timeout, log_as=log_as)
         except SandboxCommandError as err:
             out = f"ERROR: {err.output[-1500:] or err}"
+        words = device_words(log_as or list(args))
+        if words:
+            state.step("action", words, ok=False if out.startswith("ERROR") else None)
         if args and args[0] not in ("snapshot",):
             log.info("<- %s %s: %s", dev.platform, args[0], " ".join(out.split())[:200])
         return _clip(out)
@@ -178,13 +217,20 @@ def build_device_agent(state: DeviceRunState) -> LlmAgent:
         label="Add task", or "x y" screen coordinates."""
         return await _run("press", *await _target_args(target), settle=True)
 
+    def _values(text: str) -> str:
+        """{{name}} -> a value saved earlier in the run (save_value / remember_value)."""
+        from .apitools import VALUE
+        return VALUE.sub(lambda m: str(state.api.values.get(m.group(1), m.group(0))), text or "")
+
     async def type_into(target: str, text: str) -> str:
-        """Clear a text field and type `text` into it. `target` is the field's reference."""
-        return await _run("fill", _target(target), text, settle=True)
+        """Clear a text field and type `text` into it. `target` is the field's reference.
+        {{name}} types a value saved earlier."""
+        return await _run("fill", _target(target), _values(text), settle=True)
 
     async def type_text(text: str) -> str:
-        """Type `text` into the field that already has focus, without clearing it."""
-        return await _run("type", text)
+        """Type `text` into the field that already has focus, without clearing it. {{name}}
+        types a value saved earlier."""
+        return await _run("type", _values(text))
 
     async def press_enter() -> str:
         """Press the keyboard's Enter / Return / Go key (submits a search or a form)."""
@@ -294,7 +340,13 @@ def build_device_agent(state: DeviceRunState) -> LlmAgent:
         return await _run("alert", action if action in ("get", "accept", "dismiss") else "get")
 
     async def open_link(url: str) -> str:
-        """Open a deep link or universal link in the app under test, e.g. myapp://orders/42."""
+        """Open a deep link or universal link in the app under test, e.g. myapp://orders/42.
+        When testing a website in Safari, open a page of that site."""
+        if dev.web_url:
+            from urllib.parse import urlparse
+            if urlparse(url).hostname != urlparse(dev.web_url).hostname:
+                return "ERROR: stay on the website under test; follow links by tapping them."
+            return await _run("open", url, timeout=120)
         if dev.app_id:
             return await _run("open", dev.app_id, url, timeout=120)
         return await _run("open", url, timeout=120)
@@ -306,6 +358,8 @@ def build_device_agent(state: DeviceRunState) -> LlmAgent:
     async def restart_app() -> str:
         """Close and reopen the app under test (after a crash, or to start from a clean
         launch). The app's saved data stays."""
+        if dev.web_url:
+            return await _run("open", dev.web_url, timeout=180)
         if not dev.app_id:
             return "ERROR: this run does not know the app's id."
         return await _run("open", dev.app_id, "--relaunch", timeout=180)
@@ -324,20 +378,33 @@ def build_device_agent(state: DeviceRunState) -> LlmAgent:
         try:
             await sbx.ad(dev, "fill", _target(target), state.password,
                          log_as=["fill", target, "***"])
-            state.actions.append({"at": state.offset(), "screen": dev.platform,
+            state.actions.append({"at": state.offset(), "screen": dev.slot,
                                   "command": ["fill", target, "***"]})
+            state.step("action", "Type the test account's password")
             return "Password typed."
         except SandboxCommandError:
             return "ERROR: could not type into that field; call look and pick the password field."
 
+    from .apitools import api_tools
+
+    async def access_for(url: str) -> dict:
+        return await state.access_for(url) if state.access_for else {}
+
+    async def shell(cmd: str, shown: str) -> str:
+        return await sbx.sh(cmd, timeout=60, check=False, log_as=shown)
+
+    apis = api_tools(state, sandbox=sbx, run_shell=shell, api_hosts=state.api_hosts,
+                     password_hosts=state.password_hosts, access_for=access_for,
+                     secrets=state.secrets)
     return LlmAgent(
         name="testninja_device",
         model=build_model(),
-        instruction=INSTRUCTION.replace("{device}", dev.label),
+        # A function, not text: ADK would read {{name}} in the text as a state variable.
+        instruction=fixed(INSTRUCTION.replace("{device}", dev.label)),
         tools=[look, look_at_screen, tap, tap_what_you_see, type_into, type_text, press_enter,
                hide_keyboard, scroll, swipe,
                long_press, drag, pinch, go_back, system_alert, open_link, rotate, restart_app,
-               wait_for_text, type_password, *reporting_tools(state)],
+               wait_for_text, type_password, *apis, *reporting_tools(state)],
     )
 
 
@@ -345,12 +412,19 @@ def device_task_message(device: Device, app: dict, criteria: list[str], *,
                         steering: str | None = None, out_of_scope: list[str] | None = None,
                         retry_notes: list[str] | None = None, account: dict | None = None,
                         ticket_summary: str | None = None, ticket_context: str | None = None,
-                        guidance: dict | None = None) -> str:
+                        guidance: dict | None = None, api_hosts: list[str] | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
     name = app.get("name") or app.get("appId") or "the app"
     version = f" {app['version']}" if app.get("version") else ""
-    parts = [f"App under test: {name}{version} ({app.get('appId') or 'id unknown'})",
-             f"Device: {device.label}"]
+    if app.get("webUrl"):
+        parts = [f"Website under test: {app['webUrl']}, open in Safari (the real iPhone "
+                 "browser). This run checks that the site works in Safari: the page is the "
+                 "app; Safari's own address bar and toolbar are not under test. Use `open_link` "
+                 "to go to another page of the same site.",
+                 f"Device: {device.label}"]
+    else:
+        parts = [f"App under test: {name}{version} ({app.get('appId') or 'id unknown'})",
+                 f"Device: {device.label}"]
     if ticket_summary or ticket_context:
         parts.append("Ticket: " + (ticket_summary or "")
                      + (f"\nContext from the ticket description:\n{ticket_context}"
@@ -367,6 +441,8 @@ def device_task_message(device: Device, app: dict, criteria: list[str], *,
                      "the sign-in problem.")
         parts.append("\n".join(login))
     parts += guidance_parts(guidance)
+    if api_hosts:
+        parts.append("API calls (api_request) may go to: " + ", ".join(api_hosts[:12]))
     parts.append(f"Acceptance criteria:\n{numbered}")
     if out_of_scope:
         parts.append("Out of scope (do not test):\n" + "\n".join(f"- {o}" for o in out_of_scope))

@@ -23,7 +23,7 @@ export function Field({ label, optional, hint, error, className, children, wide 
   const id = useId();
   const child = React.Children.only(children);
   return (
-    <div className={cn('flex flex-col gap-1.5', wide && 'sm:col-span-2', className)}>
+    <div className={cn('flex flex-col gap-1.5', wide && 'col-span-full', className)}>
       <label htmlFor={id} className="text-[13px] font-medium leading-5 text-fg">
         {label}{optional && <span className="ml-1.5 font-normal text-muted">optional</span>}
       </label>
@@ -47,7 +47,7 @@ export const Switch = React.forwardRef(function Switch({ className, ...props }, 
 // Pill switcher for a few mutually exclusive options (Desktop / Tablet / Phone).
 export function Segmented({ value, onChange, options, label, size = 'md', className }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn('inline-flex gap-0.5 rounded-[10px] bg-muted-bg p-[3px]', className)}>
+    <div role="radiogroup" aria-label={label} className={cn('inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-[10px] bg-muted-bg p-[3px]', className)}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -70,7 +70,7 @@ export function MultiSegmented({ value, onChange, options, label, size = 'md', c
     if (next.length) onChange(options.map((o) => o.value).filter((x) => next.includes(x)));
   };
   return (
-    <div role="group" aria-label={label} className={cn('inline-flex gap-0.5 rounded-[10px] bg-muted-bg p-[3px]', className)}>
+    <div role="group" aria-label={label} className={cn('inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-[10px] bg-muted-bg p-[3px]', className)}>
       {options.map((o) => {
         const on = value.includes(o.value);
         return (

@@ -5,12 +5,14 @@ import React, { useEffect, useState } from 'react';
 import { GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
 import { getDashboard } from '../api.js';
 import { ago } from '@/lib/utils';
-import { Field, Input } from '@/components/ui/controls';
+import { Field, Input, Segmented } from '@/components/ui/controls';
+import Suites from '../suites/Suites.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
 
 export default function Hub() {
+  const [tab, setTab] = useState('overview');
   const [project, setProject] = useState('');
   const [applied, setApplied] = useState('');
   const [data, setData] = useState(null);
@@ -28,16 +30,18 @@ export default function Hub() {
             <NinjaMark size={40} />
             <div className="min-w-[220px] flex-1">
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">TestNinja</h1>
-              <p className="m-0 text-[13px] text-muted">What needs a reviewer, what is failing, and what slipped through</p>
+              <p className="m-0 text-[13px] text-muted">{tab === 'overview' ? 'What needs a reviewer, what is failing, and what slipped through' : 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app'}</p>
             </div>
-            <form className="w-48" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
+            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'suites', label: 'Test suites' }]} />
+            {tab === 'overview' && <form className="w-48" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
               <Field label="Project" optional>
                 <Input value={project} onChange={(e) => setProject(e.target.value)} onBlur={() => setApplied(project.trim().toUpperCase())} placeholder="All projects" />
               </Field>
-            </form>
+            </form>}
           </header>
-          {error && <Message tone="danger" title="TestNinja could not load" onClose={() => setError(null)}>{error}</Message>}
-          {!data ? <div className="grid gap-4 @3xl:grid-cols-2"><Skeleton className="h-40" /><Skeleton className="h-40" /></div> : (
+          {tab === 'suites' && <Suites site={site} />}
+          {tab === 'overview' && error && <Message tone="danger" title="TestNinja could not load" onClose={() => setError(null)}>{error}</Message>}
+          {tab !== 'overview' ? null : !data ? <div className="grid gap-4 @3xl:grid-cols-2"><Skeleton className="h-40" /><Skeleton className="h-40" /></div> : (
             <div className="grid gap-6 @3xl:grid-cols-2">
               <Section icon={<GitPullRequest />} title="Waiting for a reviewer" count={data.awaiting.length}>
                 {data.awaiting.length === 0 && <Empty>Nothing is waiting for a review.</Empty>}

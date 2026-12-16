@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import db, launcher
@@ -87,6 +88,15 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
     out = await present_run(run, results, evidence, with_links)
     out["mainCheck"] = await main_check(conn, run)
+    if any(r.get("testId") for r in out["results"]):
+        from .suites import test_info
+        info = await test_info(conn, [r["testId"] for r in out["results"] if r.get("testId")])
+        for r in out["results"]:
+            if r.get("testId") in info:
+                r.update(info[r["testId"]])
+    if with_links and run.get("impact_id"):
+        from .impact import for_run
+        out["impact"] = await for_run(conn, str(run["impact_id"]))
     if with_links:
         from .feedback import bugs_by_criterion, notes_for
         notes = await notes_for(conn, run_id)
@@ -127,6 +137,8 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "steps": r.get("steps") or [],
             "disputed": bool(r.get("disputed")),
             "standing": bool(r.get("standing_check_id")),
+            "api": r.get("api") or None,
+            "testId": str(r["test_id"]) if r.get("test_id") else None,
         })
     state = run["state"]
     out = {
@@ -151,6 +163,10 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "model": run["model"], "modelCalls": run["model_calls"],
         "costUsd": float(run["cost_usd"] or 0), "browserActions": run["browser_actions"],
         "results": res,
+        "live": bool(run.get("live")) and state in ("queued", "running"),
+        "suiteId": str(run["suite_id"]) if run.get("suite_id") else None,
+        "impactId": str(run["impact_id"]) if run.get("impact_id") else None,
+        "purpose": run.get("purpose"),
     }
     if evidence:
         out["evidence"] = {
@@ -172,8 +188,31 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             if with_links else None,
             "appProblems": evidence.get("app_problems") or [],
             "deviceLabels": evidence.get("device_labels") or None,
+            "browserRecordings": [
+                {**{k: v for k, v in rec.items() if k != "path"},
+                 "url": await launcher.signed_url(rec.get("path")) if with_links else None}
+                for rec in (evidence.get("browser_recordings") or [])],
         }
+        if with_links:
+            out["evidence"].update(evidence_logs(evidence))
     return out
+
+
+def evidence_logs(evidence: dict) -> dict:
+    """The network and console logs as lists for the results view, without bodies and headers
+    (those load one request at a time: /forge/jira/runs/request)."""
+    network = [{"i": i, "at": r.get("at"), "method": r.get("method"),
+                "url": (r.get("url") or "")[:600], "status": r.get("status"),
+                "type": r.get("type"), "mime": r.get("mime"), "ms": r.get("ms"),
+                "size": r.get("size"), "position": r.get("position"),
+                "screen": r.get("screen"), "api": bool(r.get("api")),
+                "error": r.get("error"),
+                "detail": bool(r.get("resBody") or r.get("reqBody") or r.get("reqHeaders"))}
+               for i, r in enumerate(evidence.get("network") or [])]
+    console = [{**{k: v for k, v in m.items() if k != "text"},
+                "text": (m.get("text") or "")[:800]}
+               for m in (evidence.get("console_log") or [])]
+    return {"network": network, "console": console, "vitals": evidence.get("vitals") or []}
 
 
 # ---------------------------------------------------------------- Forge routes
@@ -226,11 +265,12 @@ class StartRunRequest(BaseModel):
     previewUrl: str | None = None
     criteria: list[str] | None = Field(default=None, max_length=MAX_CRITERIA)
     steering: str | None = Field(default=None, max_length=2000)
-    viewport: Literal["desktop", "phone", "tablet", "android", "ios"] = "desktop"
+    viewport: Literal["desktop", "phone", "tablet", "android", "ios", "firefox", "edge",
+                      "safari"] = "desktop"
     # Several screens in one run; overrides viewport when given. android and ios test the app
     # build on a cloud device; the others test the preview in a browser.
-    screens: list[Literal["desktop", "phone", "tablet", "android", "ios"]] | None = Field(
-        default=None, max_length=5)
+    screens: list[Literal["desktop", "phone", "tablet", "android", "ios", "firefox", "edge",
+                          "safari"]] | None = Field(default=None, max_length=8)
     # The build each phone installs: a build id or a download link. Omitted: the pull
     # request's head commit build, else the work item's newest build.
     builds: dict[str, str] | None = None
@@ -299,7 +339,11 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
                order by (preview_url is not null) desc, updated_at desc limit 1""",
             (installation_id, issue_key))
         row = await cur.fetchone()
-    if row and not body.previewUrl:
+    # The panel sends the address it shows; when that is the pull request's own preview, the
+    # run still tests that pull request (its commit, its approval, its blast radius).
+    same = bool(row and body.previewUrl and row[1]
+                and body.previewUrl.strip().rstrip("/") == row[1].strip().rstrip("/"))
+    if row and (not body.previewUrl or same):
         pr_link = {"id": str(row[0]), "host": row[6], "repo": row[2], "number": row[3],
                    "commit": row[4], "preview": row[1], "trusted": row[5], "fork": row[7],
                    "repoUuid": row[8]}
@@ -389,6 +433,17 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         run_devices = {p: {**conf["devices"][p], **((body.devices or {}).get(p) or {})}
                        for p in platforms}
 
+    # A full run on a pull request also runs the suite tests its changes reach (impact.py).
+    picked, impact_id = [], None
+    if pr_link and body.mode == "run" and not numbers \
+            and any(sc in screen_sizes.WEB for sc in planned):
+        from .pullrequests import load_pr, with_impact
+        async with db.pool.connection() as conn:
+            pr_full = await load_pr(conn, pr_link["id"])
+            if pr_full:
+                criteria, picked, impact_id = await with_impact(
+                    conn, pr_full, {**ticket, "criteria": criteria})
+
     async with db.pool.connection() as conn:
         account_id = None
         if body.testAccountId == "none" or (
@@ -414,7 +469,10 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
             app_builds=run_builds or None, devices=run_devices or None,
             # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
             preview_trusted=(pr_link or {}).get("trusted", True) is not False
-            if preview == (pr_link or {}).get("preview") else True)
+            if preview == (pr_link or {}).get("preview") else True, impact_id=impact_id)
+        if picked:
+            from .pullrequests import link_suite_tests
+            await link_suite_tests(conn, run_id, picked)
         return await load_run(conn, str(run_id), installation_id), False
 
 
@@ -447,7 +505,8 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             report_to: dict | None = None, preset: dict | None = None,
                             standing: dict[str, str] | None = None,
                             app_builds: dict | None = None,
-                            devices: dict | None = None) -> str:
+                            devices: dict | None = None, suite_id: str | None = None,
+                            impact_id: str | None = None) -> str:
     """Create a run with one pending result per criterion and screen, then start its runner.
     `screens` tests every criterion on each screen in turn (default: `viewport` alone);
     `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
@@ -473,9 +532,9 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  pull_request, commit_sha, pull_request_id, purpose,
                                  baseline_of, baseline_branch, preview_trusted, screens,
                                  report_to, preset_id, preset_name, color_scheme, locale,
-                                 app_builds, devices)
+                                 app_builds, devices, suite_id, impact_id)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
@@ -486,7 +545,7 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
              (preset or {}).get("id"), (preset or {}).get("name"),
              (preset or {}).get("colorScheme"), (preset or {}).get("locale"),
              json.dumps(app_builds) if app_builds else None,
-             json.dumps(devices) if devices else None))).fetchone())[0]
+             json.dumps(devices) if devices else None, suite_id, impact_id))).fetchone())[0]
         for i, (c, screen) in enumerate(checks, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion, screen,
@@ -595,7 +654,15 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
     context = await guidance.for_run(row[5], row[0]) if row[6] == "test" else None
     async with db.pool.connection() as conn:
         apps = await app_builds.run_apps(conn, row[17]) if row[17] else {}
-    return {"passwordHosts": password_hosts, "runId": run_id, "issueKey": row[0],
+        hosts = await api_hosts(conn, row[5], row[1],
+                                [c for _, c, _ in crit] + [row[2] or "", row[13] or ""])
+        suite = None
+        if row[6] == "explore":
+            from .suites import explore_inputs
+            suite = await explore_inputs(conn, run_id)
+            hosts = list(dict.fromkeys(hosts + (suite or {}).get("hosts", [])))
+    return {"passwordHosts": password_hosts, "apiHosts": hosts, "suite": suite,
+            "runId": run_id, "issueKey": row[0],
             "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
             "colorScheme": row[15], "locale": row[16], "guidance": context,
@@ -623,9 +690,12 @@ async def runner_secret(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
 
 
 @router.get("/runner/runs/{run_id}/access")
-async def runner_access(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+async def runner_access(run_id: Annotated[str, Depends(runner_auth)],
+                        url: str | None = None) -> dict:
     """Headers that get the browser past the preview's protection (a Vercel bypass secret, a
-    password, a service token), for this run's preview address only, while the run is active."""
+    password, a service token), for this run's preview address, while the run is active.
+    With `url`: the headers saved for that address (an API of the team's app), the same rule:
+    a saved entry goes only to the addresses it was saved for."""
     from .previews import access_headers
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
@@ -633,11 +703,31 @@ async def runner_access(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
                where id = %s and state in ('queued', 'running')""", (run_id,))).fetchone()
         if not row:
             raise HTTPException(404, {"error": "run not active"})
-        return {"url": row[1], "headers": await access_headers(conn, row[0], row[1])}
+        target = url if url and url.startswith(("https://", "http://")) else row[1]
+        return {"url": target, "headers": await access_headers(conn, row[0], target or "")}
+
+
+HOST_IN_TEXT = re.compile(r"https?://([a-z0-9.-]+\.[a-z]{2,})", re.I)
+
+
+async def api_hosts(conn, installation_id: str, preview: str | None,
+                    texts: list[str]) -> list[str]:
+    """Addresses the tester may call with api_request: the team's own addresses, the preview,
+    addresses with saved access, and addresses the team wrote in the criteria or the work
+    item (they chose them)."""
+    from .previews import access_rows, app_addresses, host_of
+    out: list[str] = list(await app_addresses(conn, installation_id))
+    for row in await access_rows(conn, installation_id):
+        out += [a for a in (row.get("addresses") or []) if isinstance(a, str)]
+    if host_of(preview):
+        out.append(host_of(preview))
+    for text in texts:
+        out += [h.lower() for h in HOST_IN_TEXT.findall(text or "")]
+    return list(dict.fromkeys(h for h in out if h))[:40]
 
 
 class RunnerEvent(BaseModel):
-    type: Literal["started", "result", "finished", "error"]
+    type: Literal["started", "result", "finished", "error", "steps", "live", "explore"]
     position: int | None = None
     status: str | None = None
     expected: str | None = None
@@ -654,6 +744,15 @@ class RunnerEvent(BaseModel):
     model: str | None = None
     usage: dict | None = None
     evidence: dict | None = None
+    # A criterion's API calls, checks and saved values.
+    api: dict | None = None
+    # Live view: a batch of the step log (live.py). Not `steps`, which a result uses for the
+    # steps to reproduce it.
+    log: list[dict] | None = Field(default=None, max_length=500)
+    screen: str | None = Field(default=None, max_length=40)
+    url: str | None = Field(default=None, max_length=2000)
+    # Exploring for a test suite: one proposal, page or note.
+    item: dict | None = None
 
 
 @router.post("/runner/runs/{run_id}/events")
@@ -666,6 +765,21 @@ async def runner_event(event: RunnerEvent,
             raise HTTPException(404, {"error": "run not found"})
         if state[0] == "cancelled":
             return {"cancelled": True}
+        if event.type == "steps":
+            from .live import save_steps
+            await save_steps(conn, run_id, event.log or [])
+            return {"ok": True}
+        if event.type == "live":
+            if event.url and event.url.startswith("https://") and event.screen:
+                await conn.execute(
+                    """update runs set live = coalesce(live, '{}'::jsonb)
+                                              || jsonb_build_object(%s::text, %s::text)
+                       where id = %s""", (event.screen, event.url, run_id))
+            return {"ok": True}
+        if event.type == "explore":
+            from .suites import on_explore_item
+            await on_explore_item(conn, run_id, event.item or {})
+            return {"ok": True}
         if event.type == "started":
             await conn.execute(
                 """update runs set state = 'running', started_at = now(), model = %s
@@ -676,12 +790,13 @@ async def runner_event(event: RunnerEvent,
                           blocker = %s, attempts = coalesce(%s, attempts + 1),
                           started_at_s = %s, judged_at_s = %s,
                           screenshot_path = coalesce(%s, screenshot_path),
-                          steps = coalesce(%s, steps)
+                          steps = coalesce(%s, steps), api = coalesce(%s, api)
                    where run_id = %s and position = %s
                      and (not %s or status = 'pending')""",
                 (event.status, event.expected, event.observed, event.blocker, event.attempts,
                  event.startedAt, event.judgedAt, event.screenshotPath,
-                 json.dumps(event.steps[:12]) if event.steps else None, run_id, event.position,
+                 json.dumps(event.steps[:12]) if event.steps else None,
+                 json.dumps(event.api) if event.api else None, run_id, event.position,
                  event.onlyIfPending))
         elif event.type in ("finished", "error"):
             u = event.usage or {}
@@ -720,6 +835,14 @@ async def runner_event(event: RunnerEvent,
                         (json.dumps(ev.get("deviceRecordings") or []), ev.get("sideBySidePath"),
                          json.dumps(ev.get("appProblems") or []),
                          json.dumps(ev.get("devices")) if ev.get("devices") else None, run_id))
+                    await conn.execute(
+                        """update run_evidence set network = %s, console_log = %s, vitals = %s,
+                                  browser_recordings = %s
+                           where run_id = %s""",
+                        (json.dumps((ev.get("network") or [])[-1200:]),
+                         json.dumps((ev.get("console") or [])[-400:]),
+                         json.dumps((ev.get("vitals") or [])[-60:]),
+                         json.dumps(ev.get("browserRecordings") or []), run_id))
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s
@@ -740,6 +863,8 @@ async def runner_event(event: RunnerEvent,
                      u.get("modelCalls", 0), u.get("tokensIn", 0), u.get("tokensOut", 0),
                      u.get("costUsd", 0), u.get("browserActions", 0), run_id))
                 await record_login_check(conn, run_id)
+                await conn.execute("update runs set live = null where id = %s", (run_id,))
+                await conn.execute("delete from run_frames where run_id = %s", (run_id,))
     if event.type in ("started", "finished", "error"):
         from . import workitems
         async with db.pool.connection() as conn:
@@ -751,9 +876,27 @@ async def runner_event(event: RunnerEvent,
             from . import devpanel
             devpanel.later(run_id)
     if event.type in ("finished", "error"):
-        from . import followups, reports
+        from . import followups, reports, suites
         from .pullrequests import in_background, on_run_finished
         in_background(on_run_finished(run_id))
         in_background(reports.on_run_finished(run_id))
         in_background(followups.on_run_finished(run_id))
+        in_background(suites.on_run_finished(run_id))
+    return {"ok": True}
+
+
+@router.post("/runner/runs/{run_id}/frame/{screen}")
+async def runner_frame(screen: str, request: Request,
+                       run_id: Annotated[str, Depends(runner_auth)]) -> dict:
+    """The newest picture of a phone's screen while the run goes (the live view)."""
+    data = await request.body()
+    if not data or len(data) > 600_000 or not data.startswith(b"\xff\xd8"):
+        raise HTTPException(400, {"error": "a JPEG under 600 KB"})
+    async with db.pool.connection() as conn:
+        await conn.execute(
+            """insert into run_frames (run_id, screen, jpeg, at)
+               select %s, %s, %s, now() where exists
+                 (select 1 from runs where id = %s and state in ('queued', 'running'))
+               on conflict (run_id, screen) do update set jpeg = excluded.jpeg, at = now()""",
+            (run_id, screen[:40], data, run_id))
     return {"ok": True}

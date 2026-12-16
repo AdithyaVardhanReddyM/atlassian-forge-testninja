@@ -33,8 +33,11 @@ async def main() -> None:
     try:
         for cmd in INSTALL_COMMANDS:
             print((await base.sh(cmd, timeout=900))[-300:])
+        await asyncio.sleep(5)          # let the last writes settle before the snapshot
         image = await base.sandbox.capture_image(name=BROWSER_IMAGE)
-        print(f"[{time.monotonic() - t0:5.1f}s] captured image {image.id} ({image.name})")
+        print(f"[{time.monotonic() - t0:5.1f}s] capture accepted {image.id} ({image.name})")
+        image = await client.v2.images.get(image.id, wait="ready", timeout=1800)
+        print(f"[{time.monotonic() - t0:5.1f}s] image {image.status}: {image.error or ''}")
     finally:
         await base.delete()
 

@@ -236,6 +236,8 @@ Built 16 Dec 2026 (backend 0.9.0). Code: `workitems.py`, `devpanel.py`, `feedbac
 
 ## Phase 6 — Test suites from product docs
 
+Built 16 Dec 2026 (backend 0.11.0) with the QA.tech round below. Code: backend `suites.py`, runner `explore.py`, Custom UI `suites/Suites.jsx` (the Test suites view of the TestNinja page) and `confluence/SuiteFromPage.jsx`. Decisions: suites live in TestNinja's database (`test_suites`, `suite_tests`); tests are plain-language steps with an expected result that the tester follows each run; exploring reads the documents first, then explores for up to 14 minutes; proposals arrive one by one and count only once someone keeps them. A suite run is an ordinary run whose criteria are the tests (`runs.suite_id`, `criterion_results.test_id`), so results, recordings, the live view and logs work unchanged. Each suite has a Confluence page TestNinja rewrites (Summary, Tests, Differences from the documents) and whose Testing notes the tester reads. Suites run on demand, daily, on weekdays or hourly (checked by the five-minute scheduled trigger), and on pull requests their changes reach (the blast radius below). Rovo: chat tools, three `action` modules and a `rovo:skill` (`skills/test-suites`); MCP: `list_suites`, `run_suite`, `get_suite_results`.
+
 Today TestNinja tests one work item's acceptance criteria. This phase lets a team build lasting test suites from what they already have, in the way QA.tech does: give the agent the product's documents and the app, and it proposes the tests. A suite is a named collection of tests for a feature, a user flow or a bug; it can be run on any preview, build or environment, and on every pull request that touches it.
 
 **Creating a suite**
@@ -264,6 +266,19 @@ Today TestNinja tests one work item's acceptance criteria. This phase lets a tea
 - Cost per suite and per run, and limits per site.
 
 **Done when** a product spec page in Confluence and the sample app's address produce a reviewed suite of tests grouped by flow; running it on a pull request's preview gives recorded results per test; a Rovo agent can create and run a suite through TestNinja's actions; and a coding agent can run it over MCP.
+
+## The QA.tech round (16 Dec 2026)
+
+Features the user picked from QA.tech and similar tools, fitted to Jira, Confluence and the code hosts:
+
+- **Watch a run live** (`live.py` in runner and backend, `panel/LiveRun.jsx`): agent-browser streams the page it drives; a relay in the sandbox (`relay.js`) turns that into a view-only feed behind a signed Daytona link. The Jira panel shows the tester's steps in words beside the live screen (a page the backend serves, framed in the panel); `/live/{run}` is the full-screen page, linked from the pull request comment while the run goes, which becomes the recording with clickable steps afterwards. Phones send a screenshot every few seconds. Every run keeps its step log (`run_steps`).
+- **Console, network and vitals** (`capture.py`): a HAR per browser session (Chrome, Edge) reduced in the sandbox, with timings and the bodies of API calls and failures; console messages at every level and page errors read after each criterion; web vitals per page. Secrets are masked before they leave the sandbox. The Evidence section has Console, Network (request detail on demand), Performance and Steps.
+- **API testing** (`apitools.py`): `api_request` from the sandbox to the team's own addresses, with saved access headers and `{{password}}`; `check_response` evaluated in code (a criterion with a failed check cannot pass); values saved and reused between API calls and the app; the page's own requests checked too. Criterion rows show calls, checks and saved values.
+- **Other browsers**: desktop Firefox and Microsoft Edge in their own sandboxes (image `testninja-browser-v2`), and Safari on a cloud iPhone through the phone runner, all at the same time as Chrome. Firefox is recorded from the stream (agent-browser records Chrome only). "On every browser" works in comments, Automation and MCP.
+- **Blast radius** (`impact.py`, `panel/Impact.jsx`): before a pull request run, the changed files, the work item and the suites go to the model, which names the areas reached and picks the suite tests that check them; those tests join the run. The graph is drawn in the panel and as a picture in the pull request comment.
+- **Doc-driven suites**: phase 6 above.
+- **Closing the gaps (17 Dec 2026):** the browsers are offered everywhere a run's screens are chosen (MCP `screens`, Rovo chat, agent settings, presets); the phone tester has the same API tools as the browser tester; Jira Automation has "Run a TestNinja test suite" and "Get TestNinja test suite result" (`/forge/automation/suite-run`, `/forge/automation/suite-result`), so a rule can run a suite nightly or on a release and branch on its result.
+- **UI pass (17 Dec 2026):** every view checked at the issue-panel width (760 px), the narrow issue sidebar (380 px), the full page and dark mode. Brand marks (`components/brands.jsx`) only where a brand's name is a label: screen and browser pickers, screen tags, recording titles, the pull request's code host. Firefox and Edge still use plain icons until their marks are added.
 
 ## Phase 7 — Confluence: reports TestNinja writes and reads back
 

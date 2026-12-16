@@ -208,11 +208,173 @@ modules:
         entityName: result
         outputType: OBJECT
         outputDomain: testninja
+    # Rovo: test suites (suites.py). Any Rovo agent can use these through the skill below.
+    - key: testninja-suite-run-action
+      name: Run a TestNinja test suite
+      description: Runs a TestNinja test suite's kept tests, on its own address or another one, and returns the run's id at once.
+      actionVerb: TRIGGER
+      endpoint: testninja-auto-suite-run
+      config:
+        resource: results
+      inputs:
+        suite:
+          description: "The test suite's name, such as Checkout."
+          title: Test suite
+          type: string
+          required: true
+        address:
+          description: "Optional: the address to run on, such as a release's staging site. Empty: the suite's own address."
+          title: Address
+          type: string
+          required: false
+        groups:
+          description: "Optional: only these groups of tests, separated by commas."
+          title: Groups
+          type: string
+          required: false
+        screens:
+          description: "Optional: where to test, such as desktop and phone, or every browser."
+          title: Screens and browsers
+          type: string
+          required: false
+      outputs:
+        runId:
+          description: "The id of the TestNinja run."
+          type: string
+          nullable: false
+        started:
+          description: "False when the suite was already running."
+          type: boolean
+          nullable: false
+        message:
+          description: "What TestNinja did, in a sentence."
+          type: string
+          nullable: false
+      outputContext:
+        entityName: suiteRun
+        outputType: OBJECT
+        outputDomain: testninja
+    - key: testninja-suite-result-action
+      name: Get TestNinja test suite result
+      description: Reads a test suite's latest run for later steps of the rule.
+      actionVerb: GET
+      endpoint: testninja-auto-suite-result
+      config:
+        resource: results
+      inputs:
+        suite:
+          description: "The test suite's name, such as Checkout."
+          title: Test suite
+          type: string
+          required: true
+      outputs:
+        status:
+          description: "Passed, Failed, Not verified, Running, Did not finish or Not run."
+          type: string
+          nullable: false
+        passed:
+          description: "Number of passed or accepted tests in the latest run."
+          type: integer
+          nullable: false
+        failed:
+          description: "Number of failed tests in the latest run."
+          type: integer
+          nullable: false
+        notVerified:
+          description: "Number of tests TestNinja could not verify in the latest run."
+          type: integer
+          nullable: false
+        total:
+          description: "Number of tests in the latest run."
+          type: integer
+          nullable: false
+        summary:
+          description: "The one-sentence summary of the latest run."
+          type: string
+          nullable: false
+        runId:
+          description: "The id of the latest run, empty when the suite has not run."
+          type: string
+          nullable: false
+        suite:
+          description: "The suite's full name."
+          type: string
+          nullable: false
+      outputContext:
+        entityName: suiteResult
+        outputType: OBJECT
+        outputDomain: testninja
+    - key: testninja-suite-create
+      name: Create a TestNinja test suite
+      description: Creates a test suite from documents (Confluence page links, work item keys, links, an OpenAPI description) and starts exploring the app at an address to propose tests for review.
+      actionVerb: CREATE
+      endpoint: testninja-rovo-create
+      inputs:
+        name:
+          title: Suite name
+          type: string
+          required: true
+          description: "A short name such as Checkout."
+        address:
+          title: App address
+          type: string
+          required: true
+          description: "The app to explore, such as the staging site (https://...)."
+        documents:
+          title: Documents
+          type: string
+          required: false
+          description: "Confluence page links, Jira work item keys (an epic is fine) and other links to read, in one text."
+        goal:
+          title: What to cover
+          type: string
+          required: false
+          description: "What the person wants the suite to cover, in their words."
+    - key: testninja-suite-run
+      name: Run a TestNinja test suite
+      description: Runs a test suite's kept tests on its address or on another one, such as a pull request's preview.
+      actionVerb: TRIGGER
+      endpoint: testninja-rovo-run
+      inputs:
+        suite:
+          title: Suite
+          type: string
+          required: true
+          description: "The suite's name."
+        address:
+          title: Address
+          type: string
+          required: false
+          description: "Optional: the app address to run on."
+    - key: testninja-suite-results
+      name: Get TestNinja test suite results
+      description: The latest results of a test suite, or the list of suites when no suite is named.
+      actionVerb: GET
+      endpoint: testninja-rovo-results
+      inputs:
+        suite:
+          title: Suite
+          type: string
+          required: false
+          description: "The suite's name; empty lists every suite."
+  rovo:skill:
+    - key: testninja-test-suites
+      source:
+        dir: skills/test-suites
+      dependencies:
+        tools:
+          - testninja-suite-create
+          - testninja-suite-run
+          - testninja-suite-results
+          - testninja-run-action
+          - testninja-result-action
   automation:actionProvider:
     - key: testninja-automation
       actions:
         - testninja-run-action
         - testninja-result-action
+        - testninja-suite-run-action
+        - testninja-suite-result-action
   jira:dashboardGadget:
     - key: testninja-gadget-awaiting
       title: "TestNinja: waiting for review"
@@ -309,6 +471,15 @@ modules:
       resolver:
         endpoint: testninja-remote
       contentPropertyKey: testninja-byline-5d2b9c41
+  confluence:contentAction:
+    # A spec or user-flow page becomes a test suite: TestNinja reads it, explores the app and
+    # proposes tests for review in Jira (suites.py).
+    - key: testninja-cf-suite
+      title: Create a test suite with TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      viewportSize: medium
   confluence:contextMenu:
     # Select a sentence in a spec and check it on the team's app.
     - key: testninja-cf-check
@@ -385,6 +556,51 @@ modules:
           enabled: true
         appUserToken:
           enabled: true
+    - key: testninja-auto-suite-run
+      remote: testninja-backend
+      route:
+        path: /forge/automation/suite-run
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+    - key: testninja-auto-suite-result
+      remote: testninja-backend
+      route:
+        path: /forge/automation/suite-result
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+    - key: testninja-rovo-create
+      remote: testninja-backend
+      route:
+        path: /forge/rovo/suite-create
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+    - key: testninja-rovo-run
+      remote: testninja-backend
+      route:
+        path: /forge/rovo/suite-run
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+    - key: testninja-rovo-results
+      remote: testninja-backend
+      route:
+        path: /forge/rovo/suite-results
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
 resources:
   # Custom UI (React, Vite). Build with: npm --prefix static/results run build
   - key: results
@@ -425,6 +641,9 @@ permissions:
       - address: https://storage.googleapis.com
     images:
       - address: https://storage.googleapis.com
+    # The live screen of a run in progress, a page the TestNinja service serves (live.py).
+    frames:
+      - address: https://testninja-backend-958932356400.us-east4.run.app
     # App builds uploaded from the Jira panel go straight to Cloud Storage through a short-lived
     # signed link (builds.py); the file never passes through Forge or the backend.
     fetch:

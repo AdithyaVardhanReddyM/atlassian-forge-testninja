@@ -15,15 +15,36 @@ from dataclasses import dataclass, field
 from daytona import AsyncDaytona
 from daytona.v2.types import LifecyclePolicyOptions
 
-BROWSER_IMAGE = "testninja-browser-v1"
+BROWSER_IMAGE = "testninja-browser-v2"
+AGENT_BROWSER_VERSION = "0.45.0"
 
-# Run on a plain Debian sandbox to produce BROWSER_IMAGE.
+# Run on a plain Debian sandbox to produce BROWSER_IMAGE (spikes/build_browser_image.py).
+# v2 adds Firefox (agent-browser --engine firefox) and Microsoft Edge (a Chromium build that
+# agent-browser launches through --executable-path) for runs on other browsers.
 INSTALL_COMMANDS = (
     ("set -o pipefail; apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
-     "apt-get install -y -qq nodejs npm ffmpeg fonts-noto-color-emoji >/dev/null"),
-    "set -o pipefail; npm install -g agent-browser 2>&1 | tail -2 && agent-browser --version",
+     "apt-get install -y -qq nodejs npm ffmpeg fonts-noto-color-emoji curl firefox-esr "
+     ">/dev/null && firefox-esr --version"),
+    (f"set -o pipefail; npm install -g agent-browser@{AGENT_BROWSER_VERSION} 2>&1 | tail -2 "
+     "&& agent-browser --version"),
     "set -o pipefail; agent-browser install --with-deps 2>&1 | tail -2",
+    ("set -o pipefail; cd /tmp && curl -fsSL -o edge.deb "
+     "'https://go.microsoft.com/fwlink?linkid=2149051&brand=M102' && "
+     "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./edge.deb >/dev/null && "
+     "rm -f edge.deb && microsoft-edge --version"),
+    # Keep the image small enough to capture: package caches, and Chrome builds older than the
+    # one agent-browser just installed.
+    ("set -o pipefail; apt-get clean && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/* && "
+     "cd /root/.agent-browser/browsers && ls -d chrome-* | sort -V | head -n -1 | "
+     "xargs -r rm -rf; du -sh /root/.agent-browser /opt /usr 2>/dev/null | tail -3"),
 )
+
+# How agent-browser starts each browser a team can test on.
+ENGINES = {
+    "chrome": {},
+    "edge": {"AGENT_BROWSER_EXECUTABLE_PATH": "/usr/bin/microsoft-edge"},
+    "firefox": {"AGENT_BROWSER_ENGINE": "firefox"},
+}
 
 # A run that is forgotten or crashes deletes itself.
 RUN_LIFECYCLE = LifecyclePolicyOptions(
@@ -79,6 +100,19 @@ class BrowserSandbox:
         quoted = lambda parts: prefix + "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
         return await self.sh(quoted(args), timeout=timeout, check=check,
                              log_as=quoted(log_as) if log_as else None)
+
+    async def browser_many(self, commands: list[list[str]], separator: str = "@@TN@@",
+                           timeout: float = 120) -> list[str]:
+        """Several agent-browser commands in one round trip to the sandbox, holding the browser
+        so no action lands between them. Returns each command's output."""
+        prefix = "".join(f"{k}={shlex.quote(v)} " for k, v in self.env.items())
+        line = f"; echo; echo {shlex.quote(separator)}; ".join(
+            prefix + "agent-browser " + " ".join(shlex.quote(a) for a in c) + " 2>&1"
+            for c in commands)
+        async with self.lock:
+            out = await self.sh(line, timeout=timeout, check=False)
+        parts = [p.strip() for p in out.split(separator)]
+        return parts + [""] * (len(commands) - len(parts))
 
     async def start_recording(self, path: str = "/tmp/run.webm") -> None:
         """Record the active page with a visible animated cursor, plus a contact sheet

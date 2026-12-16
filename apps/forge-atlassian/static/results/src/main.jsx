@@ -10,6 +10,7 @@ import AutomationForm from './jira/AutomationForm.jsx';
 import Macro from './confluence/Macro.jsx';
 import Byline from './confluence/Byline.jsx';
 import Check from './confluence/Check.jsx';
+import SuiteFromPage from './confluence/SuiteFromPage.jsx';
 import { TooltipProvider } from '@/components/ui/overlays';
 import './styles.css';
 
@@ -32,6 +33,7 @@ window.addEventListener('pointerdown', () => { html.dataset.input = 'pointer'; }
 //   testninja-page                             the TestNinja page in Jira
 //   testninja-run-action, -result-action       Jira Automation action forms
 //   testninja-cf-macro, -cf-byline, -cf-check  Confluence: results macro, byline, text check
+//   testninja-cf-suite                          Confluence: create a test suite from a page
 const VIEWS = [
   ['testninja-settings', () => Settings],
   ['testninja-gadget-', () => Gadget],
@@ -42,6 +44,7 @@ const VIEWS = [
   ['testninja-cf-macro', () => Macro],
   ['testninja-cf-byline', () => Byline],
   ['testninja-cf-check', () => Check],
+  ['testninja-cf-suite', () => SuiteFromPage],
 ];
 
 function Root() {

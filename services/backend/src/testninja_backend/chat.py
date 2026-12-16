@@ -17,6 +17,7 @@ from . import db, insights
 from .asks import Ask
 from .forge_auth import ForgeContext
 from .jira import ForgeTokens, JiraClient
+from .screens import ORDER
 
 log = logging.getLogger("testninja.chat")
 
@@ -34,6 +35,12 @@ Rules:
   ([KAN-3](<site>/browse/KAN-3)), then the summary, then what failed in a few words.
 - Keep answers short and plain. No headings for a short answer. Do not mention tools.
 - To start a test, the person must ask for it; then call test_work_item once.
+- Test suites are lasting tests for a feature, flow or API. To create one, the person gives
+  the app's address and the documents (Confluence page links, work item keys, links); call
+  create_test_suite once. TestNinja explores the app and proposes tests for review in Jira.
+  Never ask for passwords: the site's saved test account is used, and accounts are managed in
+  TestNinja's settings.
+- To run a suite, call run_test_suite; for its results, suite_results.
 - If you are asked something unrelated to testing, say what you can help with.
 """
 
@@ -138,8 +145,10 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
                              screens: list[str] | None = None, instructions: str = "") -> str:
         """Start a TestNinja run on one work item; results are posted on the work item.
         criteria_numbers: test only these (1-based); screens: any of "desktop", "tablet",
-        "phone" (the preview in a browser), "android", "ios" (the app build on a cloud Android
-        emulator or iPhone simulator); instructions: extra instructions for the tester."""
+        "phone" (the preview in Chrome at that size), "firefox", "edge" (desktop Firefox or
+        Microsoft Edge), "safari" (Safari on a cloud iPhone), "android", "ios" (the app build
+        on a cloud Android emulator or iPhone simulator); instructions: extra instructions for
+        the tester."""
         from .jira_agent import start_for_work_item
         from .runs import CannotStart
         key = issue_key.strip().upper()
@@ -148,8 +157,7 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
         if started.get("run_id"):
             return "A test was already started in this answer."
         ask = Ask(numbers=[int(n) for n in criteria_numbers or []],
-                  screens=[s for s in screens or []
-                           if s in ("desktop", "tablet", "phone", "android", "ios")],
+                  screens=[s for s in screens or [] if s in ORDER],
                   steering=instructions.strip() or None)
         try:
             run_id, said = await start_for_work_item(
@@ -160,9 +168,57 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
         started["run_id"] = run_id
         return said
 
+    async def create_test_suite(name: str, address: str, documents: str,
+                                goal: str = "") -> str:
+        """Create a test suite and start exploring the app to propose its tests.
+        name: e.g. "Checkout". address: the app to explore (https://...). documents: the
+        Confluence page links, work item keys and other links to read, in one text.
+        goal: what the person wants covered, in their words."""
+        from . import suites
+        if started.get("suite"):
+            return "A suite was already created in this answer."
+        try:
+            made = await suites.create_for_agent(installation, name=name, address=address,
+                                                 documents=documents, goal=goal or None,
+                                                 account_id=ctx.account_id)
+        except suites.CannotRun as err:
+            return f"Could not create it: {err}"
+        started["suite"] = made["suiteId"]
+        hub = suites.hub_url(site)
+        return json.dumps({"created": name, "documents": len(made["sources"]),
+                           "signedIn": made["signedIn"], "reviewAt": hub,
+                           "note": "Exploring takes about ten minutes; proposed tests appear "
+                                   "on the TestNinja page in Jira for review."})
+
+    async def run_test_suite(suite: str, address: str = "") -> str:
+        """Run a test suite's kept tests. suite: its name. address: optional app address."""
+        from . import suites
+        found = await suites.find_suite(installation, suite)
+        if not found:
+            return f"No test suite called {suite}."
+        try:
+            run_id = await suites.start_suite_run(installation, str(found["id"]),
+                                                  triggered_by=ctx.account_id, trigger="agent",
+                                                  target_url=address or None)
+        except suites.CannotRun as err:
+            return f"Could not start: {err}"
+        return json.dumps({"started": found["name"], "runId": run_id,
+                           "watchAt": suites.hub_url(site)})
+
+    async def suite_results(suite: str = "") -> str:
+        """A test suite's latest results, or the list of suites when no name is given."""
+        from . import suites
+        if not suite.strip():
+            return json.dumps([{"name": x["name"], "counts": x["counts"]}
+                               for x in await suites.suites_for(installation)])
+        found = await suites.find_suite(installation, suite)
+        if not found:
+            return f"No test suite called {suite}."
+        return (await suites.results_text(installation, found))[0]
+
     agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
-                            test_work_item])
+                            test_work_item, create_test_suite, run_test_suite, suite_results])
     runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
     session = await runner.session_service.create_session(app_name="testninja-chat",
                                                           user_id="rovo")

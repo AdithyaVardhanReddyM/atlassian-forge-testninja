@@ -19,6 +19,8 @@ from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
 
 from .access import host_allowed
+from .apitools import ApiState
+from .live import StepLog, describe, element_names
 from .sandbox import BrowserSandbox, SandboxCommandError
 
 log = logging.getLogger("testninja.agent")
@@ -59,6 +61,22 @@ How to work:
 - Act like a real user: hover over menus and tooltips, drag items where the UI is
   drag-and-drop, scroll to reach content, double-click to edit in place.
 - Be efficient: no more than about eight browser actions per criterion.
+- People watch the run live. When you start a criterion, and when you notice something that
+  matters, say so in one short plain sentence (e.g. "The cart shows 10 units; applying the
+  promo code next."). Don't narrate every click.
+
+APIs and data behind the screen:
+- For a criterion about an API ("GET /orders/42 returns the order", "the API rejects an empty
+  title with 400"), call it with `api_request` and judge it with `check_response`: status,
+  headers and values in the JSON body. Checks are evaluated exactly and shown to reviewers.
+- To confirm what the app stored or sent, call its API after the UI step, or read the app's
+  own requests with `page_requests` and check them (P ids) the same way.
+- Keep values between steps with `save_value` (from a response) or `remember_value` (from the
+  page), then use {{name}} in later API calls, checks and typed text.
+- A criterion with a failed check cannot be recorded as passed: record it as failed and quote
+  the check, or re-check if the check itself was wrong.
+- Never put tokens or passwords in requests yourself: saved access headers are added
+  automatically, and {{password}} stands for the test account password.
 - When every criterion has a result, reply with a one-line summary and stop.
 """
 
@@ -122,6 +140,8 @@ class CriterionResult:
     attempt: int = 1
     blocker: str | None = None
     steps: list[str] | None = None
+    # API calls, checks and saved values made for this criterion (apitools.py).
+    api: dict | None = None
 
 
 @dataclass
@@ -139,12 +159,30 @@ class Checklist:
     attempt: int = 1
     on_result: Callable[[CriterionResult], Awaitable[None]] | None = None
     last_judged_at: float = 0.0
+    # The live step log (live.py) and the screen this tester works on (desktop, firefox, ios).
+    steps: StepLog | None = None
+    screen: str | None = None
+    api: ApiState = field(default_factory=ApiState)
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
 
     def position(self, criterion_number: int) -> int:
         return self.positions[criterion_number - 1] if self.positions else criterion_number
+
+    def current_position(self) -> int | None:
+        """The criterion being worked on: the first one in the list without a result."""
+        judged = {r.position for r in self.results}
+        for i in range(1, len(self.criteria) + 1):
+            if self.position(i) not in judged:
+                return self.position(i)
+        return None
+
+    def step(self, kind: str, text: str, ok: bool | None = None, url: str | None = None,
+             detail: dict | None = None) -> None:
+        if self.steps is not None:
+            self.steps.add(kind, text, screen=self.screen, position=self.current_position(),
+                           at=self.offset(), ok=ok, url=url, detail=detail)
 
 
 @dataclass
@@ -157,6 +195,13 @@ class RunState(Checklist):
     password_hosts: list[str] | None = None
     # The app under test; `open_url` stays on its address and the trusted ones.
     preview_url: str | None = None
+    # API testing: addresses the tester may call (None: any, an older backend), saved access
+    # headers per address (async url -> dict), and values never to show unmasked.
+    api_hosts: list[str] | None = None
+    access_for: Callable[[str], Awaitable[dict]] | None = None
+    secrets: list[str] = field(default_factory=list)
+    # Element names from the latest snapshot, to describe actions in words.
+    names: dict = field(default_factory=dict)
 
 
 def reporting_tools(state: Checklist) -> list:
@@ -185,14 +230,28 @@ def reporting_tools(state: Checklist) -> list:
             return f"ERROR: criterion_number must be 1..{len(state.criteria)}"
         if any(r.position == state.position(criterion_number) for r in state.results):
             return f"Criterion {criterion_number} already has a result; move on."
+        failed_checks = state.api.open_failed_checks()
+        if status == "passed" and failed_checks:
+            c = failed_checks[0]
+            return (f"ERROR: check {c['call']} {c['path']} {c['operator']} {c['expected']!r} "
+                    f"failed (actual {c['actual']}), so criterion {criterion_number} cannot pass. "
+                    "Record it as failed and quote the check, or repeat the check if it was "
+                    "wrong.")
         now = state.offset()
         result = CriterionResult(
             state.position(criterion_number), state.criteria[criterion_number - 1], status,
             expected, observed, state.last_judged_at, now, state.attempt,
             blocker.strip() or None,
-            [str(x).strip() for x in (steps or []) if str(x).strip()][:12] or None)
+            [str(x).strip() for x in (steps or []) if str(x).strip()][:12] or None,
+            state.api.since_last_result())
         state.last_judged_at = now
         state.results.append(result)
+        word = {"passed": "Passed", "failed": "Failed",
+                "could_not_verify": "Could not verify"}[status]
+        if state.steps is not None:
+            state.steps.add("result", word + (f": {blocker.strip()}" if blocker.strip() else ""),
+                            screen=state.screen, position=result.position, at=now,
+                            ok={"passed": True, "failed": False}.get(status))
         if state.on_result:
             await state.on_result(result)
         return f"Recorded criterion {criterion_number} as {status}."
@@ -221,12 +280,35 @@ def reporting_tools(state: Checklist) -> list:
 
 
 def build_agent(state: RunState) -> LlmAgent:
-    async def _run(*args: str) -> str:
-        state.actions.append({"at": state.offset(), "command": list(args)})
+    return LlmAgent(
+        name="testninja",
+        model=build_model(),
+        # A function, not text: ADK fills {placeholders} in text instructions from session
+        # state, and the instructions mention {{name}} values literally.
+        instruction=fixed(INSTRUCTION),
+        tools=[*browser_tools(state), *reporting_tools(state)],
+    )
+
+
+def fixed(text: str):
+    """An instruction ADK uses as it is (no state placeholders)."""
+    def provide(_ctx) -> str:
+        return text
+    return provide
+
+
+def browser_tools(state: RunState) -> list:
+    """The tools that drive the browser and call APIs; shared by the tester and the explorer."""
+    async def _run(*args: str, shown: list[str] | None = None) -> str:
+        state.actions.append({"at": state.offset(), "command": list(shown or args),
+                              **({"screen": state.screen} if state.screen else {})})
+        words = describe(list(shown or args), state.names)
         try:
-            out = await state.browser.browser(*args)
+            out = await state.browser.browser(*args, log_as=shown)
         except SandboxCommandError as err:
             out = f"ERROR: {err.output[-800:] or err}"
+        if words:
+            state.step("action", words, ok=False if out.startswith("ERROR") else None)
         if args and args[0] not in ("snapshot", "get"):
             log.info("<- %s: %s", args[0], " ".join(out.split())[:200])
         return out
@@ -235,14 +317,20 @@ def build_agent(state: RunState) -> LlmAgent:
         """Return the current page as an accessibility tree of interactive elements with
         references such as @e3, plus the page title and URL."""
         tree = await _run("snapshot", "-i")
-        return f"URL: {await _run('get', 'url')}\n{tree}"
+        state.names = element_names(tree)
+        url = await _run("get", "url")
+        return f"URL: {url}\n{tree}"
 
     async def click(ref: str) -> str:
         """Click an element. `ref` is a reference from the latest snapshot, e.g. "@e3"."""
         return await _run("click", ref)
 
     async def fill(ref: str, text: str) -> str:
-        """Clear a text field and type `text` into it. `ref` comes from the latest snapshot."""
+        """Clear a text field and type `text` into it. `ref` comes from the latest snapshot.
+        {{name}} inserts a value saved with save_value or remember_value."""
+        if "{{" in text:
+            from .apitools import VALUE
+            text = VALUE.sub(lambda m: str(state.api.values.get(m.group(1), m.group(0))), text)
         return await _run("fill", ref, text)
 
     async def press(key: str) -> str:
@@ -332,22 +420,32 @@ def build_agent(state: RunState) -> LlmAgent:
             try:
                 await state.browser.browser_locked("fill", ref, state.password,
                                                    log_as=["fill", ref, "***"])
+                state.step("action", "Type the test account's password into "
+                           + state.names.get(ref, "the password field"))
                 return "Password typed."
             except SandboxCommandError:
                 return ("ERROR: could not type into that field; take a snapshot and pick the "
                         "password input.")
 
-    return LlmAgent(
-        name="testninja",
-        model=build_model(),
-        instruction=INSTRUCTION,
-        tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
-               open_url, read_text, computed_style, type_password, *reporting_tools(state)],
-    )
+    from .apitools import api_tools
+
+    async def access_for(url: str) -> dict:
+        return await state.access_for(url) if state.access_for else {}
+
+    async def shell(cmd: str, shown: str) -> str:
+        return await state.browser.sh(cmd, timeout=60, check=False, log_as=shown)
+
+    apis = api_tools(state, sandbox=state.browser, run_shell=shell, api_hosts=state.api_hosts,
+                     password_hosts=state.password_hosts, access_for=access_for,
+                     secrets=state.secrets, browser=state.browser)
+    return [snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
+            open_url, read_text, computed_style, type_password, *apis]
 
 
 SCREENS = {
     "desktop": "desktop (1440 x 900 window)",
+    "firefox": "desktop Firefox (1440 x 900 window)",
+    "edge": "desktop Microsoft Edge (1440 x 900 window)",
     "tablet": "tablet (iPad size, 820 x 1180)",
     "phone": "phone (iPhone size, 393 x 852; navigation may sit behind a menu button)",
 }
@@ -390,10 +488,16 @@ def task_message(preview_url: str, criteria: list[str], *, steering: str | None 
                  out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
                  viewport: str = "desktop", account: dict | None = None,
                  ticket_summary: str | None = None, ticket_context: str | None = None,
-                 guidance: dict | None = None) -> str:
+                 guidance: dict | None = None, api_hosts: list[str] | None = None,
+                 values: dict | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
     parts = [f"Preview app: {preview_url}", f"Screen: {SCREENS.get(viewport, viewport)}"
              + (f"\n{SMALL_SCREEN}" if viewport in ("phone", "tablet") else "")]
+    if api_hosts:
+        parts.append("API calls (api_request) may go to: " + ", ".join(api_hosts[:12]))
+    if values:
+        parts.append("Values saved earlier in this run, usable as {{name}}: "
+                     + ", ".join(f"{k} = {str(v)[:60]}" for k, v in list(values.items())[:12]))
     if ticket_summary or ticket_context:
         parts.append("Ticket: " + (ticket_summary or "")
                      + (f"\nContext from the ticket description:\n{ticket_context}"

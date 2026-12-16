@@ -47,7 +47,9 @@ INSTALL_COMMANDS = (
 
 # What each platform is called, and the device models a team can pick (Limrun's names).
 PLATFORMS = ("android", "ios")
-LABEL = {"android": "Android", "ios": "iPhone"}
+LABEL = {"android": "Android", "ios": "iPhone", "safari": "Safari on iPhone"}
+# A run's phone slots: the app on each platform, and Safari (a website on an iPhone, no build).
+SLOT_PLATFORM = {"android": "android", "ios": "ios", "safari": "ios"}
 MODELS = {
     "android": {"phone": "Android phone", "tablet": "Android tablet",
                 "foldable": "Android foldable"},
@@ -63,11 +65,12 @@ class DeviceError(RuntimeError):
     """A device could not be started; the message is for the person reading the results."""
 
 
-def device_label(platform: str, device: dict | None) -> str:
+def device_label(platform: str, device: dict | None, slot: str | None = None) -> str:
     d = {**DEFAULT_DEVICE[platform], **(device or {})}
     name = MODELS[platform].get(d.get("model"), LABEL[platform])
     os_name = "Android" if platform == "android" else ("iPadOS" if "ipad" in d["model"] else "iOS")
-    return f"{name}, {os_name} {d['os']}" if d.get("os") else name
+    label = f"{name}, {os_name} {d['os']}" if d.get("os") else name
+    return f"Safari on {label}" if slot == "safari" else label
 
 
 @dataclass
@@ -84,6 +87,12 @@ class Device:
     session: str
     # Shell environment that lets agent-device in the sandbox reach this device.
     env: dict = field(default_factory=dict)
+    # The run's slot: "android", "ios", or "safari" (an iPhone testing a website in Safari).
+    slot: str = ""
+    web_url: str | None = None
+
+    def __post_init__(self):
+        self.slot = self.slot or self.platform
 
 
 class Limrun:
@@ -189,43 +198,49 @@ async def start_devices(sandbox: DeviceSandbox, limrun: Limrun, apps: dict, devi
     started: dict[str, Device] = {}
     problems: dict[str, str] = {}
 
-    async def one(platform: str) -> None:
-        app = apps[platform]
+    async def one(slot: str) -> None:
+        app = apps[slot]
+        platform = SLOT_PLATFORM[slot]
+        device = devices.get(slot) or devices.get(platform)
         t0 = time.monotonic()
         try:
             inst = await limrun.create(platform, app_url=app.get("downloadUrl"),
-                                       device=devices.get(platform), run_id=run_id,
+                                       device=device, run_id=f"{run_id}-{slot}",
                                        asset_name=app.get("assetName"))
         except (DeviceError, httpx.HTTPError) as err:
-            problems[platform] = str(err)
+            problems[slot] = str(err)
             return
         st, meta = inst["status"], inst["metadata"]
         env = ({"LIM_ANDROID_INSTANCE_URL": st["apiUrl"], "LIM_ANDROID_INSTANCE_TOKEN": st["token"],
                 "LIM_ANDROID_INSTANCE_ADB_URL": st.get("adbWebSocketUrl") or ""}
                if platform == "android" else
                {"LIM_IOS_INSTANCE_URL": st["apiUrl"], "LIM_IOS_INSTANCE_TOKEN": st["token"]})
-        started[platform] = Device(
+        started[slot] = Device(
             platform=platform, instance_id=meta["id"], api_url=st["apiUrl"], token=st["token"],
             adb_url=st.get("adbWebSocketUrl"), app_id=app.get("appId"),
-            label=device_label(platform, devices.get(platform)), session=platform, env=env)
-        log.info("%s ready in %.1fs (%s)", platform, time.monotonic() - t0, meta["id"])
+            label=device_label(platform, device, slot), session=slot, env=env, slot=slot,
+            web_url=app.get("webUrl"))
+        log.info("%s ready in %.1fs (%s)", slot, time.monotonic() - t0, meta["id"])
 
-    await asyncio.gather(*(one(p) for p in apps if p in PLATFORMS))
+    await asyncio.gather(*(one(p) for p in apps if p in SLOT_PLATFORM))
     sandbox.devices = started
     # The daemon starts with every device's environment; each command repeats it.
-    for platform, dev in list(started.items()):
+    for slot, dev in list(started.items()):
         try:
-            await sandbox.ad(dev, "connect", "limrun", "--platform", platform, timeout=120)
+            await sandbox.ad(dev, "connect", "limrun", "--platform", dev.platform, timeout=120)
         except SandboxCommandError as err:
-            problems[platform] = (f"TestNinja could not connect to the {LABEL[platform]} "
-                                  f"device: {err.output[-300:].strip()}")
-            started.pop(platform)
-            await limrun.delete(platform, dev.instance_id)
+            problems[slot] = (f"TestNinja could not connect to the {LABEL[slot]} "
+                              f"device: {err.output[-300:].strip()}")
+            started.pop(slot)
+            await limrun.delete(dev.platform, dev.instance_id)
     return started, problems
 
 
 async def open_app(sandbox: DeviceSandbox, dev: Device) -> str:
-    """Bring the app under test to the front; returns the first snapshot."""
+    """Bring the app under test to the front (or the website, in Safari); returns the first
+    snapshot."""
+    if dev.web_url:
+        return await sandbox.ad(dev, "open", dev.web_url, timeout=240)
     if not dev.app_id:
         return await sandbox.ad(dev, "snapshot", "-i", timeout=90, check=False)
     return await sandbox.ad(dev, "open", dev.app_id, "--relaunch", timeout=240)

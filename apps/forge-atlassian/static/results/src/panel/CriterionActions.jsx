@@ -9,6 +9,7 @@
 import React, { useState } from 'react';
 import {
   Bot, Bug, Check, ClipboardCopy, Flag, MessageSquare, MoreHorizontal, Pin, ShieldCheck, X,
+  ChevronRight,
 } from 'lucide-react';
 import {
   acceptKnownIssue, addCriterionNote, addStandingCheck, bugDraft, createBug, fixPrompt, handOff,
@@ -225,8 +226,10 @@ function BugForm({ run, r, site, onCancel, onCreated }) {
           <Select value={type} onValueChange={setType} options={draft.issueTypes.map((t) => ({ value: t.id, label: t.name }))} />
         </Field>
       </div>
-      <details className="text-[13px] text-fg-2">
-        <summary className="cursor-pointer font-medium text-fg">What the bug will say</summary>
+      <details className="group text-[13px] text-fg-2">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium text-fg [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="size-3.5 text-muted transition-transform duration-150 group-open:rotate-90" aria-hidden="true" />What the bug will say
+        </summary>
         <div className="mt-2 flex flex-col gap-1.5">
           {draft.steps.length > 0 && <ol className="m-0 pl-5">{draft.steps.map((s, i) => <li key={i}><RichText text={s} className="inline [&_p]:inline" /></li>)}</ol>}
           {draft.expected && <div><strong>Expected:</strong> <RichText text={draft.expected} className="inline [&_p]:inline" /></div>}

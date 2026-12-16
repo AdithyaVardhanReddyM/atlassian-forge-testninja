@@ -71,10 +71,10 @@ export default function Settings() {
               <Button onClick={checkSetup}><ShieldCheck aria-hidden="true" />Check my setup</Button>
             </div>
             <Overview onTrySample={() => setTab('sample')} />
-            <Tabs.List aria-label="Settings sections" className="mt-3.5 flex flex-wrap gap-1">
+            <Tabs.List aria-label="Settings sections" className="-mb-px mt-3.5 flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {tabs.map((t) => (
                 <Tabs.Trigger key={t.value} value={t.value}
-                  className={cn('-mb-px inline-flex items-center gap-2 rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-3 py-2.5 text-sm font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
+                  className={cn('inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
                     'data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg [&>svg:first-child]:size-4')}>
                   <t.Icon aria-hidden="true" />{t.label}{t.extra}
                 </Tabs.Trigger>

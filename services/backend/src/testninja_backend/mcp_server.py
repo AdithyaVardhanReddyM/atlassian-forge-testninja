@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, Response
 from . import db, reports
 from .asks import Ask
 from .runs import CannotStart, StartRunRequest, begin_run, load_run, site_ticket
+from .screens import ORDER
 
 log = logging.getLogger("testninja.mcp")
 router = APIRouter()
@@ -45,11 +46,13 @@ INSTRUCTIONS = (
     "or instructions); repeat until everything passes.")
 
 SCREEN_SCHEMA = {"type": "array", "items": {"type": "string",
-                                            "enum": ["desktop", "tablet", "phone", "android",
-                                                     "ios"]},
+                                            "enum": ["desktop", "tablet", "phone", "firefox",
+                                                     "edge", "safari", "android", "ios"]},
                  "description": "Where to test, in one run. desktop, tablet and phone test the "
-                                "preview in a browser; android and ios install the app build on "
-                                "a cloud Android emulator or iPhone simulator. Default: desktop, "
+                                "preview in Chrome at that size; firefox and edge test it in "
+                                "desktop Firefox or Microsoft Edge; safari opens it in Safari on "
+                                "a cloud iPhone; android and ios install the app build on a "
+                                "cloud Android emulator or iPhone simulator. Default: desktop, "
                                 "or the phones when the work item has app builds and no "
                                 "preview."}
 TOOLS = [
@@ -102,6 +105,27 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "issue_key": {"type": "string"}, "run_id": {"type": "string"},
          "commit": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "list_suites", "title": "List test suites",
+     "description": "The team's test suites (lasting tests for a feature, flow or API), with "
+                    "how many tests each keeps and how its latest run went.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": {"type": "string", "description": "Only this Jira project's suites."}}},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "run_suite", "title": "Run a test suite",
+     "description": "Run a suite's kept tests on an address (default: the suite's own, usually "
+                    "staging), optionally only some groups. Can wait for the results.",
+     "inputSchema": {"type": "object", "required": ["suite"], "properties": {
+         "suite": {"type": "string", "description": "The suite's name or id."},
+         "address": {"type": "string", "description": "The app address to run on, e.g. your "
+                                                      "branch's preview."},
+         "groups": {"type": "array", "items": {"type": "string"},
+                    "description": "Only these groups, e.g. [\"Checkout\"]."},
+         "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_S}}}},
+    {"name": "get_suite_results", "title": "Get a test suite's results",
+     "description": "A suite's latest run: summary and each failed test with what was seen.",
+     "inputSchema": {"type": "object", "required": ["suite"], "properties": {
+         "suite": {"type": "string"}}},
      "annotations": {"readOnlyHint": True}},
 ]
 
@@ -203,9 +227,42 @@ async def call_tool(installation: str, name: str | None, args: dict) -> dict:
             return await get_results(installation, args)
         if name == "get_failures":
             return await get_failures(installation, args)
+        if name in ("list_suites", "run_suite", "get_suite_results"):
+            return await suite_tool(installation, name, args)
     except CannotStart as err:
         return tool_result(str(err), error=True)
     return tool_result(f"Unknown tool {name}", error=True)
+
+
+async def suite_tool(installation: str, name: str, args: dict) -> dict:
+    from . import suites
+    if name == "list_suites":
+        found = await suites.suites_for(installation, args.get("project"))
+        if not found:
+            return tool_result("No test suites yet. Create one on the TestNinja page in Jira.")
+        lines = [f"- {s['name']} ({s['counts']['active']} tests kept, "
+                 f"{s['counts']['passed']} passing, {s['counts']['failed']} failing)"
+                 for s in found]
+        return tool_result("\n".join(lines), {"suites": [{"id": s["id"], "name": s["name"],
+                                                          "counts": s["counts"]}
+                                                         for s in found]})
+    suite = await suites.find_suite(installation, str(args.get("suite") or ""))
+    if not suite:
+        return tool_result(f"No test suite called \"{args.get('suite')}\".", error=True)
+    if name == "run_suite":
+        try:
+            run_id = await suites.start_suite_run(
+                installation, str(suite["id"]), triggered_by=None, trigger="mcp",
+                target_url=args.get("address"), groups=args.get("groups"))
+        except suites.CannotRun as err:
+            return tool_result(str(err), error=True)
+        wait = min(int(args.get("wait_seconds") or 0), MAX_WAIT_S)
+        if wait:
+            return await get_results(installation, {"run_id": run_id, "wait_seconds": wait})
+        return tool_result(f"Started run {run_id} of the suite \"{suite['name']}\".",
+                           {"run_id": run_id})
+    text, data = await suites.results_text(installation, suite)
+    return tool_result(text, data)
 
 
 # ---------------------------------------------------------------- tools
@@ -263,8 +320,7 @@ async def run_tests(installation: str, args: dict) -> dict:
             return tool_result(waiting, {"issueKey": key, "state": "waiting_for_preview",
                                          "commit": commit})
     ticket = await site_ticket(installation, key)
-    screens = [s for s in args.get("screens") or []
-               if s in ("desktop", "tablet", "phone", "android", "ios")]
+    screens = [s for s in args.get("screens") or [] if s in ORDER]
     ask = Ask(numbers=[int(n) for n in args.get("criteria") or []], screens=screens)
     body = StartRunRequest(
         issueKey=key, mode="rerun_failed" if args.get("only_failed") else "run",

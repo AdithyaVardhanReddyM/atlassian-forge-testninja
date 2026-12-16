@@ -118,7 +118,7 @@ export function ScoreRing({ results, current, value, total, label, onPick, size 
                 stroke={TONE_FILL[tone]} strokeDasharray={`${seg} ${c - seg}`} strokeDashoffset={-(i * (c / n)) - gap / 2}
                 className="transition-[stroke] duration-500" style={{ cursor: onPick ? 'pointer' : undefined, pointerEvents: 'stroke' }}
                 onClick={() => onPick?.(res)}>
-                <title>{`Criterion ${res.position}: ${STATUS[res.status]?.label}`}</title>
+                <title>{`Criterion ${res.number ?? res.position}${res.screen && res.screen !== 'desktop' ? ` (${res.screen})` : ''}: ${STATUS[res.status]?.label}`}</title>
               </circle>
             );
           })}

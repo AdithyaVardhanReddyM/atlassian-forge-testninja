@@ -421,3 +421,25 @@ OpenRouter: DeepSeek V4.1 Flash 1214 reads images, has tools, $0.30 / $1.20 per 
   The sample app on a cloud iPhone, with its menu hidden from accessibility: 3 of 3 passed using
   `look_at_screen` and `tap_what_you_see` (DeepSeek's own vision), 15 calls, $0.03, 98 s; on
   Gemini the same three criteria took 43 calls and $0.57.
+
+
+## QA.tech round (16 Dec 2026)
+
+- agent-browser 0.45 streams the page over a WebSocket (`AGENT_BROWSER_STREAM_PORT`), bound to
+  127.0.0.1 only, so Daytona's preview proxy answers 502 until something listens on 0.0.0.0. The
+  stream also accepts mouse and keyboard input, so the relay (`relay.js`) is view-only by design:
+  server-sent events and a latest-frame JPEG. Through a signed preview link
+  (`sandbox.ports.signed_preview_link`, token in the host name, `*.daytonaproxy03.net`) browsers
+  get the feed with no warning page and CORS open; the first frame arrives in about a second.
+- Streaming and `record start` work at the same time on Chrome.
+- `--engine firefox` works with Debian's firefox-esr: snapshots, refs, fill, press, network
+  requests and console. Not on Firefox: `record` ("Chrome-only"), `vitals`, `set device`, launch
+  flags (`--args`). Firefox still streams frames, so its recording is made from them.
+- Microsoft Edge (Linux .deb) runs through `AGENT_BROWSER_EXECUTABLE_PATH`, with recording.
+- `network requests --json` has no timings; `network har start --content text` (before the first
+  page load) has timings, sizes and bodies; `network request <id>` returns one body.
+- The first v2 image capture failed ("the sandbox snapshot could not be captured"); after cleaning
+  apt caches and the older Chrome build it captured (2 s sandbox start).
+- Forge: `permissions.external.frames` lets Custom UI frame the live page; `rovo:skill` takes a
+  folder with SKILL.md whose `name` must equal the folder name; the linter warns that `app.rovo`
+  becomes required for skills from 5 Jan 2027.

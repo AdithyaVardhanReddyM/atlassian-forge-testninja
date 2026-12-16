@@ -13,32 +13,26 @@ import { Badge, Card, Input } from '@/components/ui/controls';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/overlays';
 import { Select } from '@/components/ui/select';
 import { STATUS, StatusMark, TONE_FILL, TONE_TEXT } from '@/components/kit';
+import { AndroidLogo, AppleLogo, SafariLogo } from '@/components/brands';
 
 // ------------------------------------------------------------------ platforms
 
-// Simple one-colour marks, drawn in the current text colour.
-export function AndroidGlyph({ className }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-      <path d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.86 3.22a11.4 11.4 0 0 0-9.84 0L5.22 5.92a.38.38 0 1 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" />
-    </svg>
-  );
-}
-export function AppleGlyph({ className }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-      <path d="M16.37 12.62c-.02-2.4 1.96-3.55 2.05-3.6-1.12-1.64-2.86-1.86-3.47-1.88-1.47-.15-2.88.87-3.63.87-.76 0-1.9-.85-3.13-.83a4.63 4.63 0 0 0-3.9 2.38c-1.68 2.9-.43 7.18 1.19 9.53.8 1.15 1.74 2.44 2.97 2.39 1.2-.05 1.65-.77 3.1-.77 1.43 0 1.85.77 3.11.75 1.29-.02 2.1-1.16 2.88-2.32a10.1 10.1 0 0 0 1.31-2.69 4.18 4.18 0 0 1-2.48-3.83ZM14 5.58A4.2 4.2 0 0 0 14.97 2.5a4.3 4.3 0 0 0-2.8 1.45 4 4 0 0 0-1 2.98A3.56 3.56 0 0 0 14 5.58Z" />
-    </svg>
-  );
-}
+// The platform marks live in components/brands.jsx.
+export { AndroidLogo as AndroidGlyph, AppleLogo as AppleGlyph };
 
 export const PLATFORMS = {
-  android: { label: 'Android', Glyph: AndroidGlyph, file: '.apk', accept: '.apk' },
-  ios: { label: 'iPhone', Glyph: AppleGlyph, file: 'simulator .app in a .zip', accept: '.zip' },
+  android: { label: 'Android', Glyph: AndroidLogo, file: '.apk', accept: '.apk' },
+  ios: { label: 'iPhone', Glyph: AppleLogo, file: 'simulator .app in a .zip', accept: '.zip' },
+  // The preview website in Safari on a cloud iPhone (no build).
+  safari: { label: 'Safari on iPhone', Glyph: SafariLogo },
 };
+// The app build on a cloud phone (needs a build).
 export const isPhone = (screen) => screen === 'android' || screen === 'ios';
+// Anything tested on a cloud phone, the app or Safari: recorded by the phone, not the browser.
+export const onDevice = (screen) => isPhone(screen) || screen === 'safari';
 // A criterion without its Markdown marks, for one-line labels.
-export const plain = (text = '') => text.replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+// One line: a suite test's criterion starts with its title, then its steps.
+export const plain = (text = '') => text.split('\n')[0].replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 
 const MODEL_NAMES = {
   phone: 'Phone', tablet: 'Tablet', foldable: 'Foldable', iphone: 'iPhone 16 Pro', 'iphone-se': 'iPhone SE',
@@ -359,8 +353,8 @@ export function ResultsMatrix({ results, screens, screenInfo, onPick }) {
               {screens.map((s) => {
                 const info = screenInfo(s);
                 return (
-                  <th key={s} className="w-[92px] px-2 py-2.5 text-center font-semibold">
-                    <span className="inline-flex items-center gap-1.5"><info.Icon className="size-3.5" />{info.label}</span>
+                  <th key={s} className="w-[52px] px-1 py-2.5 text-center font-semibold @md:w-[92px] @md:px-2" title={info.label}>
+                    <span className="inline-flex items-center gap-1.5"><info.Icon className="size-3.5" aria-hidden="true" /><span className="sr-only @md:not-sr-only">{info.label}</span></span>
                   </th>
                 );
               })}
@@ -370,15 +364,15 @@ export function ResultsMatrix({ results, screens, screenInfo, onPick }) {
             {rows.map(([criterion, cells]) => (
               <tr key={criterion} className="border-b border-line last:border-0">
                 <td className="max-w-0 px-4 py-2.5">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate" title={plain(criterion)}>{plain(criterion)}</span>
-                    {differs(cells) && <Badge tone="warning" size="sm">Differs</Badge>}
+                  <span className="flex flex-col items-start gap-1 @md:flex-row @md:items-center @md:gap-2">
+                    <span className="line-clamp-2 max-w-full @md:line-clamp-1" title={plain(criterion)}>{plain(criterion)}</span>
+                    {differs(cells) && <Badge tone="warning" size="sm" className="shrink-0">Differs</Badge>}
                   </span>
                 </td>
                 {screens.map((s) => {
                   const r = cells[s];
                   return (
-                    <td key={s} className="px-2 py-2 text-center">
+                    <td key={s} className="px-1 py-2 text-center @md:px-2">
                       {r ? (
                         <Tooltip content={`${screenInfo(s).label}: ${STATUS[r.status]?.label || r.status}`}>
                           <button type="button" onClick={() => onPick(r)} aria-label={`${criterion} on ${screenInfo(s).label}: ${STATUS[r.status]?.label}`}

@@ -150,3 +150,21 @@ export async function uploadBuild(issueKey, file, onProgress) {
 export const getMobileSettings = async () => (DEV ? (await mock).mockMobile() : call('/forge/settings/mobile/get', {}));
 export const saveMobileSettings = async (settings) => (DEV ? (await mock).mockMobile(settings) : call('/forge/settings/mobile/save', settings));
 export const deleteBuild = async (buildId) => (DEV ? (await mock).mockMobile(null, buildId) : call('/forge/settings/mobile/delete-build', { buildId }));
+
+// ---------------------------------------------------------------- watching a run live, its logs
+// New steps since `after`, and where to watch the screen (a page TestNinja serves, framed in the
+// panel). One request of the network log with its headers and bodies, loaded when opened.
+export const getLive = async (runId, after = 0) => (DEV ? (await mock).mockLive(after) : call('/forge/jira/runs/live', { runId, after }));
+export const getRequest = async (runId, index) => (DEV ? (await mock).mockRequest(index) : call('/forge/jira/runs/request', { runId, index }));
+
+// ---------------------------------------------------------------- test suites
+export const listSuites = async (projectKey) => (DEV ? (await mock).mockSuites() : call('/forge/suites/list', { projectKey }));
+export const getSuite = async (suiteId) => (DEV ? (await mock).mockSuite(suiteId) : call('/forge/suites/get', { suiteId }));
+export const saveSuite = async (suite) => (DEV ? (await mock).mockSuite('new', suite) : call('/forge/suites/save', suite));
+export const deleteSuite = async (suiteId) => (DEV ? { ok: true } : call('/forge/suites/delete', { suiteId }));
+export const exploreSuite = async (suiteId, steering) => (DEV ? (await mock).mockSuite(suiteId) : call('/forge/suites/explore', { suiteId, steering }));
+export const saveSuiteTest = async (test) => (DEV ? (await mock).mockSuite(test.suiteId) : call('/forge/suites/tests/save', test));
+export const reviewSuiteTests = async (suiteId, testIds, decision) => (DEV ? (await mock).mockReview2(suiteId, testIds, decision) : call('/forge/suites/tests/review', { suiteId, testIds, decision }));
+export const runSuite = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/suites/run', payload));
+export const searchSources = async (query) => (DEV ? (await mock).mockSources(query) : call('/forge/suites/sources/search', { query }));
+export const suiteFromPageOptions = async (pageId) => (DEV ? { title: 'Checkout: product spec', address: 'https://staging.ninja-tasks.app', accounts: [{ id: 'a1', label: 'QA user', isDefault: true }], suites: [], jiraUrl: '#' } : call('/forge/confluence/suite-options', { pageId }));

@@ -76,7 +76,8 @@ class Status(BaseModel):
 
 class AgentSettings(BaseModel):
     startStatuses: list[Status] = Field(default_factory=list, max_length=10)
-    screens: list[Literal["desktop", "tablet", "phone"]] = Field(min_length=1, max_length=3)
+    screens: list[Literal["desktop", "tablet", "phone", "firefox", "edge", "safari"]] = Field(
+        min_length=1, max_length=6)
 
 
 @router.post("/forge/settings/agent/save")

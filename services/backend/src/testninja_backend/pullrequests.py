@@ -275,6 +275,7 @@ class BitbucketClient:
         if not token:
             raise RuntimeError("No Bitbucket app token yet; it arrives with the next event")
         root = (api_base or f"{BITBUCKET_API}/{workspace_uuid}").rstrip("/")
+        self.root = root
         self.base = f"{root}/2.0/repositories/{workspace_uuid}"
         self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
 
@@ -323,6 +324,46 @@ class BitbucketClient:
         return str(made.get("id"))
 
 
+    async def changed_files(self, repo: str, number: int) -> list[dict]:
+        """Files a pull request changes, with lines added and removed (at most 300)."""
+        out: list[dict] = []
+        # Bitbucket answers a pull request's diffstat with a redirect to the commits' diffstat,
+        # on api.bitbucket.org. Follow it through the same API base so the token goes with it.
+        url = f"{self.base}/{repo}/pullrequests/{number}/diffstat"
+        params: dict | None = {"pagelen": 100}
+        async with httpx.AsyncClient(timeout=20) as http:
+            for _ in range(3):
+                r = await http.get(url, headers=self.headers, params=params)
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                    loc = r.headers["location"]
+                    url = (f"{self.root}/2.0/repositories/{loc.split('/2.0/repositories/', 1)[1]}"
+                           if "/2.0/repositories/" in loc else loc)
+                    params = None
+                    continue
+                break
+        if r.status_code >= 400:
+            raise RuntimeError(f"Bitbucket answered {r.status_code} for the diffstat: "
+                               f"{r.text[:200]}")
+        page = r.json() if r.content else {}
+        path = None
+        while True:
+            for d in page.get("values", []):
+                f = (d.get("new") or d.get("old") or {}).get("path")
+                if f:
+                    out.append({"path": f, "added": d.get("lines_added") or 0,
+                                "removed": d.get("lines_removed") or 0,
+                                "status": d.get("status")})
+            nxt = page.get("next")
+            if not nxt or len(out) >= 300:
+                return out
+            path = (f"{self.root}/2.0/repositories/{nxt.split('/2.0/repositories/', 1)[1]}"
+                    if "/2.0/repositories/" in nxt else nxt)
+            async with httpx.AsyncClient(timeout=20) as http:
+                r = await http.get(path, headers=self.headers)
+            if r.status_code >= 400:
+                return out
+            page = r.json()
+
     async def reply(self, repo: str, number: int, parent_id: str | int | None, raw: str) -> None:
         body: dict = {"content": {"raw": raw}}
         if parent_id:
@@ -353,6 +394,9 @@ class BitbucketHost:
 
     async def deployments(self, pr: dict, commit: str) -> list[dict]:
         return []                              # Bitbucket has no deployment records to read
+
+    async def changed_files(self, pr: dict) -> list[dict]:
+        return await self.bb.changed_files(pr["repo_uuid"], pr["pr_number"])
 
     async def comment_texts(self, pr: dict) -> list[str]:
         return [((c.get("content") or {}).get("raw") or "")
@@ -453,6 +497,8 @@ async def token_refresh(ctx: Annotated[ForgeContext, Depends(forge_context)],
     await remember(ctx, tokens)
     if ctx.product == "jira":
         in_background(previews.resync_waiting(ctx.installation_id, limit=10))
+        from .suites import run_due
+        in_background(run_due(ctx.installation_id))
     return {"ok": True}
 
 
@@ -719,17 +765,46 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         """select id from test_accounts where installation_id = %s
            order by is_default desc, created_at limit 1""",
         (pr["jira_installation"],))).fetchone()
+    criteria, picked, impact = await with_impact(conn, pr, ticket, web=bool(web))
     run_id = await insert_and_launch(
         conn, installation_id=pr["jira_installation"], issue_key=pr["issue_key"],
         ticket=ticket, preview=pr["preview_url"] if web else None,
-        criteria=ticket["criteria"][:20], trigger=trigger, triggered_by=triggered_by,
+        criteria=criteria, trigger=trigger, triggered_by=triggered_by,
         steering=steering, viewport=screens[0], screens=screens,
         app_builds=run_builds or None, devices=run_devices or None,
         account_id=str(account[0]) if account else None,
         preview_trusted=pr.get("preview_trusted", True) is not False,
         pr={"id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"],
-            "number": pr["pr_number"], "commit": pr["head_commit"]})
+            "number": pr["pr_number"], "commit": pr["head_commit"]},
+        impact_id=impact)
+    await link_suite_tests(conn, run_id, picked)
     return run_id, None
+
+
+async def with_impact(conn, pr: dict, ticket: dict, *, web: bool = True
+                      ) -> tuple[list[str], list[dict], str | None]:
+    """The run's criteria: the work item's acceptance criteria, then the suite tests the pull
+    request's blast radius reaches (impact.py). Returns (criteria, picked tests, impact id)."""
+    from . import impact as impact_map
+    from .suites import criterion_text
+    criteria = list(ticket.get("criteria") or [])[:20]
+    try:
+        found = await asyncio.wait_for(impact_map.analyze(conn, pr, ticket), 60)
+    except Exception as err:  # the run goes on with the acceptance criteria alone
+        log.info("no blast radius for %s: %s", pr.get("id"), err)
+        return criteria, [], None
+    if not found:
+        return criteria, [], None
+    picked = [t for t in found["picked"] if web or t["kind"] == "api"]
+    picked = picked[:max(0, 20 - len(criteria))]
+    return criteria + [criterion_text(t) for t in picked], picked, found["id"]
+
+
+async def link_suite_tests(conn, run_id: str | None, picked: list[dict]) -> None:
+    from .suites import criterion_text
+    for t in picked if run_id else []:
+        await conn.execute("update criterion_results set test_id = %s where run_id = %s "
+                           "and criterion = %s", (t["id"], run_id, criterion_text(t)))
 
 
 # ---------------------------------------------------------------- comment commands
@@ -844,9 +919,9 @@ async def pr_state(conn, pr: dict) -> dict:
     baseline = None
     if current:
         results = [dict(zip(("position", "criterion", "status", "main_status", "blocker",
-                             "screen"), r))
+                             "screen", "test_id"), r))
                    for r in await (await conn.execute(
-            """select position, criterion, status, main_status, blocker, screen
+            """select position, criterion, status, main_status, blocker, screen, test_id
                from criterion_results where run_id = %s order by position""",
             (current["id"],))).fetchall()]
         baseline = await main_check(conn, current)

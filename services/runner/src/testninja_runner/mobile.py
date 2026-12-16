@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from .agent import CriterionResult
+from .apitools import secret_values
 from .clips import make_clips
 from .device_agent import DeviceRunState, build_device_agent, device_task_message
 from .devices import (
@@ -42,11 +43,16 @@ BACKDROP = "0xF4F4F2"   # behind the phones in the side-by-side video
 
 
 async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, evidence,
-                    password: str | None, t0: float) -> dict:
-    """Test the criteria whose screen is android or ios; returns the phone evidence."""
+                    password: str | None, t0: float, *, steps=None,
+                    web_url: str | None = None) -> dict:
+    """Test the criteria whose screen is android or ios (the app build), or safari (the
+    preview website in Safari on an iPhone, given as web_url); returns the phone evidence."""
+    from .live import phone_frames
     from .main import RUN_DEADLINE_S, run_agent_pass, within
 
-    apps: dict = inputs.get("apps") or {}
+    apps: dict = dict(inputs.get("apps") or {})
+    if web_url:
+        apps["safari"] = {"webUrl": web_url, "name": "Safari"}
     by_platform: dict[str, list[dict]] = {}
     for c in criteria:
         by_platform.setdefault(c["screen"], []).append(c)
@@ -58,7 +64,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
 
     for platform in list(by_platform):
         app = apps.get(platform) or {}
-        if not (app.get("downloadUrl") or app.get("assetName")):
+        if not (app.get("downloadUrl") or app.get("assetName") or app.get("webUrl")):
             await blocked(platform, f"No {LABEL.get(platform, platform)} build to test")
             by_platform.pop(platform)
     if not by_platform:
@@ -83,14 +89,19 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
         common = {"steering": inputs.get("steering"), "out_of_scope": inputs.get("outOfScope"),
                   "account": inputs.get("account"), "ticket_summary": inputs.get("ticketSummary"),
                   "ticket_context": inputs.get("ticketContext"),
-                  "guidance": inputs.get("guidance")}
+                  "guidance": inputs.get("guidance"), "api_hosts": inputs.get("apiHosts")}
+        try:
+            headers = await backend.access_headers()
+        except Exception:  # noqa: BLE001  (only used to mask values)
+            headers = {}
+        secrets = secret_values(headers, password)
 
         async def one(dev: Device) -> dict:
-            items = by_platform[dev.platform]
-            app = apps[dev.platform]
+            items = by_platform[dev.slot]
+            app = apps[dev.slot]
             texts = [c["text"] for c in items]
             positions = [c["position"] for c in items]
-            recording = f"/tmp/rec-{dev.platform}.mp4"
+            recording = f"/tmp/rec-{dev.slot}.mp4"
             actions: list[dict] = []
             not_tested: list[dict] = []
             next_notes: list[str] = []
@@ -100,16 +111,21 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
             if dev.app_id and "ERROR" in first_screen[:200]:
                 reason = (f"The app did not open on the {dev.label}: "
                           f"{first_screen.split(chr(10))[0][:200]}")
-                await blocked(dev.platform, reason)
+                await blocked(dev.slot, reason)
                 return {"notTested": [], "actions": [], "nextNotes": []}
             await sandbox.ad(dev, "logs", "start", check=False, timeout=60)
             await sandbox.ad(dev, "record", "start", recording, timeout=90)
             started = time.monotonic()
+            stop_frames = asyncio.Event()
+            frames = asyncio.create_task(phone_frames(sandbox, dev, backend, dev.slot,
+                                                      stop_frames))
+            if steps:
+                steps.add("screen", f"Testing on {dev.label}", screen=dev.slot, at=0.0)
 
             async def report(result: CriterionResult) -> None:
                 path = None
                 try:
-                    remote = f"/tmp/{dev.platform}-criterion-{result.position}.png"
+                    remote = f"/tmp/{dev.slot}-criterion-{result.position}.png"
                     await sandbox.ad(dev, "screenshot", remote, timeout=60)
                     local = workdir / Path(remote).name
                     await sandbox.download(remote, str(local))
@@ -124,14 +140,18 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                                     observed=result.observed, blocker=blocker,
                                     attempts=result.attempt, startedAt=result.started_at,
                                     judgedAt=result.at_seconds, screenshotPath=path,
-                                    steps=result.steps)
+                                    steps=result.steps, api=result.api)
 
             def state_for(crit: list[str], pos: list[int], attempt: int, judged: float):
                 return DeviceRunState(criteria=crit, positions=pos, attempt=attempt,
                                       recording_started=started, last_judged_at=judged,
                                       actions=actions, not_tested=not_tested,
                                       next_notes=next_notes, on_result=report,
-                                      sandbox=sandbox, device=dev, password=password)
+                                      sandbox=sandbox, device=dev, password=password,
+                                      steps=steps, screen=dev.slot,
+                                      api_hosts=inputs.get("apiHosts"),
+                                      password_hosts=inputs.get("passwordHosts"),
+                                      access_for=backend.access_for, secrets=secrets)
 
             remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
             state = state_for(texts, positions, 1, 0.0)
@@ -147,7 +167,9 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                      or (p in first and first[p].status == "failed")]
             remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
             if retry and not backend.cancelled and not usage.get("limitHit") and remaining > 150:
-                if dev.app_id:
+                if dev.web_url:
+                    await sandbox.ad(dev, "open", dev.web_url, check=False, timeout=180)
+                elif dev.app_id:
                     await sandbox.ad(dev, "open", dev.app_id, "--relaunch", check=False,
                                      timeout=180)
                 notes = [f"- \"{first[p].criterion}\": {first[p].status}; saw: "
@@ -163,17 +185,19 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
 
             out: dict = {"notTested": not_tested, "actions": actions, "nextNotes": next_notes,
                          "results": results}
+            stop_frames.set()
+            await asyncio.gather(frames, return_exceptions=True)
             try:
                 await sandbox.ad(dev, "record", "stop", timeout=180)
                 seconds = await _seconds(sandbox, recording)
-                local = workdir / f"{dev.platform}.mp4"
+                local = workdir / f"{dev.slot}.mp4"
                 await sandbox.download(recording, str(local))
-                path = await evidence.upload(str(local), f"recording-{dev.platform}.mp4",
+                path = await evidence.upload(str(local), f"recording-{dev.slot}.mp4",
                                              "video/mp4")
-                out["recording"] = {"screen": dev.platform, "path": path, "seconds": seconds,
+                out["recording"] = {"screen": dev.slot, "path": path, "seconds": seconds,
                                     "device": dev.label, "remote": recording}
             except Exception as err:
-                log.warning("%s recording failed: %s", dev.platform, err)
+                log.warning("%s recording failed: %s", dev.slot, err)
             out["problems"] = await _app_problems(sandbox, dev)
             return out
 
@@ -183,8 +207,8 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                     "appProblems": [], "clips": {}}
         for dev, part in zip(devices.values(), parts):
             if isinstance(part, BaseException):
-                log.error("%s part failed: %r", dev.platform, part)
-                await blocked_pending(backend, by_platform[dev.platform],
+                log.error("%s part failed: %r", dev.slot, part)
+                await blocked_pending(backend, by_platform[dev.slot],
                                       f"The {dev.label} run stopped: {type(part).__name__}")
                 continue
             ev["notTested"] += part["notTested"]
@@ -207,7 +231,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                 ev["sideBySidePath"] = await _side_by_side(sandbox, recs, evidence, workdir)
             except Exception as err:
                 log.warning("side-by-side video failed: %s", err)
-        ev["devices"] = {d.platform: d.label for d in devices.values()}
+        ev["devices"] = {d.slot: d.label for d in devices.values()}
         return ev
     finally:
         await stop_devices(limrun, devices)
@@ -258,7 +282,7 @@ async def _app_problems(sandbox: DeviceSandbox, dev: Device) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        out.append({"screen": dev.platform, "kind": kind, "text": text[:500]})
+        out.append({"screen": dev.slot, "kind": kind, "text": text[:500]})
     crashes = [p for p in out if p["kind"] == "crash"]
     return (crashes + [p for p in out if p["kind"] == "error"])[:20]
 

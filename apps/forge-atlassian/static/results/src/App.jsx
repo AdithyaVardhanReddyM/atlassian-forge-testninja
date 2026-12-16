@@ -13,13 +13,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { view } from '@forge/bridge';
 import {
   ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
-  Bot, Footprints, Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw,
-  Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Users, Wifi,
+  Bot, Footprints, Globe, History as HistoryIcon, Layers, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw,
+  MonitorSmartphone, Smartphone, Square, SlidersHorizontal, Tablet, Target, User, Users,
 } from 'lucide-react';
+import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo, SafariLogo } from '@/components/brands';
 import { cancelRun, getIssueState, getRun, githubSignIn, listBuilds, reviewPullRequest, startRun } from './api.js';
 import {
-  AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone,
+  AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone, onDevice,
 } from './mobile/parts.jsx';
+import ApiEvidence from './panel/ApiEvidence.jsx';
+import Impact from './panel/Impact.jsx';
+import LiveRun from './panel/LiveRun.jsx';
+import Logs from './panel/Logs.jsx';
 import CriterionActions, { CriterionNotes } from './panel/CriterionActions.jsx';
 import { RunMenu, ShareCard } from './panel/RunActions.jsx';
 import { useUserNames } from '@/lib/users';
@@ -38,16 +43,33 @@ export { verdictOf };
 // Web screens test the preview in a browser; android and ios install the app build on a cloud
 // Android emulator or iPhone simulator.
 const SCREENS = [
-  { value: 'desktop', label: 'Desktop', title: '1440 × 900', Icon: Monitor },
-  { value: 'tablet', label: 'Tablet', title: '820 × 1180', Icon: Tablet },
-  { value: 'phone', label: 'Phone', title: '393 × 852', Icon: Smartphone },
+  { value: 'desktop', label: 'Desktop', title: 'Chrome, 1440 × 900', Icon: Monitor },
+  { value: 'tablet', label: 'Tablet', title: 'Chrome, 820 × 1180', Icon: Tablet },
+  { value: 'phone', label: 'Phone', title: 'Chrome, 393 × 852', Icon: Smartphone },
+  { value: 'firefox', label: 'Firefox', title: 'Desktop Firefox, 1440 × 900', Icon: FirefoxLogo, browser: true },
+  { value: 'edge', label: 'Edge', title: 'Desktop Microsoft Edge, 1440 × 900', Icon: EdgeLogo, browser: true },
+  { value: 'safari', label: 'Safari', title: 'Safari on a cloud iPhone (the real Safari)', Icon: SafariLogo, browser: true },
   { value: 'android', label: 'Android', title: 'The app build on a cloud Android emulator', Icon: AndroidGlyph, app: true },
   { value: 'ios', label: 'iPhone', title: 'The app build on a cloud iPhone simulator', Icon: AppleGlyph, app: true },
 ];
-const WEB_SCREENS = SCREENS.filter((s) => !s.app);
+const WEB_SCREENS = SCREENS.filter((s) => !s.app && !s.browser);
+const BROWSER_SCREENS = SCREENS.filter((s) => s.browser);
 const APP_SCREENS = SCREENS.filter((s) => s.app);
+// Screens Chrome tests, together in the run's main recording.
+const isChrome = (screen) => ['desktop', 'tablet', 'phone'].includes(screen || 'desktop');
 const screenInfo = (v) => SCREENS.find((s) => s.value === v) || SCREENS[0];
 const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
+// A run on several screens checks each criterion once per screen, so a result's position counts
+// checks. `number` is the criterion's own number (the same on every screen), and every result
+// has its screen.
+function withNumbers(run) {
+  const numbers = new Map();
+  [...run.results].sort((a, b) => a.position - b.position).forEach((r) => {
+    if (!numbers.has(r.criterion)) numbers.set(r.criterion, numbers.size + 1);
+  });
+  const first = runScreens(run)[0];
+  return { ...run, results: run.results.map((r) => ({ ...r, number: numbers.get(r.criterion), screen: r.screen || first })) };
+}
 // Runs that nobody started from this panel, and who or what asked for them.
 const STARTED_BY = {
   agent: 'Asked of the TestNinja agent',
@@ -57,6 +79,8 @@ const STARTED_BY = {
   pr: 'Started by the pull request',
   bulk: 'Started with other work items',
   automation: 'Started by an automation rule',
+  suite: 'Test suite run',
+  schedule: 'Started on the suite’s schedule',
 };
 const runScreens = (run) => (run.screens?.length ? run.screens : [run.viewport || 'desktop']);
 
@@ -175,9 +199,9 @@ function Brand({ children, badge }) {
 
 function SectionTitle({ title, children }) {
   return (
-    <div className="mt-2 flex items-baseline justify-between gap-3">
+    <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
       <h3 className="m-0 text-[17px] font-bold leading-6 tracking-[-0.01em]">{title}</h3>
-      <span className="flex items-center gap-3 text-[13px] text-muted">{children}</span>
+      <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted">{children}</span>
     </div>
   );
 }
@@ -196,6 +220,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
   const [picked, setPicked] = useState(initialBuilds || {});
   const [devices, setDevices] = useState(initialDevices || {});
   const web = screens.filter((v) => !isPhone(v));
+  const sizes = screens.filter((v) => isChrome(v) && !isPhone(v));
+  const browsers = screens.filter((v) => BROWSER_SCREENS.some((b) => b.value === v));
   const phones = screens.filter(isPhone);
   useEffect(() => {
     let live = true;
@@ -217,7 +243,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
     }).catch(() => setCatalog({ builds: [], recent: [], settings: { devices: {} }, models: {}, osVersions: {} }));
     return () => { live = false; };
   }, [ticket.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setWeb = (v) => { setTouched(true); setScreens([...v, ...phones]); };
+  const setWeb = (v) => { setTouched(true); setScreens([...v, ...browsers, ...phones]); };
+  const setBrowsers = (v) => { setTouched(true); setScreens([...sizes, ...v, ...phones]); };
   const setPhones = (v) => { setTouched(true); setScreens([...web, ...v]); };
   const addBuild = (b) => {
     setCatalog((c) => ({ ...c, builds: [b, ...(c?.builds || []).filter((x) => x.id !== b.id)] }));
@@ -294,8 +321,12 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 
       <div className="grid gap-4 border-t border-line p-5 @lg:grid-cols-2">
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium leading-5">Web</span>
-          <ToggleRow label="Web screens" value={web} onChange={setWeb} options={WEB_SCREENS} />
+          <span className="flex items-center gap-1.5 text-[13px] font-medium leading-5"><ChromeLogo className="size-3.5 text-fg-2" />Web in Chrome</span>
+          <ToggleRow label="Web screens" value={sizes} onChange={setWeb} options={WEB_SCREENS} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium leading-5">Other browsers</span>
+          <ToggleRow label="Other browsers" value={browsers} onChange={setBrowsers} options={BROWSER_SCREENS} />
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium leading-5">Mobile app</span>
@@ -345,8 +376,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
         <span className="text-[13px] text-muted">
-          {phones.length && web.length ? 'Real browser and cloud phones, all screen recorded. ' : phones.length ? 'Cloud phones running your build, screen recorded. ' : 'Real browser, screen recorded. '}
-          {phones.length > 1 ? 'Both phones test at the same time.' : screens.length > 1 ? `Each criterion on ${screens.length} screens.` : 'Usually 1 to 3 minutes.'}
+          {phones.length && web.length ? 'Real browsers and cloud phones, all screen recorded. ' : phones.length ? 'Cloud phones running your build, screen recorded. ' : browsers.length ? 'Real browsers, each screen recorded. ' : 'Real browser, screen recorded. '}
+          {browsers.length || phones.length > 1 ? 'Browsers and phones test at the same time; watch them live.' : screens.length > 1 ? `Each criterion on ${screens.length} screens.` : 'Usually 1 to 3 minutes; watch it live.'}
         </span>
         <Button variant="primary" size={inline ? 'md' : 'lg'} loading={busy} disabled={!canRun}
           onClick={() => onRun({
@@ -383,7 +414,8 @@ function ToggleRow({ label, value, onChange, options }) {
 
 // ------------------------------------------------------------------ run
 
-function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged }) {
+export function Run({ run: given, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged, readOnly = false }) {
+  const run = useMemo(() => withNumbers(given), [given]);
   const [sharing, setSharing] = useState(false);
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
@@ -395,9 +427,12 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   const [focus, setFocus] = useState(null);
   const player = useRef(null);
   const phonePlayer = useRef(null);
+  const browserPlayers = useRef({});
   const phoneRecordings = (ev.deviceRecordings || []).filter((rec) => rec.url);
-  const onVideo = (r) => r.startedAt != null && (isPhone(r.screen)
-    ? phoneRecordings.some((rec) => rec.screen === r.screen) : Boolean(ev.recordingUrl));
+  const browserRecordings = (ev.browserRecordings || []).filter((rec) => rec.url);
+  const onVideo = (r) => r.startedAt != null && (onDevice(r.screen)
+    ? phoneRecordings.some((rec) => rec.screen === r.screen)
+    : isChrome(r.screen) ? Boolean(ev.recordingUrl) : browserRecordings.some((rec) => rec.screen === r.screen));
   const rows = useRef({});
   const current = active ? run.results.find((r) => r.status === 'pending')?.position : null;
 
@@ -408,12 +443,27 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   const jump = (r, fromPlayer) => {
     if (!r) return;
     setFocus(r.position);
-    if (!fromPlayer && r.startedAt != null && isPhone(r.screen) && phonePlayer.current) {
+    if (!fromPlayer && r.startedAt != null && onDevice(r.screen) && phonePlayer.current) {
       phonePlayer.current.seek(r);              // shows both phones at this criterion
       return;
     }
-    if (!fromPlayer && r.startedAt != null) player.current?.seek(r.startedAt);
+    if (!fromPlayer && r.startedAt != null) {
+      if (isChrome(r.screen)) player.current?.seek(r.startedAt);
+      else browserPlayers.current[r.screen]?.seek(r.startedAt);
+    }
     rows.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  // A moment in a log or the step list: the recording of that screen, at that time.
+  const seek = ({ at, screen }) => {
+    if (at == null) return;
+    if (onDevice(screen) && phonePlayer.current) {
+      const r = run.results.find((x) => x.screen === screen && x.startedAt != null && at >= x.startedAt - 1 && at <= x.judgedAt + 1);
+      if (r) phonePlayer.current.seek(r);
+      return;
+    }
+    const target = isChrome(screen) ? player.current : browserPlayers.current[screen];
+    target?.seek(Math.max(0, at - 0.5));
+    target?.reveal?.();
   };
   const firstProblem = ordered.find(isProblem);
 
@@ -422,7 +472,8 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       <RunHero run={run} runNumber={runNumber} runCount={runCount} isLatest={isLatest} busy={busy} current={current}
         done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
         onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null}
-        presets={presets} onShare={() => setSharing(true)} />
+        presets={presets} onShare={() => setSharing(true)} readOnly={readOnly} />
+      {active && <LiveRun run={run} />}
       {sharing && <ShareCard run={run} issueKey={run.issueKey} onClose={() => setSharing(false)} />}
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
@@ -445,7 +496,12 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
         <DevicePlayer ref={phonePlayer} recordings={phoneRecordings} results={run.results} devices={run.devices}
           playing={playing} onPlaying={setPlaying} onPick={jump} />
       )}
-      {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results.filter((r) => !isPhone(r.screen))} playing={playing} onPlaying={setPlaying} onPick={jump} />}
+      {ev.recordingUrl && <Recording ref={player} ev={ev} title={browserRecordings.length ? 'Chrome' : null} icon={ChromeLogo} results={run.results.filter((r) => isChrome(r.screen))} playing={playing} onPlaying={setPlaying} onPick={jump} />}
+      {browserRecordings.map((rec) => (
+        <Recording key={rec.screen} ref={(el) => { browserPlayers.current[rec.screen] = el; }} title={rec.device || screenInfo(rec.screen).label} icon={screenInfo(rec.screen).Icon}
+          ev={{ recordingUrl: rec.url, recordingSeconds: rec.seconds }} results={run.results.filter((r) => r.screen === rec.screen)}
+          playing={playing} onPlaying={setPlaying} onPick={jump} />
+      ))}
       {runScreens(run).length > 1 && run.results.length > 0 && (
         <>
           <SectionTitle title="By screen and device">{runScreens(run).length} places, each criterion on every one</SectionTitle>
@@ -465,7 +521,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
-            run={{ ...run, prOpen }} isLatest={isLatest} codingAgent={codingAgent} site={site} me={me} onChanged={onChanged}
+            run={readOnly ? null : { ...run, prOpen }} isLatest={isLatest} codingAgent={codingAgent} site={site} me={me} onChanged={onChanged}
             showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
@@ -473,12 +529,13 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
         ))}
       </ol>
 
-      {!active && <Evidence ev={ev} web={runScreens(run).some((v) => !isPhone(v))} phones={runScreens(run).filter(isPhone)} />}
+      {run.impact && <Impact impact={run.impact} results={run.results} />}
+      {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} />}
     </section>
   );
 }
 
-function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare }) {
+function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare, readOnly }) {
   const active = ACTIVE.includes(run.state);
   const verdict = verdictOf(run);
   const problems = run.counts.failed + run.counts.could_not_verify;
@@ -494,9 +551,9 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
   const onlyPhones = screenList.every((s) => s.app);
   const titleOf = (s) => (s.app ? deviceName(s.value, run.devices?.[s.value]) : `${s.label} ${s.title}`);
   const screen = screenList.length > 1
-    ? { Icon: onlyPhones ? Smartphone : screenList[screenList.length - 1].Icon, label: screenList.map((s) => s.label).join(', '), title: screenList.map(titleOf).join(' · ') }
+    ? { Icon: onlyPhones ? Smartphone : MonitorSmartphone, label: screenList.map((s) => s.label).join(', '), title: screenList.map(titleOf).join(' · ') }
     : { ...screenList[0], title: titleOf(screenList[0]) };
-  const subject = run.pullRequest ? `pull request #${run.pullRequest}` : 'this work item';
+  const subject = run.pullRequest ? `pull request #${run.pullRequest}` : run.suiteId ? 'the suite' : 'this work item';
   const currentRow = run.results.find((r) => r.position === current);
 
   return (
@@ -513,7 +570,7 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
               <span className={cn('text-[30px] font-extrabold leading-9 tracking-[-0.025em]', TONE_TEXT[verdict.tone])}>{verdict.label}</span>
               <div className="text-[15px] leading-[23px] text-fg-2">
                 {active
-                  ? (currentRow ? <>Checking criterion {current}{isPhone(currentRow.screen) ? ` on ${screenInfo(currentRow.screen).label}` : ''}: <RichText text={currentRow.criterion} className="inline [&_p]:inline" /></>
+                  ? (currentRow ? <>Checking criterion {current}{isPhone(currentRow.screen) ? ` on ${screenInfo(currentRow.screen).label}` : ''}: <RichText text={currentRow.title || currentRow.criterion} className="inline [&_p]:inline" /></>
                     : onlyPhones ? 'Starting the phones…' : 'Starting the browser…')
                   : <RichText text={run.summary} />}
               </div>
@@ -578,10 +635,11 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
             )}
             <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
           </div>
-          {!isLatest && !active && (
+          {!isLatest && !active && !readOnly && (
             <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} />
           )}
-          {isLatest && (
+          {readOnly && active && onCancel && <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>}
+          {isLatest && !readOnly && (
             <div className="flex items-center gap-2">
               {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} />}
               {active ? (
@@ -665,7 +723,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
           </a>
           <div className="mt-px flex flex-wrap gap-x-3 text-xs leading-[18px] text-muted">
             <span className="inline-flex items-center gap-1"><GitBranch className="size-3" aria-hidden="true" />{pr.branch}</span>
-            <span>{pr.host === 'github' ? 'GitHub' : 'Bitbucket'}, {pr.repo}</span>
+            <span className="inline-flex items-center gap-1"><HostLogo host={pr.host === 'github' ? 'github' : 'bitbucket'} className="size-3" />{pr.host === 'github' ? 'GitHub' : 'Bitbucket'}, {pr.repo}</span>
             {pr.authorName && <span>by {pr.authorName}</span>}
             {pr.fromFork && <span>from a fork</span>}
           </div>
@@ -743,7 +801,7 @@ function Approvers({ pr, me }) {
 
 // ------------------------------------------------------------------ recording
 
-const Recording = React.forwardRef(function Recording({ ev, results, playing, onPlaying, onPick }, ref) {
+const Recording = React.forwardRef(function Recording({ ev, results, playing, onPlaying, onPick, title, icon: TitleIcon }, ref) {
   const video = useRef(null);
   const [t, setT] = useState(0);
   const [started, setStarted] = useState(false);
@@ -753,12 +811,14 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
   const firstProblem = chapters.find(isProblem);
   const onScreen = chapters.find((c) => t >= c.startedAt && t <= c.judgedAt + 0.5);
 
+  const figure = useRef(null);
   React.useImperativeHandle(ref, () => ({
     seek: (s) => {
       if (!video.current) return;
       video.current.currentTime = s;
       video.current.play().catch(() => {});
     },
+    reveal: () => figure.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
   }));
 
   // N and P move between criteria while the recording is in view.
@@ -782,7 +842,8 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
 
   return (
     <Card as="figure" className="m-0 overflow-hidden">
-      <div className="relative bg-video">
+      {title && <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-[13px] font-semibold">{TitleIcon && <TitleIcon className="size-3.5 text-fg-2" />}{title}</div>}
+      <div ref={figure} className="relative bg-video">
         <video ref={video} src={ev.recordingUrl} controls preload="metadata" playsInline className="block aspect-[16/10] w-full bg-video object-contain"
           onTimeUpdate={tick} onPlay={() => { setStarted(true); tick(); }} onPause={() => onPlaying(null)}
           onLoadedMetadata={() => { if (firstProblem && video.current) { video.current.currentTime = firstProblem.startedAt; setT(firstProblem.startedAt); } }} />
@@ -805,13 +866,13 @@ const Recording = React.forwardRef(function Recording({ ev, results, playing, on
             {chapters.map((c) => {
               const on = onScreen?.position === c.position;
               return (
-                <button key={c.position} type="button" onClick={() => onPick(c)} title={c.criterion}
+                <button key={c.position} type="button" onClick={() => onPick(c)} title={c.title || c.criterion}
                   className={cn('flex min-w-0 flex-col gap-px rounded-[10px] border bg-surface px-3 py-2 text-left transition-colors duration-150 hover:bg-muted-bg',
                     on ? 'border-fg outline outline-1 outline-fg' : 'border-line')}>
                   <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-fg">
-                    <StatusMark tone={STATUS[c.status]?.tone} size={14} /><span className="truncate">{c.criterion}</span>
+                    <StatusMark tone={STATUS[c.status]?.tone} size={14} /><span className="truncate">{c.title || c.criterion}</span>
                   </span>
-                  <span className="text-xs text-muted">Criterion {c.position} at {clock(c.startedAt)}</span>
+                  <span className="text-xs text-muted">Criterion {c.number ?? c.position} at {clock(c.startedAt)}</span>
                 </button>
               );
             })}
@@ -875,7 +936,7 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
   useEffect(() => { if (problem) setExpanded(true); }, [problem]);
   const testing = live && current && pending;
   const label = pending ? (testing ? 'Testing now' : live ? 'Up next' : 'Waiting')
-    : problem ? `Criterion ${r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.position}`;
+    : problem ? `Criterion ${r.number ?? r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.number ?? r.position}`;
   const tone = pending ? (testing ? 'information' : 'neutral') : s.tone;
   const canOpen = !pending && !live;
 
@@ -883,20 +944,22 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
     <li ref={refFn} className={cn('overflow-hidden rounded-[14px] border bg-surface transition-[border-color] duration-200',
       highlighted ? 'border-fg' : 'border-line', pending && !testing && 'opacity-70')}>
       <button type="button" onClick={() => canOpen && setExpanded(!expanded)} aria-expanded={canOpen ? expanded : undefined}
-        className={cn('flex w-full items-start gap-3 border-0 bg-transparent px-4 py-[13px] text-left', canOpen ? 'cursor-pointer' : 'cursor-default')}>
+        className={cn('grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 border-0 bg-transparent px-4 py-[13px] text-left @md:grid-cols-[auto_minmax(0,1fr)_auto]', canOpen ? 'cursor-pointer' : 'cursor-default')}>
         {testing
           ? <span className="mt-px flex size-[26px] shrink-0 items-center justify-center rounded-full border-2 border-info border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
           : <StatusMark tone={pending ? 'empty' : tone} size={26} className="mt-px" label={s.label} />}
         <span className="min-w-0 flex-1">
           <span className={cn('block text-xs font-semibold leading-[18px]', problem ? TONE_TEXT[tone] : testing ? 'text-info-text' : 'text-muted')}>{label}</span>
-          <RichText text={r.criterion} className={cn('text-fg', problem && 'font-semibold')} />
+          <RichText text={r.title || r.criterion} className={cn('text-fg', problem && 'font-semibold')} />
         </span>
-        <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
+        {/* Tags sit under the text on a narrow panel, so the criterion keeps its width. */}
+        <span className="col-start-2 flex flex-wrap items-center gap-1.5 empty:hidden @md:col-start-3 @md:row-start-1 @md:flex-nowrap @md:pt-0.5">
           {showScreen && r.screen && <ScreenTag screen={r.screen} />}
           {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this PR</Badge>}
           {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
           {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
           {r.standing && <Badge tone="outline" size="sm" title="Checked on every run in this project"><Pin aria-hidden="true" />Standing check</Badge>}
+          {r.testId && r.group && <Badge tone="outline" size="sm" title="A test from the team's suite"><Layers aria-hidden="true" />{r.group}</Badge>}
           {r.disputed && <Badge tone="warning" size="sm">Disputed</Badge>}
           {r.status === 'not_tested' && <Badge tone="neutral" size="sm">Not tested</Badge>}
           {!problem && r.startedAt != null && <span className="font-mono text-xs text-muted">{clock(r.startedAt)}</span>}
@@ -910,6 +973,10 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
               text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
           </div>
           {r.overrideReason && <Finding icon={<Check />} label="Accepted because" text={r.overrideReason} />}
+          {r.plannedSteps?.length > 0 && !r.steps?.length && (
+            <Finding icon={<Footprints />} label="The test’s steps" text={r.plannedSteps.map((x, i) => `${i + 1}. ${x}`).join('\n')} />
+          )}
+          <ApiEvidence api={r.api} />
           {r.steps?.length > 0 && (
             <div className="rounded-[10px] border border-line px-3.5 py-3">
               <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold leading-4 text-fg-2 [&_svg]:size-3.5"><Footprints />Steps the tester took</div>
@@ -952,78 +1019,23 @@ function Finding({ icon, label, text, tone }) {
 
 // ------------------------------------------------------------------ evidence and history
 
-function Evidence({ ev, web = true, phones = [] }) {
-  const errors = ev.consoleErrors || [];
-  const requests = ev.failedRequests || [];
-  const notTested = ev.notTested || [];
-  const problems = ev.appProblems || [];
-  const crashes = problems.filter((x) => x.kind === 'crash');
-  const [tab, setTab] = useState(null);
-  if (!ev.recordingUrl && !(ev.deviceRecordings || []).length && !errors.length && !requests.length && !notTested.length && !problems.length) return null;
-  const tiles = [
-    ...(web ? [
-      { key: 'console', Icon: Terminal, n: errors.length, label: errors.length === 1 ? 'console error' : 'console errors', tone: errors.length ? 'danger' : 'success',
-        sub: errors.length ? errors[0].text : 'None during the run' },
-      { key: 'network', Icon: Wifi, n: requests.length, label: requests.length === 1 ? 'failed request' : 'failed requests', tone: requests.length ? 'danger' : 'success',
-        sub: requests.length ? `${requests[0].status} ${shortUrl(requests[0].url, 40)}` : 'Every request succeeded' },
-    ] : []),
-    ...(phones.length ? [
-      { key: 'app', Icon: Smartphone, n: crashes.length || problems.length,
-        label: crashes.length ? (crashes.length === 1 ? 'app crash' : 'app crashes') : problems.length === 1 ? 'app error logged' : 'app errors logged',
-        tone: crashes.length ? 'danger' : problems.length ? 'warning' : 'success',
-        sub: problems.length ? problems[0].text : 'The app logged no crashes or errors' },
-    ] : []),
-    { key: 'skipped', Icon: EyeOff, n: notTested.length, label: 'not tested', tone: 'neutral',
-      sub: notTested.length ? notTested[0].why : 'Everything in scope was exercised' },
-  ];
-  return (
-    <div className="flex flex-col gap-3">
-      <SectionTitle title="Evidence">
-        {ev.contactSheetUrl && <a href={ev.contactSheetUrl} onClick={(e) => openLink(e, ev.contactSheetUrl)} className="font-medium">Every screen change</a>}
-      </SectionTitle>
-      <div className="grid gap-2.5 @lg:grid-cols-3">
-        {tiles.map((t) => (
-          <button key={t.key} type="button" aria-expanded={tab === t.key} onClick={() => setTab(tab === t.key ? null : t.key)}
-            className={cn('flex min-w-0 items-center gap-3 rounded-[14px] border bg-surface px-4 py-3.5 text-left transition-colors duration-150 hover:bg-muted-bg',
-              tab === t.key ? 'border-fg' : 'border-line')}>
-            <t.Icon className={cn('size-[22px] shrink-0', t.tone === 'neutral' ? 'text-muted' : TONE_TEXT[t.tone])} strokeWidth={1.8} aria-hidden="true" />
-            <span className="flex min-w-0 flex-col">
-              <span className="text-[13px] font-semibold"><span className={t.tone === 'neutral' ? undefined : TONE_TEXT[t.tone]}>{t.n}</span> {t.label}</span>
-              <span className="truncate text-xs text-muted">{t.sub}</span>
-            </span>
-          </button>
+// One bar per check; a run with many checks (a suite run) gets a fixed-width bar split by result.
+const BAR_ORDER = ['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'];
+function RunBars({ counts }) {
+  const total = BAR_ORDER.reduce((n, k) => n + (counts[k] || 0), 0);
+  if (total > 10) {
+    return (
+      <span className="flex h-5 w-[64px] shrink-0 items-end gap-[3px]" aria-hidden="true">
+        {BAR_ORDER.filter((k) => counts[k]).map((k) => (
+          <i key={k} className="h-5 min-w-1.5 rounded-[3px]" style={{ flexGrow: counts[k], background: TONE_FILL[STATUS[k].tone] }} />
         ))}
-      </div>
-      {tab && (
-        <div className="overflow-hidden rounded-[14px] border border-line">
-          {tab === 'console' && (errors.length
-            ? <LogList items={errors.map((e) => [e.kind === 'uncaught' ? 'Uncaught' : 'Error', e.text])} mono />
-            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />No errors in the browser console during the run.</p>)}
-          {tab === 'network' && (requests.length
-            ? <LogList items={requests.map((q) => [String(q.status), `${q.method} ${shortUrl(q.url, 90)}`])} mono />
-            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />Every request the page made succeeded.</p>)}
-          {tab === 'app' && (problems.length
-            ? <LogList items={problems.map((x) => [`${screenInfo(x.screen).label} ${x.kind === 'crash' ? 'crash' : 'error'}`, x.text])} mono />
-            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />The app logged no crashes or errors during the run.</p>)}
-          {tab === 'skipped' && (notTested.length
-            ? <LogList items={notTested.map((n) => [null, `**${n.what}**: ${n.why}`])} rich />
-            : <p className="m-0 px-4 py-3 text-[13px] text-fg-2">Everything in scope was exercised.</p>)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LogList({ items, mono, rich }) {
+      </span>
+    );
+  }
   return (
-    <ul className="m-0 list-none divide-y divide-line p-0">
-      {items.map(([kind, text], i) => (
-        <li key={i} className={cn('flex gap-3 px-4 py-2.5 text-[13px] leading-5', mono && 'font-mono text-xs')}>
-          {kind && <span className="shrink-0 font-semibold text-danger-text">{kind}</span>}
-          {rich ? <RichText text={text} /> : <span className="min-w-0 break-words text-fg-2">{text}</span>}
-        </li>
-      ))}
-    </ul>
+    <span className="flex h-5 shrink-0 items-end gap-[3px]" aria-hidden="true">
+      {BAR_ORDER.flatMap((k) => Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className="h-5 w-1.5 rounded-[3px]" style={{ background: TONE_FILL[STATUS[k].tone] }} />))}
+    </span>
   );
 }
 
@@ -1039,15 +1051,13 @@ function History({ runs, current, onOpen }) {
           return (
             <li key={r.id}>
               <button type="button" onClick={() => onOpen(r.id)} aria-current={on ? 'true' : undefined}
-                className="flex w-full items-center gap-3.5 border-0 bg-transparent px-4 py-3 text-left transition-colors duration-150 hover:bg-muted-bg">
-                <span className="flex h-5 items-end gap-[3px]" aria-hidden="true">
-                  {['passed', 'overridden', 'failed', 'could_not_verify', 'not_tested', 'pending'].flatMap((k) =>
-                    Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className="h-5 w-1.5 rounded-[3px]" style={{ background: TONE_FILL[STATUS[k].tone] }} />))}
-                </span>
-                <span className={cn('w-[104px] shrink-0 font-bold', TONE_TEXT[v.tone])}>{v.label}</span>
-                <span className="min-w-0 flex-1 truncate text-fg-2">{r.commit ? `Commit ${r.commit.slice(0, 7)}, ` : ''}{r.statusLine}{r.outdated ? ' (outdated)' : ''}</span>
-                {on && <Badge tone="outline" size="sm">Showing</Badge>}
-                <span className="w-[76px] shrink-0 text-right text-[13px] text-muted">{ago(r.createdAt)}</span>
+                className="flex w-full flex-wrap items-center gap-x-3.5 gap-y-1 border-0 bg-transparent px-4 py-3 text-left transition-colors duration-150 hover:bg-muted-bg @md:flex-nowrap">
+                <RunBars counts={counts} />
+                <span className={cn('shrink-0 font-bold @md:w-[104px]', TONE_TEXT[v.tone])}>{v.label}</span>
+                {/* On a narrow panel the summary takes its own line instead of shrinking to a few letters. */}
+                <span className="order-last basis-full truncate text-[13px] text-fg-2 @md:order-none @md:min-w-0 @md:flex-1 @md:basis-auto @md:text-sm">{r.commit ? `Commit ${r.commit.slice(0, 7)}, ` : ''}{r.statusLine}{r.outdated ? ' (outdated)' : ''}</span>
+                {on && <Badge tone="outline" size="sm" className="ml-auto @md:ml-0">Showing</Badge>}
+                <span className={cn('shrink-0 text-right text-[13px] text-muted @md:w-[76px]', !on && 'ml-auto @md:ml-0')}>{ago(r.createdAt)}</span>
               </button>
             </li>
           );

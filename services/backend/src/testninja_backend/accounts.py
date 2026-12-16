@@ -25,10 +25,16 @@ LOGIN_CRITERION = ("Sign in with the saved test account and reach a page that sh
                    "signed in (for example your name, an avatar, or a sign-out control).")
 
 
-def require_settings(ctx: ForgeContext) -> None:
-    if ctx.module_key and not ctx.module_key.endswith(SETTINGS_MODULE):
+def require_settings(ctx: ForgeContext, also: tuple[str, ...] = ()) -> None:
+    if ctx.module_key and not ctx.module_key.endswith((SETTINGS_MODULE, *also)):
         raise HTTPException(403, {"error": "Test accounts can only be changed on the TestNinja "
                                            "settings page."})
+
+
+# Besides the settings page, a new test account can be added where a test suite is set up: the
+# TestNinja page in Jira, and "Create a test suite from this page" in Confluence. Passwords go in
+# and never come back, as on the settings page.
+ADD_ACCOUNT_MODULES = ("testninja-page", "testninja-cf-suite")
 
 
 def present(row: dict) -> dict:
@@ -82,7 +88,7 @@ class SaveAccount(BaseModel):
 @router.post("/forge/settings/accounts/save")
 async def accounts_save(body: SaveAccount,
                         ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
-    require_settings(ctx)
+    require_settings(ctx, also=ADD_ACCOUNT_MODULES if not body.id else ())
     from .runs import upsert_installation
     await upsert_installation(ctx)
     login_url = (body.loginUrl or "").strip() or None
