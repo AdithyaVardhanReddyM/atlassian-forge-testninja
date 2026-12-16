@@ -12,7 +12,10 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from . import db
@@ -28,11 +31,18 @@ from .pullrequests import router as pr_router
 from .runs import router as runs_router
 from .sample import router as sample_router
 from .vercel import router as vercel_router
+from .bulk import router as bulk_router
+from .confluence_routes import router as confluence_router
+from .dashboards import router as dashboards_router
+from .feedback import router as feedback_router
+from .presets import router as presets_router
+from .rules import router as rules_router
+from .sharing import router as sharing_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 
 @asynccontextmanager
@@ -58,6 +68,25 @@ app.include_router(github_router)
 app.include_router(agent_router)
 app.include_router(agent_settings_router)
 app.include_router(mcp_router)
+app.include_router(feedback_router)
+app.include_router(sharing_router)
+app.include_router(presets_router)
+app.include_router(bulk_router)
+app.include_router(dashboards_router)
+app.include_router(rules_router)
+app.include_router(confluence_router)
+
+
+ASSETS = Path(__file__).resolve().parent / "static"
+
+
+@app.get("/assets/{name}")
+async def asset(name: str) -> Response:
+    """TestNinja's icon for Jira gadget thumbnails and the development panel."""
+    if name not in {"testninja-icon-256.png", "testninja-icon-64.png"}:
+        raise HTTPException(404)
+    return Response((ASSETS / name).read_bytes(), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/health")

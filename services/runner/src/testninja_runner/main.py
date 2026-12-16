@@ -247,6 +247,14 @@ async def test_run(backend: Backend) -> None:
     t0 = time.monotonic()
     browser: BrowserSandbox = await open_browser_sandbox(run_id=backend.run_id[:8])
     workdir = Path(tempfile.mkdtemp(prefix="testninja-"))
+    # A preset's language and colour scheme: Chromium starts with the language (navigator
+    # language and Accept-Language), and the page is asked for dark or light colours.
+    locale, scheme = inputs.get("locale"), inputs.get("colorScheme")
+    if locale:
+        browser.env["AGENT_BROWSER_ARGS"] = f"--lang={locale}\n--accept-lang={locale}"
+        headers = {**headers, "Accept-Language": f"{locale},{locale.split('-')[0]};q=0.9"}
+    if scheme in ("dark", "light"):
+        browser.env["AGENT_BROWSER_COLOR_SCHEME"] = scheme
 
     async def open_preview() -> None:
         # Access headers go to the preview's own address only, for the whole run.
@@ -256,6 +264,8 @@ async def test_run(backend: Backend) -> None:
 
     try:
         await use_screen(browser, groups[0][0])
+        if scheme in ("dark", "light"):
+            await browser.browser("set", "media", scheme, check=False)
         # Wait until the preview answers (a fresh deploy can take a minute), and stop with a
         # plain reason when a login wall or an IP allowlist is in the way.
         blocker = await wait_until_ready(browser, preview, headers)
@@ -290,7 +300,7 @@ async def test_run(backend: Backend) -> None:
                                 expected=result.expected, observed=result.observed,
                                 blocker=blocker, attempts=result.attempt,
                                 startedAt=result.started_at, judgedAt=result.at_seconds,
-                                screenshotPath=path)
+                                screenshotPath=path, steps=result.steps)
 
         # One recording per screen, joined at the end. Offsets are kept on the joined video's
         # timeline: each screen's clock starts where the previous recordings end.
@@ -301,7 +311,9 @@ async def test_run(backend: Backend) -> None:
         video_at = 0.0
         common = {"steering": inputs.get("steering"), "out_of_scope": inputs.get("outOfScope"),
                   "account": account, "ticket_summary": inputs.get("ticketSummary"),
-                  "ticket_context": inputs.get("ticketContext")}
+                  "ticket_context": inputs.get("ticketContext"),
+                  "guidance": inputs.get("guidance")}
+        next_notes: list[str] = []
         for k, (screen, items) in enumerate(groups):
             remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
             if backend.cancelled or usage.get("limitHit") or remaining < 90:
@@ -310,6 +322,8 @@ async def test_run(backend: Backend) -> None:
             positions = [c["position"] for c in items]
             if k > 0:
                 await use_screen(browser, screen)
+                if scheme in ("dark", "light"):
+                    await browser.browser("set", "media", scheme, check=False)
                 await open_preview()
             part = f"/tmp/screen-{k}.webm"
             await browser.start_recording(part)
@@ -317,7 +331,7 @@ async def test_run(backend: Backend) -> None:
                              password=password, password_hosts=password_hosts,
                              preview_url=preview, recording_started=time.monotonic() - video_at,
                              last_judged_at=video_at, actions=actions, not_tested=not_tested,
-                             on_result=report)
+                             on_result=report, next_notes=next_notes)
             completed = await within(run_agent_pass(state, task_message(
                 preview, criteria, viewport=screen, **common), 12 * len(criteria) + 8, usage),
                 remaining - 30, usage)
@@ -343,7 +357,7 @@ async def test_run(backend: Backend) -> None:
                                   last_judged_at=state.offset(), actions=actions,
                                   not_tested=not_tested, on_result=report,
                                   password=password, password_hosts=password_hosts,
-                                  preview_url=preview)
+                                  preview_url=preview, next_notes=next_notes)
                 await within(run_agent_pass(state2, task_message(
                     preview, state2.criteria, retry_notes=notes, viewport=screen, **common),
                     12 * len(retry) + 10, usage), remaining - 60, usage)
@@ -360,7 +374,8 @@ async def test_run(backend: Backend) -> None:
         ev: dict = {"recordingSeconds": round(video_at, 1),
                     "consoleErrors": parse_console_errors(console, errors),
                     "failedRequests": parse_failed_requests(network),
-                    "notTested": not_tested, "actions": actions[-400:]}
+                    "notTested": not_tested, "actions": actions[-400:],
+                    "nextNotes": next_notes[:3]}
         try:
             await join_recordings(browser, parts, "/tmp/run.webm")
             await browser.download("/tmp/run.webm", str(workdir / "run.webm"))

@@ -230,3 +230,30 @@ What the first runs taught, and the fixes:
   its Markdown, turning work item keys and preview links into smart links.
 - A follow-up typed into the agent session panel of a mention whose task had already completed
   failed in Jira with "Something went wrong" without any request reaching the backend.
+
+## Jira everywhere and Confluence (phases 5 and 7, 16 Dec 2026)
+
+- One Forge app now covers Jira (required) and Confluence (optional) through `app.compatibility`;
+  Forge CLI 14.2.0 accepts it. `forge install --upgrade` on Jira, then
+  `forge install -p Confluence -s <site> -e development`. Jira and Confluence share one
+  installation id.
+- Confluence calls work with the system token from a Jira invocation too, at the Confluence
+  `tenantApiBaseUrl` (`https://<site>/gateway/api/ex/confluence/<cloudId>`) found in the
+  token's installation contexts. The community-reported 401 did not happen here.
+- Confluence spaces come as `global`, `onboarding`, `collaboration`, `knowledge_base` and
+  `personal`; listing only `type=global` hid the dev site's only team space.
+- Forge custom fields are not in `/rest/api/3/field`, and the app token sees nothing in
+  `/rest/api/3/field/search` (it needs admin rights). Writing works with the field key
+  `<app id>__<ENVIRONMENT>__<module key>` in `POST /rest/api/3/app/field/value` (204).
+  JQL `"TestNinja status" = Passed` and the property alias `testninjaGate = block` both work.
+- Builds sent to `/rest/builds/0.1/bulk` with `associations` show in the development panel
+  (`successfulBuildCount` 1 after a passing run).
+- The byline's text comes from a content property (`contentPropertyKey`) the backend writes:
+  "1 of 4 passed" with no Forge function. A fixed `viewportSize` on the byline cut its popup
+  short; without it the popup fits its content.
+- The context menu ("Check on the app") opens as a small popup in view mode, from the
+  selection toolbar's ⋯ menu under Apps.
+- A full loop on KAN-3: the run wrote the issue property, the build and the KAN report page;
+  the tester's note ("clearing the search box with Backspace updates the list at once") was
+  added to Testing notes, and a sentence checked from the report page passed on
+  ninja-tasks.vercel.app.

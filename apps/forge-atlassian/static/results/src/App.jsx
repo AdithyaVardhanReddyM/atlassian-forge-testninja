@@ -13,10 +13,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { view } from '@forge/bridge';
 import {
   ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
-  Bot, Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Pencil, Play, RotateCw,
-  Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Wifi,
+  Bot, Footprints, Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw,
+  Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Users, Wifi,
 } from 'lucide-react';
 import { cancelRun, getIssueState, getRun, githubSignIn, reviewPullRequest, startRun } from './api.js';
+import CriterionActions, { CriterionNotes } from './panel/CriterionActions.jsx';
+import { RunMenu, ShareCard } from './panel/RunActions.jsx';
+import { useUserNames } from '@/lib/users';
 import RichText, { shortUrl } from './RichText.jsx';
 import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -42,6 +45,8 @@ const STARTED_BY = {
   comment: 'Asked for in a comment',
   mcp: 'Started by a coding agent',
   pr: 'Started by the pull request',
+  bulk: 'Started with other work items',
+  automation: 'Started by an automation rule',
 };
 const runScreens = (run) => (run.screens?.length ? run.screens : [run.viewport || 'desktop']);
 
@@ -130,7 +135,9 @@ export default function App() {
       )}
       {shown
         ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length}
-            ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests} />
+            ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests}
+            presets={data.presets || []} codingAgent={data.codingAgent} site={(data.site || '').replace(/\/$/, '')} me={data.accountId}
+            prOpen={(data.pullRequests || []).some((pr) => pr.state === 'open')} onChanged={() => load(issueKey)} />
         : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} /></>}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
     </Shell>
@@ -288,7 +295,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 
 // ------------------------------------------------------------------ run
 
-function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests }) {
+function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged }) {
+  const [sharing, setSharing] = useState(false);
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
   const total = run.results.length;
@@ -317,7 +325,9 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
     <section className="flex flex-col gap-4">
       <RunHero run={run} runNumber={runNumber} runCount={runCount} isLatest={isLatest} busy={busy} current={current}
         done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
-        onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null} />
+        onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null}
+        presets={presets} onShare={() => setSharing(true)} />
+      {sharing && <ShareCard run={run} issueKey={run.issueKey} onClose={() => setSharing(false)} />}
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
       {run.steering && run.trigger !== 'baseline' && (
@@ -348,6 +358,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
+            run={{ ...run, prOpen }} isLatest={isLatest} codingAgent={codingAgent} site={site} me={me} onChanged={onChanged}
             showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
@@ -360,7 +371,7 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   );
 }
 
-function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump }) {
+function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare }) {
   const active = ACTIVE.includes(run.state);
   const verdict = verdictOf(run);
   const problems = run.counts.failed + run.counts.could_not_verify;
@@ -434,6 +445,11 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
                 <GitCommitHorizontal className="size-3.5 text-muted" aria-hidden="true" />{run.commit.slice(0, 7)}
               </span>
             )}
+            {run.preset?.name && (
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg-2">
+                <Palette className="size-3.5 text-muted" aria-hidden="true" />{run.preset.name}
+              </span>
+            )}
             {STARTED_BY[run.trigger] && run.trigger !== 'pr' && (
               <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg-2">
                 <Bot className="size-3.5 text-muted" aria-hidden="true" />{STARTED_BY[run.trigger]}
@@ -441,8 +457,12 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
             )}
             <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
           </div>
+          {!isLatest && !active && (
+            <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} />
+          )}
           {isLatest && (
             <div className="flex items-center gap-2">
+              {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} />}
               {active ? (
                 <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>
               ) : (
@@ -538,6 +558,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
         </div>
       )}
 
+      {pr.state === 'open' && pr.approvalsRequired > 1 && <Approvers pr={pr} me={me} />}
       {pr.approval && (
         <div className="flex items-start gap-2.5 border-t border-line px-[18px] py-3 text-[13px] leading-5 text-fg-2">
           <StatusMark tone={pr.approval.decision === 'approved' ? 'success' : 'danger'} size={16} className="mt-0.5" />
@@ -555,7 +576,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
           {canReview && !blockedAsAuthor && (
             <span className="flex gap-2">
               {pr.approval?.decision !== 'changes_requested' && <Button size="sm" onClick={() => setMode('changes_requested')}>Request changes</Button>}
-              {pr.approval?.decision !== 'approved' && <Button size="sm" variant="primary" onClick={() => setMode('approved')}><Check aria-hidden="true" />Approve</Button>}
+              {pr.approval?.decision !== 'approved' && !(pr.approvers || []).some((a) => a.accountId === me) && <Button size="sm" variant="primary" onClick={() => setMode('approved')}><Check aria-hidden="true" />Approve</Button>}
             </span>
           )}
         </div>
@@ -581,6 +602,21 @@ function PullRequestCard({ pr, me, onReviewed }) {
         </div>
       )}
     </Card>
+  );
+}
+
+// Several approvals per commit: who has approved so far.
+function Approvers({ pr, me }) {
+  const names = useUserNames(pr.approvers.map((a) => a.accountId));
+  const n = pr.approvers.length;
+  return (
+    <div className="flex items-start gap-2.5 border-t border-line px-[18px] py-3 text-[13px] leading-5 text-fg-2">
+      <Users className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+      <span>
+        <strong className="font-semibold text-fg">{n} of {pr.approvalsRequired} approvals</strong> for commit {pr.commit?.slice(0, 7)}
+        {n > 0 && <>: {pr.approvers.map((a) => (a.accountId === me ? 'you' : names[a.accountId] || 'a teammate')).join(', ')}</>}
+      </span>
+    </div>
   );
 }
 
@@ -710,7 +746,7 @@ function MainCheck({ check, results }) {
   return <Message tone="information" title={title}>{`This pull request did not cause ${them}, so approving needs no reason for ${them}.${rest}`}</Message>;
 }
 
-function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen }) {
+function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen, run, isLatest, codingAgent, site, me, onChanged }) {
   const s = STATUS[r.status] || STATUS.pending;
   const problem = isProblem(r);
   const pending = r.status === 'pending';
@@ -720,7 +756,7 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
   const label = pending ? (testing ? 'Testing now' : live ? 'Up next' : 'Waiting')
     : problem ? `Criterion ${r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.position}`;
   const tone = pending ? (testing ? 'information' : 'neutral') : s.tone;
-  const canOpen = !pending && (r.expected || r.observed || r.blocker || r.screenshotUrl || r.overrideReason);
+  const canOpen = !pending && !live;
 
   return (
     <li ref={refFn} className={cn('overflow-hidden rounded-[14px] border bg-surface transition-[border-color] duration-200',
@@ -739,6 +775,8 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
           {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this PR</Badge>}
           {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
           {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
+          {r.standing && <Badge tone="outline" size="sm" title="Checked on every run in this project"><Pin aria-hidden="true" />Standing check</Badge>}
+          {r.disputed && <Badge tone="warning" size="sm">Disputed</Badge>}
           {r.status === 'not_tested' && <Badge tone="neutral" size="sm">Not tested</Badge>}
           {!problem && r.startedAt != null && <span className="font-mono text-xs text-muted">{clock(r.startedAt)}</span>}
         </span>
@@ -751,6 +789,14 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
               text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
           </div>
           {r.overrideReason && <Finding icon={<Check />} label="Accepted because" text={r.overrideReason} />}
+          {r.steps?.length > 0 && (
+            <div className="rounded-[10px] border border-line px-3.5 py-3">
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold leading-4 text-fg-2 [&_svg]:size-3.5"><Footprints />Steps the tester took</div>
+              <ol className="m-0 flex flex-col gap-0.5 pl-5 text-[13px] leading-5">
+                {r.steps.map((step, i) => <li key={i}><RichText text={step} className="inline [&_p]:inline" /></li>)}
+              </ol>
+            </div>
+          )}
           {(r.screenshotUrl || onJump || r.attempts > 1) && (
             <div className="flex flex-wrap items-center gap-3.5">
               {r.screenshotUrl && (
@@ -765,6 +811,8 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
               </div>
             </div>
           )}
+          <CriterionNotes r={r} me={me} />
+          {run && <CriterionActions r={r} run={run} isLatest={isLatest} codingAgent={codingAgent} site={site} onChanged={onChanged} />}
         </div>
       )}
     </li>

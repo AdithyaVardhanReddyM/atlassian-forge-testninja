@@ -57,6 +57,40 @@ class ForgeContext:
     product: str = "jira"                 # which of our apps was invoked: jira or bitbucket
     workspace_id: str | None = None       # Bitbucket workspace uuid, for the Bitbucket app
     api_base_url: str | None = None       # where this installation's product API calls go
+    # Which product's module or event made this call (jira, confluence, bitbucket): one
+    # installation covers Jira and Confluence, and each product's token is kept apart.
+    invoked_product: str = "jira"
+    confluence_base: str | None = None    # Confluence's API address on this site, if installed
+    environment_id: str | None = None
+
+
+def product_contexts(app: dict) -> dict[str, dict]:
+    """{"jira": {...}, "confluence": {...}} from the token's installation contexts."""
+    out: dict[str, dict] = {}
+    for c in (app.get("installation") or {}).get("contexts") or []:
+        if not isinstance(c, dict):
+            continue
+        name = (c.get("name") or c.get("resourceOwner") or "").lower()
+        ari = c.get("ari") or c.get("id") or ""
+        if not name and "::site/" in ari:
+            name = ari.split(":")[2] if ari.count(":") >= 2 else ""
+        if name:
+            out[name] = c
+    return out
+
+
+def invoked_product(claims: dict, product: str) -> str:
+    if product == "bitbucket":
+        return product
+    app = claims.get("app") or {}
+    base = app.get("tenantApiBaseUrl") or app.get("apiBaseUrl") or ""
+    if "/ex/confluence/" in base:
+        return "confluence"
+    ext = ((claims.get("context") or {}).get("extension") or {}).get("type") or ""
+    mtype = ((app.get("module") or {}).get("type") or "")
+    if ext.startswith("confluence") or ext == "macro" or mtype.startswith(("xen:", "confluence")):
+        return "confluence"
+    return "jira"
 
 
 def verify_fit(token: str) -> ForgeContext:
@@ -89,7 +123,24 @@ def verify_fit(token: str) -> ForgeContext:
         product=aris.get(aud, "jira"),
         workspace_id=context.get("workspaceId") or (context.get("workspace") or {}).get("uuid"),
         api_base_url=app.get("apiBaseUrl"),
+        invoked_product=invoked_product(claims, aris.get(aud, "jira")),
+        confluence_base=confluence_base(app),
+        environment_id=(app.get("environment") or {}).get("id"),
     )
+
+
+def confluence_base(app: dict) -> str | None:
+    """Confluence's API address for this site: from the Confluence installation context, or
+    from the call itself when a Confluence module made it."""
+    ctx = product_contexts(app).get("confluence")
+    if ctx:
+        base = ctx.get("tenantApiBaseUrl") or ctx.get("apiBaseUrl")
+        if base:
+            return base.rstrip("/")
+        if ctx.get("cloudId"):
+            return f"https://api.atlassian.com/ex/confluence/{ctx['cloudId']}"
+    own = app.get("tenantApiBaseUrl") or app.get("apiBaseUrl") or ""
+    return own.rstrip("/") if "/ex/confluence/" in own else None
 
 
 def installation_cloud_id(app: dict) -> str | None:

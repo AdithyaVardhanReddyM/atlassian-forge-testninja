@@ -86,6 +86,7 @@ class CriterionResult:
     at_seconds: float
     attempt: int = 1
     blocker: str | None = None
+    steps: list[str] | None = None
 
 
 @dataclass
@@ -96,6 +97,8 @@ class RunState:
     results: list[CriterionResult] = field(default_factory=list)
     actions: list[dict] = field(default_factory=list)
     not_tested: list[dict] = field(default_factory=list)
+    # Practical notes for the next tester, added to the team's report page in Confluence.
+    next_notes: list[str] = field(default_factory=list)
     # Criterion numbers shown to the agent map to these positions on the ticket.
     positions: list[int] | None = None
     attempt: int = 1
@@ -202,7 +205,8 @@ def build_agent(state: RunState) -> LlmAgent:
         return await _run("eval", script)
 
     async def record_result(criterion_number: int, status: str, expected: str,
-                            observed: str, blocker: str = "") -> str:
+                            observed: str, blocker: str = "",
+                            steps: list[str] | None = None) -> str:
         """Record the result for one acceptance criterion, right after testing it.
 
         criterion_number: 1-based number of the criterion in the list you were given.
@@ -212,6 +216,9 @@ def build_agent(state: RunState) -> LlmAgent:
         and how a person could unblock it.
         blocker: for could_not_verify only, the blocker in under eight plain words, e.g.
         "feature flag bulk-archive is off" or "sign-in page rejected the account".
+        steps: the steps you took for this criterion, as a person would write them to
+        reproduce it, one short line each, e.g. ["Add the task \"Buy milk\"",
+        "Click **Archive completed**"]. No element references like @e3.
         """
         if status not in RESULT_STATUSES:
             return f"ERROR: status must be one of {RESULT_STATUSES}"
@@ -223,7 +230,8 @@ def build_agent(state: RunState) -> LlmAgent:
         result = CriterionResult(
             state.position(criterion_number), state.criteria[criterion_number - 1], status,
             expected, observed, state.last_judged_at, now, state.attempt,
-            blocker.strip() or None)
+            blocker.strip() or None,
+            [str(x).strip() for x in (steps or []) if str(x).strip()][:12] or None)
         state.last_judged_at = now
         state.results.append(result)
         if state.on_result:
@@ -267,13 +275,28 @@ def build_agent(state: RunState) -> LlmAgent:
         state.not_tested.append({"what": what, "why": why})
         return "Noted."
 
+    async def note_for_next_time(note: str) -> str:
+        """Leave one short, practical note for whoever tests this feature next (it goes on the
+        team's test report page in Confluence): how to reach the feature, test data that
+        worked, a sign-in or loading quirk, a step that is easy to get wrong. Only facts you
+        found out in this run and that the testing notes you were given do not already say.
+        At most two notes per run; skip it when there is nothing new."""
+        text = " ".join((note or "").split())[:300]
+        if not text:
+            return "Nothing noted."
+        if len(state.next_notes) >= 3:
+            return "Enough notes for this run."
+        if text.lower() not in (n.lower() for n in state.next_notes):
+            state.next_notes.append(text)
+        return "Noted for next time."
+
     return LlmAgent(
         name="testninja",
         model=build_model(),
         instruction=INSTRUCTION,
         tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
                open_url, read_text, computed_style, type_password, record_result,
-               note_not_tested],
+               note_not_tested, note_for_next_time],
     )
 
 
@@ -282,6 +305,34 @@ SCREENS = {
     "tablet": "tablet (iPad size, 820 x 1180)",
     "phone": "phone (iPhone size, 393 x 852; navigation may sit behind a menu button)",
 }
+def guidance_parts(g: dict | None) -> list[str]:
+    """What the team wrote in Confluence, for the tester to read before starting."""
+    if not g:
+        return []
+    out = []
+    if g.get("guide"):
+        out.append(f"The team's testing guide (Confluence page \"{g['guide']['title']}\"). "
+                   "Follow it unless the criteria or the reviewer say otherwise:\n"
+                   + g["guide"]["text"])
+    if g.get("notes"):
+        out.append("Testing notes from earlier runs and the team, on this feature's test "
+                   "report page. Use them to get to the feature faster:\n" + g["notes"])
+    if g.get("known"):
+        out.append("Known issues the team has listed. Still test the criteria; when a failure "
+                   "matches one of these, record it as failed and start `observed` with "
+                   "\"Known issue:\":\n" + g["known"])
+    for spec in g.get("specs") or []:
+        out.append(f"Linked spec page \"{spec['title']}\" (for context on what the feature "
+                   "should do; the acceptance criteria decide pass or fail):\n" + spec["text"])
+    if out:
+        out.append("If you learn something practical that these notes do not say, leave it "
+                   "with `note_for_next_time`.")
+    else:
+        out.append("If you learn something practical about reaching or testing this feature, "
+                   "leave it with `note_for_next_time` for the next tester.")
+    return out
+
+
 SMALL_SCREEN = (
     "Judge each criterion as someone on this screen would experience it. If the layout gets in "
     "the way of a step (a control off screen, covered by something else, or too small to use), "
@@ -292,7 +343,8 @@ SMALL_SCREEN = (
 def task_message(preview_url: str, criteria: list[str], *, steering: str | None = None,
                  out_of_scope: list[str] | None = None, retry_notes: list[str] | None = None,
                  viewport: str = "desktop", account: dict | None = None,
-                 ticket_summary: str | None = None, ticket_context: str | None = None) -> str:
+                 ticket_summary: str | None = None, ticket_context: str | None = None,
+                 guidance: dict | None = None) -> str:
     numbered = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, 1))
     parts = [f"Preview app: {preview_url}", f"Screen: {SCREENS.get(viewport, viewport)}"
              + (f"\n{SMALL_SCREEN}" if viewport in ("phone", "tablet") else "")]
@@ -313,6 +365,7 @@ def task_message(preview_url: str, criteria: list[str], *, steering: str | None 
                      "fails, mark the criteria that need it could_not_verify and name the "
                      "sign-in problem.")
         parts.append("\n".join(login))
+    parts += guidance_parts(guidance)
     parts.append(f"Acceptance criteria:\n{numbered}")
     if out_of_scope:
         parts.append("Out of scope (do not test):\n" + "\n".join(f"- {o}" for o in out_of_scope))

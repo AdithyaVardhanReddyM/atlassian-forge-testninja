@@ -246,6 +246,10 @@ class GitHubHost:
         return await self.gh.put_comment(pr["repo_full_name"], pr["pr_number"], body,
                                          pr.get("comment_id"))
 
+    async def new_comment(self, pr: dict, body: str) -> str:
+        """A separate comment (not TestNinja's own, which is edited in place)."""
+        return await self.gh.put_comment(pr["repo_full_name"], pr["pr_number"], body, None)
+
     async def reply(self, pr: dict, comment_id, body: str, command: str | None) -> None:
         """GitHub has no threads on pull request comments: quote the command, then answer."""
         quoted = "\n".join(f"> {line}" for line in (command or "").strip().splitlines()[:3])

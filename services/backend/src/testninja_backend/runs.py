@@ -87,6 +87,13 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
     out = await present_run(run, results, evidence, with_links)
     out["mainCheck"] = await main_check(conn, run)
+    if with_links:
+        from .feedback import bugs_by_criterion, notes_for
+        notes = await notes_for(conn, run_id)
+        bugs = await bugs_by_criterion(conn, run["installation_id"], run["issue_key"])
+        for r in out["results"]:
+            r["notes"] = [n for n in notes if n["position"] == r["position"]]
+            r["bugs"] = bugs.get(r["criterion"].lower(), [])
     return out
 
 
@@ -117,6 +124,9 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "overrideReason": r["override_reason"],
             "mainStatus": r.get("main_status"),
             "screen": r.get("screen") or run["viewport"],
+            "steps": r.get("steps") or [],
+            "disputed": bool(r.get("disputed")),
+            "standing": bool(r.get("standing_check_id")),
         })
     state = run["state"]
     out = {
@@ -129,6 +139,8 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
         "testAccountId": str(run["test_account_id"]) if run.get("test_account_id") else None,
         "testAccount": run.get("account_label"),
+        "preset": {"id": str(run["preset_id"]) if run.get("preset_id") else None,
+                   "name": run.get("preset_name")} if run.get("preset_name") else None,
         "error": run["error"],
         "summary": run["summary"] or summary_sentence(res, state),
         "statusLine": status_line(res, state), "counts": counts(res),
@@ -183,13 +195,19 @@ async def issue_state(body: IssueRequest,
         h.pop("results", None)
     from .accounts import list_accounts
     from .pullrequests import prs_for_issue
+    from .feedback import coding_agent, standing_for
+    from .presets import list_presets
     async with db.pool.connection() as conn:
         pull_requests = await prs_for_issue(conn, ctx.installation_id, body.issueKey)
+        presets = await list_presets(conn, ctx.installation_id)
+        agent = await coding_agent(conn, ctx.installation_id)
+        standing = await standing_for(conn, ctx.installation_id, body.issueKey)
     accounts = [{"id": a["id"], "label": a["label"], "username": a["username"],
                  "isDefault": a["isDefault"], "lastLoginOkAt": a["lastLoginOkAt"]}
                 for a in await list_accounts(ctx.installation_id)]
     return {"ticket": ticket, "latestRun": latest, "history": history, "accounts": accounts,
-            "pullRequests": pull_requests,
+            "pullRequests": pull_requests, "presets": presets, "codingAgent": agent,
+            "standingChecks": standing,
             "site": ctx.site_url, "accountId": ctx.account_id}
 
 
@@ -205,6 +223,8 @@ class StartRunRequest(BaseModel):
                                                                         max_length=3)
     # Saved test account to sign in with: an id, "none", or omitted for the default account.
     testAccountId: str | None = None
+    # A run preset (presets.py): colour scheme, language, account, screens, instructions.
+    presetId: str | None = None
 
 
 class CannotStart(Exception):
@@ -292,6 +312,29 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
                           "line like \"Preview: https://…\" to the description, or paste it "
                           "in the panel.")
     criteria = criteria[:MAX_CRITERIA]
+    preset = None
+    if body.presetId:
+        from .presets import get_preset, instructions
+        async with db.pool.connection() as conn:
+            preset = await get_preset(conn, installation_id, body.presetId)
+        if not preset:
+            raise CannotStart("That run preset no longer exists.")
+        notes = instructions(preset)
+        body = body.model_copy(update={
+            "steering": "\n".join(x for x in (notes, body.steering) if x) or None,
+            "screens": body.screens or preset["screens"] or None,
+            "testAccountId": body.testAccountId or preset["testAccountId"]})
+    # Standing checks of the project join a full run (not a re-run of some criteria).
+    standing: dict[str, str] = {}
+    if body.mode == "run" and not body.criteria and not numbers:
+        from .feedback import standing_for
+        async with db.pool.connection() as conn:
+            have = {c.strip().lower() for c in criteria}
+            for sc in await standing_for(conn, installation_id, issue_key):
+                if sc["criterion"].strip().lower() not in have \
+                        and len(criteria) < MAX_CRITERIA:
+                    criteria.append(sc["criterion"])
+                    standing[sc["criterion"]] = sc["id"]
     if body.screens:
         screens = body.screens
     elif body.mode != "run" and previous:
@@ -320,7 +363,7 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
             preview=preview, criteria=criteria, trigger=trigger or body.mode,
             triggered_by=triggered_by, steering=body.steering, viewport=body.viewport,
             account_id=account_id, pr=pr_link, screens=screens, checks=checks,
-            report_to=report_to,
+            report_to=report_to, preset=preset, standing=standing,
             # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
             preview_trusted=(pr_link or {}).get("trusted", True) is not False
             if preview == (pr_link or {}).get("preview") else True)
@@ -353,7 +396,8 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             commit: str | None = None, preview_trusted: bool = True,
                             screens: list[str] | None = None,
                             checks: list[tuple[str, str]] | None = None,
-                            report_to: dict | None = None) -> str:
+                            report_to: dict | None = None, preset: dict | None = None,
+                            standing: dict[str, str] | None = None) -> str:
     """Create a run with one pending result per criterion and screen, then start its runner.
     `screens` tests every criterion on each screen in turn (default: `viewport` alone);
     `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
@@ -378,20 +422,24 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  ticket_summary, ticket_context, host, repository,
                                  pull_request, commit_sha, pull_request_id, purpose,
                                  baseline_of, baseline_branch, preview_trusted, screens,
-                                 report_to)
+                                 report_to, preset_id, preset_name, color_scheme, locale)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
              pr.get("host"), pr.get("repo"), str(pr["number"]) if pr.get("number") else None,
              commit or pr.get("commit"), pr.get("id"), purpose, baseline_of,
              baseline_branch, preview_trusted, screens,
-             json.dumps(report_to) if report_to else None))).fetchone())[0]
+             json.dumps(report_to) if report_to else None,
+             (preset or {}).get("id"), (preset or {}).get("name"),
+             (preset or {}).get("colorScheme"), (preset or {}).get("locale")))).fetchone())[0]
         for i, (c, screen) in enumerate(checks, 1):
             await conn.execute(
-                """insert into criterion_results (run_id, position, criterion, screen)
-                   values (%s, %s, %s, %s)""", (run_id, i, c, screen))
+                """insert into criterion_results (run_id, position, criterion, screen,
+                                                  standing_check_id)
+                   values (%s, %s, %s, %s, %s)""",
+                (run_id, i, c, screen, (standing or {}).get(c)))
         await conn.execute(
             "insert into run_evidence (run_id, not_tested) values (%s, %s)",
             (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
@@ -405,6 +453,10 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
         await conn.execute(
             """update runs set state = 'error', finished_at = now(), error = %s
                where id = %s""", (f"The test runner could not start: {err}", run_id))
+    if purpose == "test":
+        from . import devpanel, workitems
+        workitems.later(installation_id, issue_key)
+        devpanel.later(str(run_id))
     return str(run_id)
 
 
@@ -444,6 +496,10 @@ async def cancel(installation_id: str, run_id: str) -> dict | None:
             await launcher.cancel(row[0])
         except Exception:
             log.exception("cancel failed")
+        if run:
+            from . import devpanel, workitems
+            workitems.later(installation_id, run["issueKey"])
+            devpanel.later(run_id)
     return run
 
 
@@ -463,7 +519,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
                       r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
                       a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context,
-                      r.preview_trusted
+                      r.preview_trusted, r.color_scheme, r.locale
                from runs r left join test_accounts a on a.id = r.test_account_id
                where r.id = %s""", (run_id,))
         row = await cur.fetchone()
@@ -481,8 +537,12 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         for url, ok in ((row[8], True), (row[1], row[14] is not False)):
             if ok and host_of(url) and host_of(url) not in password_hosts:
                 password_hosts.append(host_of(url))
-    return {"passwordHosts": password_hosts,"runId": run_id, "issueKey": row[0], "previewUrl": row[1], "steering": row[2],
+    from . import guidance
+    context = await guidance.for_run(row[5], row[0]) if row[6] == "test" else None
+    return {"passwordHosts": password_hosts, "runId": run_id, "issueKey": row[0],
+            "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
+            "colorScheme": row[15], "locale": row[16], "guidance": context,
             "criteria": [{"position": p, "text": c, "screen": sc or row[3]}
                          for p, c, sc in crit],
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
@@ -530,6 +590,7 @@ class RunnerEvent(BaseModel):
     startedAt: float | None = None
     judgedAt: float | None = None
     screenshotPath: str | None = None
+    steps: list[str] | None = None
     error: str | None = None
     model: str | None = None
     usage: dict | None = None
@@ -555,10 +616,12 @@ async def runner_event(event: RunnerEvent,
                 """update criterion_results set status = %s, expected = %s, observed = %s,
                           blocker = %s, attempts = coalesce(%s, attempts + 1),
                           started_at_s = %s, judged_at_s = %s,
-                          screenshot_path = coalesce(%s, screenshot_path)
+                          screenshot_path = coalesce(%s, screenshot_path),
+                          steps = coalesce(%s, steps)
                    where run_id = %s and position = %s""",
                 (event.status, event.expected, event.observed, event.blocker, event.attempts,
-                 event.startedAt, event.judgedAt, event.screenshotPath, run_id, event.position))
+                 event.startedAt, event.judgedAt, event.screenshotPath,
+                 json.dumps(event.steps[:12]) if event.steps else None, run_id, event.position))
         elif event.type in ("finished", "error"):
             u = event.usage or {}
             async with conn.transaction():
@@ -580,13 +643,15 @@ async def runner_event(event: RunnerEvent,
                                   contact_sheet_path = %s, console_errors = %s,
                                   failed_requests = %s,
                                   not_tested = not_tested || %s::jsonb,
-                                  actions = %s, agent_notes = %s
+                                  actions = %s, agent_notes = %s, next_notes = %s
                            where run_id = %s""",
                         (ev.get("recordingPath"), ev.get("recordingSeconds"),
                          ev.get("contactSheetPath"), json.dumps(ev.get("consoleErrors") or []),
                          json.dumps(ev.get("failedRequests") or []),
                          json.dumps(ev.get("notTested") or []),
-                         json.dumps(ev.get("actions") or []), ev.get("agentNotes"), run_id))
+                         json.dumps(ev.get("actions") or []), ev.get("agentNotes"),
+                         json.dumps([str(n)[:400] for n in (ev.get("nextNotes") or [])][:6]),
+                         run_id))
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s
@@ -607,9 +672,20 @@ async def runner_event(event: RunnerEvent,
                      u.get("modelCalls", 0), u.get("tokensIn", 0), u.get("tokensOut", 0),
                      u.get("costUsd", 0), u.get("browserActions", 0), run_id))
                 await record_login_check(conn, run_id)
+    if event.type in ("started", "finished", "error"):
+        from . import workitems
+        async with db.pool.connection() as conn:
+            row = await (await conn.execute(
+                "select installation_id, issue_key, purpose from runs where id = %s",
+                (run_id,))).fetchone()
+        if row and row[2] == "test":
+            workitems.later(row[0], row[1])
+            from . import devpanel
+            devpanel.later(run_id)
     if event.type in ("finished", "error"):
-        from . import reports
+        from . import followups, reports
         from .pullrequests import in_background, on_run_finished
         in_background(on_run_finished(run_id))
         in_background(reports.on_run_finished(run_id))
+        in_background(followups.on_run_finished(run_id))
     return {"ok": True}

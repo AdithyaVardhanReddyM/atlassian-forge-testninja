@@ -110,7 +110,7 @@ export function mockState() {
     };
     return { ticket, latestRun: onMain, history: [older], pullRequests, accountId: 'acct-me' };
   }
-  return { ticket, latestRun: finished, history: [older], pullRequests, accountId: 'acct-me' };
+  return { ticket, latestRun: finished, history: [older], pullRequests, accountId: 'acct-me', presets, codingAgent: '@claude', standingChecks: [] };
 }
 export const mockRun = (id) => ({ run: { ...older, id } });
 
@@ -176,3 +176,51 @@ export function mockAgent(change) {
   else if (change) agentState = { ...agentState, ...change };
   return agentState;
 }
+
+// ---------------------------------------------------------------- phase 5 and Confluence
+
+export const mockBugDraft = () => ({
+  project: 'KAN', summary: 'Fails: A completed todo is removed from the list automatically right after it is checked',
+  issueTypes: [{ id: '10004', name: 'Bug' }, { id: '10001', name: 'Task' }],
+  steps: ['Add the task "Buy milk"', 'Check its **Toggle Todo** box'],
+  expected: results[2].expected, observed: results[2].observed,
+  existing: [], similar: [{ key: 'KAN-31', summary: 'Completed todos stay in the list', status: 'In Progress', type: 'Bug' }],
+});
+export const mockBulk = () => ({ limit: 30, items: [
+  { key: 'KAN-2', summary: 'Add tasks with a priority', status: 'In Review', type: 'Story', state: 'finished', statusLine: '1 failed, 2 of 3 passed' },
+  { key: 'KAN-3', summary: 'Search tasks by title', status: 'In Progress', type: 'Story', state: 'finished', statusLine: '3 of 3 passed' },
+  { key: 'KAN-4', summary: 'Bulk-archive completed tasks', status: 'To Do', type: 'Story', state: null },
+] });
+export const mockDashboard = (kind) => {
+  const awaiting = [{ key: 'KAN-3', issueSummary: 'Search tasks by title', pullRequest: 7, repository: 'acme/ninja-tasks', commit: 'abc123d', result: '3 of 3 criteria passed.', waitingSince: iso(140), host: 'bitbucket', url: '#' }];
+  const failed = [{ key: 'KAN-2', issueSummary: 'Add tasks with a priority', summary: '2 of 3 criteria passed, 1 failed.', finishedAt: iso(30), failed: [{ number: 2, criterion: 'Priority shows as a coloured flag' }], couldNotVerify: [], scope: 'sprint' }];
+  const merged = [{ key: 'KAN-9', issueSummary: 'Dark mode toggle', pullRequest: 12, repository: 'acme/ninja-tasks', reason: 'Merged without approval', mergedAt: iso(60 * 30), url: '#' }];
+  const sprints = [
+    { id: 1, name: 'KAN Sprint 1', state: 'closed', items: 9, tested: 6, firstRunRate: 50, passRate: 83 },
+    { id: 2, name: 'KAN Sprint 2', state: 'closed', items: 11, tested: 9, firstRunRate: 56, passRate: 89 },
+    { id: 3, name: 'KAN Sprint 3', state: 'active', items: 8, tested: 5, firstRunRate: 60, passRate: 80 },
+  ];
+  if (kind === 'page') return { awaiting, failed, merged, recent: [{ key: 'KAN-2', issueSummary: 'Add tasks with a priority', state: 'finished', statusLine: '1 failed, 2 of 3 passed', createdAt: iso(30), trigger: 'pr' }] };
+  if (kind === 'passrate') return { sprints };
+  return { items: { awaiting, failed, merged }[kind] || [] };
+};
+export const mockRules = () => ({ approvalsRequired: 1, group: null, allowSelfApproval: false, codingAgent: '@claude',
+  knownAgents: [{ value: '@claude', label: 'Claude Code (@claude)' }, { value: '@copilot', label: 'GitHub Copilot coding agent (@copilot)' }] });
+let presets = [{ id: 'p1', name: 'Dark mode', colorScheme: 'dark', locale: null, testAccountId: null, screens: [], steering: null },
+  { id: 'p2', name: 'French on a phone', colorScheme: null, locale: 'fr-FR', testAccountId: 'a1', screens: ['phone'], steering: null }];
+export const mockPresets = () => ({ presets, languages: [{ value: 'fr-FR', label: 'French' }, { value: 'de-DE', label: 'German' }, { value: 'ja-JP', label: 'Japanese' }] });
+let confluence = { connected: true, spaceKey: 'ENG', spaceId: '1', reportEpics: true, reportReleases: false, readLinkedPages: true,
+  checkAddress: 'https://staging.ninja-tasks.app', guide: null, error: null,
+  spaces: [{ id: '1', key: 'ENG', name: 'Engineering' }, { id: '2', key: 'PROD', name: 'Product' }],
+  pages: [{ kind: 'epic', ref: 'KAN-5', pageId: '98305', title: 'Test report: Task archive (KAN-5)', updatedAt: iso(20), url: '#', error: null }] };
+export const mockConfluence = (change = {}) => {
+  if (change.guide) confluence = { ...confluence, guide: { id: '9', title: 'Testing guide', url: '#' } };
+  else confluence = { ...confluence, ...change };
+  return confluence;
+};
+export const mockPageStatus = () => ({ page: { id: '98305', title: 'Task archive spec' }, report: null, byline: '2 of 3 passed', site: 'https://example.atlassian.net', items: [
+  { key: 'KAN-2', title: 'Add tasks with a priority', status: 'Failed', approval: 'Awaiting approval', failed: 1, passed: 2, total: 3, statusLine: '1 failed, 2 of 3 passed', testedAt: iso(30) },
+  { key: 'KAN-3', title: 'Search tasks by title', status: 'Passed', approval: 'Approved', failed: 0, passed: 3, total: 3, statusLine: '3 of 3 passed', testedAt: iso(90) },
+  { key: 'KAN-4', title: null, status: 'Not tested', approval: 'No pull request', failed: 0, passed: 0, total: 0, statusLine: null, testedAt: null },
+] });
+export const mockMacro = () => ({ ...mockPageStatus(), configured: true, run: null });

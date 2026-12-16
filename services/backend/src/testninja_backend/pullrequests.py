@@ -174,8 +174,13 @@ HELP = ("**TestNinja commands**\n\n"
         "tablet to test on that screen size, as in `/testninja re-run on a phone`.")
 
 
-def merge_status(pr: dict, run: dict | None, approval: dict | None) -> tuple[str, bool]:
-    """Plain status text for the PR, and whether the merge check passes."""
+def merge_status(pr: dict, run: dict | None, approval: dict | None,
+                 approvers: list[dict] | None = None, required: int = 1) -> tuple[str, bool]:
+    """Plain status text for the PR, and whether the merge check passes.
+
+    approval: the decision that settles the commit (enough approvals, or a change request);
+    approvers: everyone whose latest decision on the commit is an approval, when fewer than
+    `required` have approved so far."""
     short = (pr.get("head_commit") or "")[:7]
     if pr.get("blocked_reason"):
         return pr["blocked_reason"], False
@@ -196,14 +201,47 @@ def merge_status(pr: dict, run: dict | None, approval: dict | None) -> tuple[str
         return f"Changes requested on commit {short}", False
     if run["state"] == "error":
         return "The test run did not finish", False
+    if approvers and required > 1:
+        return f"{len(approvers)} of {required} approvals for commit {short}", False
     return "Awaiting approval", False
 
 
 # ---------------------------------------------------------------- tokens and clients
 
 async def remember(ctx: ForgeContext, tokens: ForgeTokens) -> None:
-    """Record the installation and the latest app token Forge sent with this invocation."""
+    """Record the installation and the latest app token Forge sent with this invocation.
+    A token from a Confluence module or event is kept apart from the Jira one."""
+    if ctx.invoked_product == "confluence":
+        async with db.pool.connection() as conn:
+            await conn.execute(
+                """insert into installations (installation_id, app_environment, cloud_id,
+                                              site_url, confluence_base_url, confluence_token,
+                                              confluence_token_at, environment_id)
+                   values (%s, %s, %s, %s, %s, %s,
+                           case when %s::text is null then null else now() end, %s)
+                   on conflict (installation_id) do update
+                     set last_seen_at = now(),
+                         cloud_id = coalesce(excluded.cloud_id, installations.cloud_id),
+                         site_url = coalesce(excluded.site_url, installations.site_url),
+                         confluence_base_url = coalesce(excluded.confluence_base_url,
+                                                        installations.confluence_base_url),
+                         confluence_token = coalesce(excluded.confluence_token,
+                                                     installations.confluence_token),
+                         confluence_token_at = coalesce(excluded.confluence_token_at,
+                                                        installations.confluence_token_at),
+                         environment_id = coalesce(excluded.environment_id,
+                                                   installations.environment_id)""",
+                (ctx.installation_id, ctx.environment_type, ctx.cloud_id, ctx.site_url,
+                 ctx.confluence_base, tokens.system, tokens.system, ctx.environment_id))
+        return
     async with db.pool.connection() as conn:
+        if ctx.confluence_base or ctx.environment_id:
+            await conn.execute(
+                """update installations set
+                     confluence_base_url = coalesce(%s, confluence_base_url),
+                     environment_id = coalesce(%s, environment_id)
+                   where installation_id = %s""",
+                (ctx.confluence_base, ctx.environment_id, ctx.installation_id))
         await conn.execute(
             """insert into installations (installation_id, app_environment, cloud_id, site_url,
                                           product, workspace_uuid, system_token, token_seen_at,
@@ -320,6 +358,10 @@ class BitbucketHost:
     async def put_comment(self, pr: dict, body: str) -> str:
         return await self.bb.put_comment(pr["repo_uuid"], pr["pr_number"], body,
                                          pr.get("comment_id"))
+
+    async def new_comment(self, pr: dict, body: str) -> str:
+        """A separate comment (not TestNinja's own, which is edited in place)."""
+        return await self.bb.put_comment(pr["repo_uuid"], pr["pr_number"], body, None)
 
     async def reply(self, pr: dict, comment_id, body: str, command: str | None) -> None:
         await self.bb.reply(pr["repo_uuid"], pr["pr_number"], comment_id, body)
@@ -734,16 +776,47 @@ async def pr_state(conn, pr: dict) -> dict:
                from criterion_results where run_id = %s order by position""",
             (current["id"],))).fetchall()]
         baseline = await main_check(conn, current)
+    approval, approvers, required = await commit_decision(conn, pr)
+    status, passes = merge_status(pr, current, approval, approvers, required)
+    return {"current": current, "results": results, "approval": approval, "status": status,
+            "passes": passes, "baseline": baseline, "approvers": approvers,
+            "approvalsRequired": required,
+            "earlier": [r for r in runs if r is not current][:5]}
+
+
+async def approval_rules(conn, jira_installation: str | None) -> dict:
+    row = await (await conn.execute(
+        """select approvals_required, approver_group_id, approver_group_name
+           from installations where installation_id = %s""", (jira_installation,))).fetchone()
+    return {"required": max(1, (row[0] if row else 1) or 1),
+            "groupId": row[1] if row else None, "groupName": row[2] if row else None}
+
+
+async def commit_decision(conn, pr: dict) -> tuple[dict | None, list[dict], int]:
+    """Where the head commit stands with its reviewers: (the deciding approval or change
+    request, everyone whose latest decision is an approval, approvals required).
+
+    Each person counts once, with their latest decision. A change request from anyone holds
+    the commit until that person approves; otherwise the commit is approved once enough
+    different people approved it."""
+    required = (await approval_rules(conn, pr.get("jira_installation")))["required"]
     cur = await conn.execute(
         """select decision, reason, account_id, created_at, commit_sha from approvals
-           where pull_request_id = %s and commit_sha = %s order by created_at desc limit 1""",
+           where pull_request_id = %s and commit_sha = %s order by created_at desc""",
         (pr["id"], pr["head_commit"]))
-    row = await cur.fetchone()
-    approval = dict(zip([c.name for c in cur.description], row)) if row else None
-    status, passes = merge_status(pr, current, approval)
-    return {"current": current, "results": results, "approval": approval, "status": status,
-            "passes": passes, "baseline": baseline,
-            "earlier": [r for r in runs if r is not current][:5]}
+    cols = [c.name for c in cur.description]
+    latest: dict[str, dict] = {}
+    for row in await cur.fetchall():
+        d = dict(zip(cols, row))
+        latest.setdefault(d["account_id"], d)
+    decisions = sorted(latest.values(), key=lambda d: d["created_at"], reverse=True)
+    blocked = next((d for d in decisions if d["decision"] == "changes_requested"), None)
+    approvers = [d for d in decisions if d["decision"] == "approved"]
+    if blocked:
+        return blocked, approvers, required
+    if approvers and len(approvers) >= required:
+        return approvers[0], approvers, required
+    return None, approvers, required
 
 
 def new_failures(results: list[dict]) -> list[dict]:
@@ -760,6 +833,8 @@ def render_comment(pr: dict, st: dict, site_url: str | None, ctx: dict | None = 
 
 
 async def update_comment(conn, pr: dict) -> None:
+    from . import workitems
+    workitems.later(pr.get("jira_installation"), pr.get("issue_key"))
     try:
         from . import comment
         st = await pr_state(conn, pr)
@@ -975,6 +1050,9 @@ async def prs_for_issue(conn, installation_id: str, issue_key: str) -> list[dict
                          "accountId": st["approval"]["account_id"],
                          "at": st["approval"]["created_at"].isoformat()}
             if st["approval"] else None,
+            "approvers": [{"accountId": a["account_id"], "reason": a["reason"],
+                           "at": a["created_at"].isoformat()} for a in st["approvers"]],
+            "approvalsRequired": st["approvalsRequired"],
             "url": pr_url(pr),
         })
     return out
@@ -1014,6 +1092,32 @@ async def check_not_author(conn, pr: dict, ctx: ForgeContext) -> None:
                                            "A Jira admin can allow this in TestNinja settings."})
 
 
+async def in_group(installation_id: str, account_id: str | None, group_id: str) -> bool:
+    """Whether a person belongs to a Jira group, read with the app's token."""
+    from .reports import site
+    from .jira import JiraClient
+    if not account_id:
+        return False
+    cloud_id, token, _ = await site(installation_id)
+    if not cloud_id or not token:
+        raise HTTPException(503, {"error": "TestNinja cannot reach Jira to check the approver "
+                                           "group right now. Try again in a minute."})
+    groups = await JiraClient(cloud_id, token).get("/rest/api/3/user/groups",
+                                                   accountId=account_id)
+    return any(g.get("groupId") == group_id for g in groups or [])
+
+
+async def check_approver_group(conn, ctx: ForgeContext) -> None:
+    """Only members of the approver group (when the site set one) may approve or request
+    changes."""
+    rules = await approval_rules(conn, ctx.installation_id)
+    if rules["groupId"] and not await in_group(ctx.installation_id, ctx.account_id,
+                                               rules["groupId"]):
+        raise HTTPException(403, {"error": f"Only members of {rules['groupName'] or 'the '
+                                           'approver group'} can review TestNinja results. "
+                                           "A Jira admin sets this in TestNinja settings."})
+
+
 class Decision(BaseModel):
     pullRequestId: str
     decision: str = Field(pattern="^(approved|changes_requested)$")
@@ -1031,6 +1135,7 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
             raise HTTPException(409, {"error": f"This pull request is already {pr['state']}."})
         if body.decision == "approved":
             await check_not_author(conn, pr, ctx)
+        await check_approver_group(conn, ctx)
         st = await pr_state(conn, pr)
         run = st["current"]
         if not run or run["state"] in ("queued", "running"):

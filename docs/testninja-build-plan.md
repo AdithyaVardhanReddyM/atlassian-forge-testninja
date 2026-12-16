@@ -221,18 +221,17 @@ This is the first complete product. **Stop here, use it on the sample app for a 
 
 ## Phase 5 — Jira, everywhere it helps
 
-- Searchable fields: TestNinja status, failed criteria count, approved or not.
-- Development panel entry for each run, with passed, failed and skipped counts.
-- Automation actions "Run TestNinja" and "Get TestNinja result".
-- Workflow rule: block Done unless the current commit is approved, with a clear message.
-- Dashboard widgets: awaiting approval, failed this sprint, pass rate by sprint, merged without a run.
-- Bulk re-run from a sprint, backlog or search; board card text; command palette entries.
-- Approval rules: number of approvers, restrict to a group.
-- Create a bug from a failed criterion, prefilled, with a similar-bug warning and a comment on the bug when a re-test passes.
-- Comment on a single criterion; "this result is wrong"; accept a known issue; save a passing check as a standing check.
-- Copy a fix prompt; hand a failure to a coding agent.
-- Read-only share link with expiry and view log; export as PDF or CSV.
-- Presets for dark mode, language and user role; "re-run with a preset".
+Built 16 Dec 2026 (backend 0.9.0). Code: `workitems.py`, `devpanel.py`, `feedback.py`, `sharing.py`, `presets.py`, `bulk.py`, `dashboards.py`, `rules.py`; Custom UI in `static/results/src/panel`, `jira/` and the Rules and Presets settings tabs.
+
+- **One status per work item, written wherever Jira can use it** (`workitems.py`): the issue property `testninja` (searchable as `testninjaStatus`, `testninjaApproval`, `testninjaFailed`, `testninjaGate`), three read-only fields (TestNinja status, failed, approval) for filters, list views and board cards, and one build per run in the development panel with passed, failed and skipped counts.
+- **Workflow rule:** two expression validators, "approved before Done" and "tested and approved", that read the property; the error message is the reason TestNinja gives ("pull request #4 is not approved yet").
+- **Automation:** "Run TestNinja" (work item, optional preset, only failed, optional address) and "Get TestNinja result" (status, approval, failed, passed, total, summary, gate, run id).
+- **Dashboard gadgets:** waiting for review, failing this sprint, pass rate by sprint (first run and now), merged without approval. A TestNinja page in Jira shows all four lists; the command palette opens it.
+- **Bulk runs** from the issue navigator, a sprint's menu and the backlog.
+- **Approval rules:** approvals needed per commit (each person once) and an optional approver group.
+- **Per criterion:** comment, "this result is wrong", accept as a known issue, keep a passing check as a standing check for the project, create a bug (prefilled with the steps the tester now writes down, similar open bugs shown first, screenshot attached; TestNinja comments on the bug when a re-test passes), copy a fix prompt, or post it on the pull request for the team's coding agent (`@claude`, `@copilot`, `@codex`).
+- **Sharing:** read-only share links with expiry, view counts and revoking; PDF and CSV exports.
+- **Presets:** dark mode, language, role (test account), screens and instructions; "Re-run with a preset" in the panel, bulk runs and Automation.
 
 ## Phase 6 — Test suites from product docs
 
@@ -265,14 +264,20 @@ Today TestNinja tests one work item's acceptance criteria. This phase lets a tea
 
 **Done when** a product spec page in Confluence and the sample app's address produce a reviewed suite of tests grouped by flow; running it on a pull request's preview gives recorded results per test; a Rovo agent can create and run a suite through TestNinja's actions; and a coding agent can run it over MCP.
 
-## Phase 7 — Confluence
+## Phase 7 — Confluence: reports TestNinja writes and reads back
 
-- Testing guide page per space, read by the agent before every run.
-- Results block macro for a ticket, epic, release or filter, exporting as a real table.
-- Release test report page, created and kept current automatically.
-- Sign-off page with approvals by commit, exportable to PDF.
-- "Tested 12 of 14" indicator on requirements pages in spaces that opt in.
-- "Add to page" from a ticket.
+Built with phase 5 (16 Dec 2026). Code: `confluence.py`, `report_pages.py`, `guidance.py`, `confluence_routes.py`; Custom UI in `src/confluence` and the Confluence settings tab. One installation covers Jira (required) and Confluence (optional).
+
+The idea: Confluence is where a team's knowledge about its product lives, so TestNinja keeps its findings there as ordinary pages, and reads them back before it tests again. People steer the next run by editing a page.
+
+- **Test report page per epic** (and one per project for work items without an epic), optionally **one per release** for audits. TestNinja rewrites only Summary, Results, Failures and Sign-off after each run; people own Testing notes, Known issues and anything they add. New practical notes from the tester ("Bulk archive is in the list's menu") are added to Testing notes unless the page already says so. Every update is a page version, so the history shows what was known when. Pages are real Confluence content: searchable, exportable to PDF and Word, and readable by Rovo.
+- **Read back before every run:** the testing guide, the Testing notes and Known issues of the work item's report pages, and Confluence spec pages linked to the work item. A failure that matches a known issue is reported as one.
+- **Testing guide page:** created from a template in settings, or any existing page. Never holds passwords.
+- **Byline on pages:** "4 of 6 passed" under the title of report pages and pages that mention work items; opens the list with each one's result, and the sentence checks made from the page.
+- **Results macro:** live results of work items, an epic, a release or a JQL search in any page.
+- **Check a sentence on the app:** select text in a spec, "Check on the app with TestNinja", and it is tested on the staging address as one criterion, with a screenshot and recording, without a work item.
+- **Not now:** whiteboards and databases. Neither has an API to write content (database writes are an early-access experiment), and Forge modules do not render there. The PDF/Word export of the live macro needs a Forge function (`adfExport` takes no endpoint); report pages avoid that by being plain page content.
+- **Next, with phase 6:** a suite report page per test suite, and "Create a test suite from this page" on spec pages, on the same write-and-read-back pages.
 
 ## Phase 8 — Evidence quality
 

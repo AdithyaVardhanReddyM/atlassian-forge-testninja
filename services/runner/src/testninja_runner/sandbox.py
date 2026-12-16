@@ -47,6 +47,9 @@ class BrowserSandbox:
     # The model may ask for several actions in one turn, and ADK runs those tool calls
     # concurrently. A browser is one user: actions must happen one after another, in order.
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Environment for agent-browser (the browser's launch flags, colour scheme): it applies when
+    # the browser starts, on the first command.
+    env: dict = field(default_factory=dict)
 
     async def sh(self, command: str, timeout: float = 120, check: bool = True,
                  log_as: str | None = None) -> str:
@@ -72,7 +75,8 @@ class BrowserSandbox:
                              log_as: list[str] | None = None) -> str:
         """Like browser(), for a caller that already holds the lock: several commands that
         must run together, with no other action between them."""
-        quoted = lambda parts: "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
+        prefix = "".join(f"{k}={shlex.quote(v)} " for k, v in self.env.items())
+        quoted = lambda parts: prefix + "agent-browser " + " ".join(shlex.quote(a) for a in parts)  # noqa: E731
         return await self.sh(quoted(args), timeout=timeout, check=check,
                              log_as=quoted(log_as) if log_as else None)
 

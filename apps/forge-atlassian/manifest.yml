@@ -44,6 +44,274 @@ modules:
           jsonRpcTransport:
             endpoint: testninja-a2a
             streaming: false
+  # ------------------------------------------------------------ across Jira (phase 5)
+  jira:customField:
+    # Read-only fields TestNinja sets on every tested work item (workitems.py): for filters,
+    # list views and board card layouts.
+    - key: testninja-status
+      name: TestNinja status
+      description: Result of the latest TestNinja run (Passed, Failed, Not verified, Testing, Not tested).
+      type: string
+      readOnly: true
+    - key: testninja-failed
+      name: TestNinja failed
+      description: Number of acceptance criteria that failed in the latest TestNinja run.
+      type: number
+      readOnly: true
+    - key: testninja-approval
+      name: TestNinja approval
+      description: Where the work item's pull requests stand (Approved, Awaiting approval, Changes requested, Merged, No pull request).
+      type: string
+      readOnly: true
+  jira:entityProperty:
+    # The issue property TestNinja writes (workitems.py), searchable in JQL, read by the
+    # workflow validators below.
+    - key: testninja-index
+      entityType: issue
+      propertyKey: testninja
+      values:
+        - path: status
+          type: string
+          searchAlias: testninjaStatus
+        - path: approval
+          type: string
+          searchAlias: testninjaApproval
+        - path: failed
+          type: number
+          searchAlias: testninjaFailed
+        - path: gate
+          type: string
+          searchAlias: testninjaGate
+  jira:workflowValidator:
+    # Add to the transition into Done. The reason comes from the issue property TestNinja keeps.
+    - key: testninja-approved-done
+      name: "TestNinja: approved before Done"
+      description: Blocks the transition while a pull request's current commit is not approved in TestNinja, or the latest run has failures. Work items TestNinja never tested pass.
+      expression: "issue.properties['testninja'] == null || issue.properties['testninja'].gate != 'block'"
+      errorMessage:
+        expression: "issue.properties['testninja'] != null && issue.properties['testninja'].gateReason != null ? issue.properties['testninja'].gateReason : 'TestNinja: this work item is not ready to be done yet.'"
+      projectTypes: [company-managed, team-managed]
+    - key: testninja-tested-approved
+      name: "TestNinja: tested and approved"
+      description: Like "approved before Done", and also blocks work items TestNinja has never tested.
+      expression: "issue.properties['testninja'] != null && issue.properties['testninja'].status != 'Not tested' && issue.properties['testninja'].gate != 'block'"
+      errorMessage:
+        expression: "issue.properties['testninja'] == null || issue.properties['testninja'].status == 'Not tested' ? 'TestNinja: test this work item before moving it to Done.' : (issue.properties['testninja'].gateReason != null ? issue.properties['testninja'].gateReason : 'TestNinja: this work item is not ready to be done yet.')"
+      projectTypes: [company-managed, team-managed]
+  devops:buildInfoProvider:
+    # Each test run shows in the development panel as a build with passed, failed and skipped
+    # counts (devpanel.py).
+    - key: testninja-builds
+      name:
+        value: TestNinja
+      homeUrl: https://testninja-backend-958932356400.us-east4.run.app/health
+      logoUrl: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-64.png
+  action:
+    # Jira Automation actions (bulk.py). The form is the same Custom UI bundle.
+    - key: testninja-run-action
+      name: Run TestNinja
+      description: Starts a TestNinja run on a work item's pull request preview and returns its id at once.
+      actionVerb: TRIGGER
+      endpoint: testninja-auto-run
+      config:
+        resource: results
+      inputs:
+        issueKey:
+          description: "The work item to test or read, such as {{issue.key}}."
+          title: Work item key
+          type: string
+          required: true
+        preset:
+          description: "Optional: the name of a TestNinja run preset, such as Dark mode."
+          title: Preset
+          type: string
+          required: false
+        previewUrl:
+          description: "Optional: the address to test. Empty: the pull request's preview."
+          title: Preview address
+          type: string
+          required: false
+        onlyFailed:
+          description: "Re-test only the checks that failed in the last run."
+          title: Only what failed last time
+          type: boolean
+          required: false
+      outputs:
+        runId:
+          description: "The id of the TestNinja run."
+          type: string
+          nullable: false
+        started:
+          description: "False when a run on the work item was already in progress."
+          type: boolean
+          nullable: false
+        message:
+          description: "What TestNinja did, in a sentence."
+          type: string
+          nullable: false
+      outputContext:
+        entityName: run
+        outputType: OBJECT
+        outputDomain: testninja
+    - key: testninja-result-action
+      name: Get TestNinja result
+      description: Reads a work item's latest TestNinja result for later steps of the rule.
+      actionVerb: GET
+      endpoint: testninja-auto-result
+      config:
+        resource: results
+      inputs:
+        issueKey:
+          description: "The work item to test or read, such as {{issue.key}}."
+          title: Work item key
+          type: string
+          required: true
+      outputs:
+        status:
+          description: "Passed, Failed, Not verified, Testing or Not tested."
+          type: string
+          nullable: false
+        approval:
+          description: "Approved, Awaiting approval, Changes requested, Merged or No pull request."
+          type: string
+          nullable: false
+        failed:
+          description: "Number of failed checks in the latest run."
+          type: integer
+          nullable: false
+        passed:
+          description: "Number of passed or accepted checks in the latest run."
+          type: integer
+          nullable: false
+        total:
+          description: "Number of checks in the latest run."
+          type: integer
+          nullable: false
+        summary:
+          description: "The one-sentence summary of the latest run."
+          type: string
+          nullable: false
+        gate:
+          description: "pass or block: whether the work item may move to Done."
+          type: string
+          nullable: false
+        runId:
+          description: "The id of the TestNinja run."
+          type: string
+          nullable: false
+      outputContext:
+        entityName: result
+        outputType: OBJECT
+        outputDomain: testninja
+  automation:actionProvider:
+    - key: testninja-automation
+      actions:
+        - testninja-run-action
+        - testninja-result-action
+  jira:dashboardGadget:
+    - key: testninja-gadget-awaiting
+      title: "TestNinja: waiting for review"
+      description: Pull requests whose current commit was tested and waits for someone to approve it.
+      thumbnail: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-256.png
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      edit:
+        resource: results
+    - key: testninja-gadget-failed
+      title: "TestNinja: failing this sprint"
+      description: Work items in the open sprint whose latest TestNinja run has failures.
+      thumbnail: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-256.png
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      edit:
+        resource: results
+    - key: testninja-gadget-passrate
+      title: "TestNinja: pass rate by sprint"
+      description: For each sprint, the share of tested work items passing now and on their first run.
+      thumbnail: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-256.png
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      edit:
+        resource: results
+    - key: testninja-gadget-merged
+      title: "TestNinja: merged without approval"
+      description: Pull requests merged without a finished TestNinja run or an approval on their last commit.
+      thumbnail: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-256.png
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      edit:
+        resource: results
+  jira:issueNavigatorAction:
+    - key: testninja-bulk-search
+      title: Test with TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      viewportSize: large
+  jira:sprintAction:
+    - key: testninja-bulk-sprint
+      title: Test this sprint with TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      viewportSize: large
+  jira:backlogAction:
+    - key: testninja-bulk-backlog
+      title: Test the backlog with TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      viewportSize: large
+  jira:globalPage:
+    - key: testninja-page
+      title: TestNinja
+      icon: resource:icon;testninja-icon.svg
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+  jira:command:
+    - key: testninja-open-command
+      title: Open TestNinja (waiting for review, failing, merged without approval)
+      keywords: [testninja, test, approval, review, failing]
+      target:
+        page: testninja-page
+  # ------------------------------------------------------------ Confluence
+  macro:
+    # Live results of work items, an epic, a release or a JQL search, in any page.
+    - key: testninja-cf-macro
+      title: TestNinja results
+      description: Live TestNinja results of work items, an epic, a release or a Jira search.
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      layout: block
+      config:
+        resource: results
+        title: TestNinja results
+        viewportSize: medium
+  confluence:contentBylineItem:
+    # "4 of 6 passed" under the page title; the text is a content property the backend writes
+    # (report_pages.BYLINE_PROPERTY), so no Forge function is needed.
+    - key: testninja-cf-byline
+      title: TestNinja
+      tooltip: Test results of the work items on this page
+      icon: resource:icon;testninja-icon.svg
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      contentPropertyKey: testninja-byline-5d2b9c41
+  confluence:contextMenu:
+    # Select a sentence in a spec and check it on the team's app.
+    - key: testninja-cf-check
+      title: Check on the app with TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      viewportSize: large
   trigger:
     # Status changes (start a run on the statuses chosen in settings) and /testninja comments.
     - key: testninja-work-events
@@ -65,6 +333,10 @@ modules:
       remote: testninja-backend
       auth:
         appSystemToken:
+          enabled: true
+        # The person's own token: bugs are created as them, and searches show only what they
+        # can see.
+        appUserToken:
           enabled: true
     - key: testninja-token-remote
       remote: testninja-backend
@@ -90,6 +362,24 @@ modules:
       auth:
         appSystemToken:
           enabled: true
+    - key: testninja-auto-run
+      remote: testninja-backend
+      route:
+        path: /forge/automation/run
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+    - key: testninja-auto-result
+      remote: testninja-backend
+      route:
+        path: /forge/automation/result
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
 resources:
   # Custom UI (React, Vite). Build with: npm --prefix static/results run build
   - key: results
@@ -111,6 +401,17 @@ permissions:
     # "Load sample project" creates sample work items; runs started by the agent, a status
     # change or a comment post their results as a comment.
     - write:jira-work
+    # Approver groups (rules.py) and people's names in the panel.
+    - read:jira-user
+    # Each run as a build in the development panel (devpanel.py).
+    - write:build-info:jira
+    # TestNinja's read-only custom fields (workitems.py).
+    - write:app-data:jira
+    # Confluence: report pages, the testing guide, linked spec pages, the byline property.
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - search:confluence
   content:
     styles:
       - unsafe-inline
@@ -120,6 +421,12 @@ permissions:
     images:
       - address: https://storage.googleapis.com
 app:
+  # One installation covers Jira (required) and Confluence (optional) on a site.
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   runtime:
     name: nodejs24.x
     memoryMB: 256

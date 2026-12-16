@@ -122,7 +122,10 @@ async def awaiting_approval(installation_id: str, project: str | None = None) ->
             if project and not pr["issue_key"].startswith(f"{project.upper()}-"):
                 continue
             st = await pr_state(conn, pr)
-            if st["status"] != "Awaiting approval":
+            waiting = st["status"] == "Awaiting approval" or (
+                not st["passes"] and st["status"].endswith(
+                    f"approvals for commit {(pr['head_commit'] or '')[:7]}"))
+            if not waiting:
                 continue
             out.append({"key": pr["issue_key"], "pullRequest": pr["pr_number"],
                         "repository": pr["repo_full_name"] or pr.get("repo_slug"),

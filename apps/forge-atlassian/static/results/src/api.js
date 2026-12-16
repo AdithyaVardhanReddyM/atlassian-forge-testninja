@@ -82,3 +82,48 @@ export const getAgentSettings = async () => (DEV ? (await mock).mockAgent() : ca
 export const saveAgentSettings = async (settings) => (DEV ? (await mock).mockAgent(settings) : call('/forge/settings/agent/save', settings));
 export const createAgentKey = async (label) => (DEV ? { ...(await mock).mockAgent({ key: label }), newKey: 'tnk_demo0000000000000000000000000000000wxyz' } : call('/forge/settings/agent/keys/create', { label }));
 export const revokeAgentKey = async (id) => (DEV ? (await mock).mockAgent() : call('/forge/settings/agent/keys/revoke', { id }));
+
+// ---------------------------------------------------------------- phase 5: one criterion
+// Comments, "this result is wrong", accepting a known issue, standing checks, bugs, fix prompts.
+export const addCriterionNote = async (runId, position, kind, body) => (DEV ? { notes: [{ position, kind, body, at: new Date().toISOString() }] } : call('/forge/jira/criteria/note', { runId, position, kind, body }));
+export const acceptKnownIssue = async (runId, position, reason) => (DEV ? { ok: true } : call('/forge/jira/criteria/accept', { runId, position, reason }));
+export const addStandingCheck = async (runId, position) => (DEV ? { ok: true, project: 'KAN' } : call('/forge/jira/standing-checks/add', { runId, position }));
+export const bugDraft = async (runId, position) => (DEV ? (await mock).mockBugDraft() : call('/forge/jira/bugs/draft', { runId, position }));
+export const createBug = async (runId, position, summary, issueTypeId) => (DEV ? { key: 'KAN-41', url: '#' } : call('/forge/jira/bugs/create', { runId, position, summary, issueTypeId }));
+export const fixPrompt = async (runId, position) => (DEV ? { prompt: 'Fix this failing acceptance check…', codingAgent: '@claude', canHandOff: true } : call('/forge/jira/fix-prompt', { runId, position }));
+export const handOff = async (runId, position) => (DEV ? { ok: true, agent: '@claude' } : call('/forge/jira/handoff', { runId, position }));
+
+// Sharing and exports. A share link's address is shown once, when it is made.
+export const createShare = async (issueKey, runId, days) => (DEV ? { url: 'https://testninja.example/share/tns_demo', links: [] } : call('/forge/jira/share/create', { issueKey, runId, days }));
+export const listShares = async (issueKey) => (DEV ? { links: [] } : call('/forge/jira/share/list', { issueKey }));
+export const revokeShare = async (issueKey, id) => (DEV ? { links: [] } : call('/forge/jira/share/revoke', { issueKey, id }));
+export const exportRun = async (runId, format) => (DEV ? { url: '#' } : call('/forge/jira/export', { runId, format }));
+
+// Many work items: bulk runs from a search, sprint or backlog; dashboards and the TestNinja page.
+export const bulkPreview = async (req) => (DEV ? (await mock).mockBulk() : call('/forge/jira/bulk/preview', req));
+export const bulkStart = async (req) => (DEV ? { keys: ['KAN-2', 'KAN-3'] } : call('/forge/jira/bulk/start', req));
+export const bulkStatus = async (keys) => (DEV ? { states: {} } : call('/forge/jira/bulk/status', { keys }));
+export const getDashboard = async (kind, opts = {}) => (DEV ? (await mock).mockDashboard(kind) : call('/forge/jira/dashboard', { kind, ...opts }));
+
+// Settings: review rules, presets, standing checks, Confluence.
+export const getRules = async () => (DEV ? (await mock).mockRules() : call('/forge/settings/rules', {}));
+export const saveRules = async (rules) => (DEV ? { ...(await mock).mockRules(), ...rules } : call('/forge/settings/rules/save', rules));
+export const searchGroups = async (query) => (DEV ? { groups: [{ id: 'g1', name: 'qa-team' }, { id: 'g2', name: 'product' }] } : call('/forge/settings/groups', { query }));
+export const listPresets = async () => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/list', {}));
+export const savePreset = async (preset) => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/save', preset));
+export const deletePreset = async (id) => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/delete', { id }));
+export const listStandingChecks = async () => (DEV ? { checks: [{ id: 's1', project: 'KAN', criterion: 'Signing in lands on the task list', from: 'KAN-1', createdAt: new Date().toISOString() }] } : call('/forge/settings/standing-checks/list', {}));
+export const removeStandingCheck = async (id) => (DEV ? { checks: [] } : call('/forge/settings/standing-checks/remove', { id }));
+export const getConfluence = async () => (DEV ? (await mock).mockConfluence() : call('/forge/settings/confluence', {}));
+export const saveConfluence = async (s) => (DEV ? (await mock).mockConfluence(s) : call('/forge/settings/confluence/save', s));
+export const createGuide = async () => (DEV ? (await mock).mockConfluence({ guide: true }) : call('/forge/settings/confluence/guide/create', {}));
+export const setGuide = async (pageId) => (DEV ? (await mock).mockConfluence() : call('/forge/settings/confluence/guide/set', { pageId }));
+export const searchPages = async (query) => (DEV ? { pages: [{ id: '1', title: 'How we test', space: 'Engineering' }] } : call('/forge/settings/confluence/pages', { query }));
+
+// Confluence modules: the byline, the results macro, checking a sentence on the app.
+export const pageStatus = async (pageId) => (DEV ? (await mock).mockPageStatus() : call('/forge/confluence/page-status', { pageId }));
+export const macroData = async (mode, value) => (DEV ? (await mock).mockMacro() : call('/forge/confluence/macro', { mode, value }));
+export const checkOptions = async () => (DEV ? { default: 'https://staging.ninja-tasks.app', recent: [], accounts: [] } : call('/forge/confluence/check/options', {}));
+export const startCheck = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/confluence/check', payload));
+export const getCheck = async (runId) => (DEV ? (await mock).mockRun(runId) : call('/forge/confluence/check/get', { runId }));
+export const listChecks = async (pageId) => (DEV ? { checks: [] } : call('/forge/confluence/check/list', { pageId }));
