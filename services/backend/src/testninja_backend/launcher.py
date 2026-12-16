@@ -110,15 +110,27 @@ def _bucket():
     return storage.Client(project=PROJECT).bucket(BUCKET)
 
 
-def _sign(path: str, minutes: int) -> str:
-    """V4 signed GET link. Cloud Run credentials hold no private key, so the signature is made
+def _sign(path: str, minutes: int, method: str = "GET", content_type: str | None = None) -> str:
+    """V4 signed link. Cloud Run credentials hold no private key, so the signature is made
     by the IAM signBlob API for the service account (it needs Token Creator on itself)."""
     creds = _credentials()
     if not creds.valid:
         creds.refresh(google.auth.transport.requests.Request())
     return _bucket().blob(path).generate_signed_url(
-        version="v4", expiration=timedelta(minutes=minutes), method="GET",
-        service_account_email=_signer_email(), access_token=creds.token)
+        version="v4", expiration=timedelta(minutes=minutes), method=method,
+        content_type=content_type, service_account_email=_signer_email(),
+        access_token=creds.token)
+
+
+async def signed_upload_url(path: str, content_type: str, minutes: int = 60) -> str:
+    """Short-lived link that lets a pipeline or a browser PUT one file at `path`; the upload
+    must send the same Content-Type header."""
+    return await asyncio.to_thread(_sign, path, minutes, "PUT", content_type)
+
+
+def bucket():
+    """The evidence bucket (app builds live under builds/)."""
+    return _bucket()
 
 
 @lru_cache(maxsize=1)

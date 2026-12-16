@@ -63,8 +63,7 @@ def parse_ask(text: str | None) -> Ask:
         ask.intent = "status"
         return ask
     rest = _NUMBERS.sub(" ", raw)
-    for words in screen_sizes._WORDS.values():          # noqa: SLF001  (same module family)
-        rest = words.sub(" ", rest)
+    rest = screen_sizes.strip_words(rest.lower())
     rest = _FAILED.sub(" ", rest)
     left = [w for w in re.findall(r"[\w'’-]+", _FILLER.sub(" ", rest)) if not w.isdigit()]
     if len(left) >= 3:

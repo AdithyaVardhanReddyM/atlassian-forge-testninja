@@ -207,7 +207,7 @@ async def facts(installation_id: str, keys: list[str]) -> dict[str, dict]:
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             """select distinct on (issue_key) issue_key, id, state, summary, finished_at,
-                      created_at, commit_sha, repository, pull_request, screens
+                      created_at, commit_sha, repository, pull_request, screens, app_builds
                from runs where installation_id = %s and issue_key = any(%s)
                  and purpose = 'test' order by issue_key, created_at desc""",
             (installation_id, keys))
@@ -273,7 +273,11 @@ def owned_sections(group: dict, items: list[dict], data: dict, site: str) -> dic
         d = data[i["key"]]
         st = statuses[i["key"]]
         c = counts(d["results"])
-        detail = (f"{c['passed'] + c['overridden']} of {len(d['results'])} passed"
+        from .screens import label
+        run_screens = list((d["run"] or {}).get("screens") or [])
+        where = (" on " + ", ".join(label(x) for x in run_screens)
+                 if run_screens and run_screens != ["desktop"] else "")
+        detail = (f"{c['passed'] + c['overridden']} of {len(d['results'])} passed{where}"
                   if d["results"] else "No run yet")
         when = ((d["run"]["finished_at"] or d["run"]["created_at"]).strftime("%d %b %Y")
                 if d["run"] else "")
@@ -294,10 +298,16 @@ def owned_sections(group: dict, items: list[dict], data: dict, site: str) -> dic
         for r in d["results"]:
             if r["status"] not in ("failed", "could_not_verify"):
                 continue
-            screen = f" ({r['screen']})" if r.get("screen") and r["screen"] != "desktop" else ""
+            from .builds import build_name
+            from .screens import label
+            screen = f" ({label(r['screen'])})" if r.get("screen") and r["screen"] != "desktop" \
+                else ""
             failures.append(h(f"{i['key']}: {plain(r['criterion'])}{screen}"[:250], 3))
+            build = ((d["run"] or {}).get("app_builds") or {}).get(r.get("screen") or "")
             failures.append(p(t(WORDS.get(r["status"], r["status"]), "strong"),
-                              t(" on "), card(f"{site}/browse/{i['key']}")))
+                              t(" on "), card(f"{site}/browse/{i['key']}"),
+                              *([t(f" in the {label(r['screen'])} build {build_name(build)}")]
+                                if build else [])))
             if r.get("steps"):
                 failures.append({"type": "orderedList", "content": [
                     {"type": "listItem", "content": [p(t(plain(s)))]} for s in r["steps"]]})

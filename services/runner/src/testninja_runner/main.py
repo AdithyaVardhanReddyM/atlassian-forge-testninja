@@ -33,6 +33,8 @@ from .agent import CriterionResult, RunState, build_agent, task_message  # noqa:
 from .clips import make_clips  # noqa: E402
 from .sandbox import BrowserSandbox, SandboxCommandError, open_browser_sandbox  # noqa: E402
 
+APP_SCREENS = ("android", "ios")
+
 log = logging.getLogger("testninja.runner")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -43,8 +45,9 @@ DEVICES = {"phone": "iPhone 16", "tablet": "iPad"}
 VIDEO_SIZE = VIEWPORTS["desktop"]   # the joined recording's frame
 LETTERBOX = "0xD8D8D4"              # around a phone or tablet in the joined recording
 # Price per million tokens on the configured model (OpenRouter list price), for cost limits.
-PRICE_IN = float(os.environ.get("TESTNINJA_PRICE_IN", "1.50"))
-PRICE_OUT = float(os.environ.get("TESTNINJA_PRICE_OUT", "7.50"))
+from .agent import model_id, model_prices  # noqa: E402
+
+PRICE_IN, PRICE_OUT = model_prices()
 MAX_COST_USD = float(os.environ.get("TESTNINJA_MAX_COST_USD", "1.50"))
 RUN_DEADLINE_S = float(os.environ.get("TESTNINJA_RUN_DEADLINE_S", str(20 * 60)))
 NETWORK_LINE = re.compile(r"^\[[^\]]+\]\s+(\w+)\s+(\S+)\s+\((\w+)\)\s*(\S+)?\s*$")
@@ -106,8 +109,11 @@ class Evidence:
         return path
 
 
-async def run_agent_pass(state: RunState, message: str, max_calls: int, usage: dict) -> None:
-    runner = InMemoryRunner(agent=build_agent(state), app_name="testninja")
+async def run_agent_pass(state: RunState, message: str, max_calls: int, usage: dict,
+                         build=build_agent) -> None:
+    """One agent pass over some criteria. `build` makes the agent for the state: the browser
+    agent, or the phone agent (device_agent.build_device_agent)."""
+    runner = InMemoryRunner(agent=build(state), app_name="testninja")
     session = await runner.session_service.create_session(app_name="testninja", user_id="runner")
     async for event in runner.run_async(
             user_id="runner", session_id=session.id,
@@ -232,19 +238,59 @@ async def test_run(backend: Backend) -> None:
     if inputs["state"] not in ("queued", "running"):
         log.info("run is %s; nothing to do", inputs["state"])
         return
-    preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
-    groups = screen_groups(inputs["criteria"], viewport)
+    viewport = inputs.get("viewport") or "desktop"
+    web = [c for c in inputs["criteria"] if (c.get("screen") or viewport) not in APP_SCREENS]
+    app = [c for c in inputs["criteria"] if (c.get("screen") or viewport) in APP_SCREENS]
     account = inputs.get("account")
     password = await backend.password() if account and account.get("hasPassword") else None
-    headers = await backend.access_headers()
-    password_hosts = inputs.get("passwordHosts")
     evidence = Evidence(inputs["evidencePrefix"])
     usage = {"modelCalls": 0, "tokensIn": 0, "tokensOut": 0, "costUsd": 0.0,
              "browserActions": 0}
-    model = os.environ.get("TESTNINJA_MODEL", "gemini-4-hydrogen")
+    model = model_id()
     await backend.event(type="started", model=model)
-
     t0 = time.monotonic()
+
+    # Web screens and phones run at the same time, each in its own sandbox.
+    jobs = []
+    if web:
+        jobs.append(test_web(backend, inputs, web, usage, evidence, password, t0))
+    if app:
+        from .mobile import test_apps
+        jobs.append(test_apps(backend, inputs, app, usage, evidence, password, t0))
+    parts = await asyncio.gather(*jobs, return_exceptions=True)
+    ev: dict = {"notTested": [], "actions": [], "nextNotes": []}
+    for part in parts:
+        if isinstance(part, BaseException):
+            log.error("part of the run failed: %r", part)
+            ev.setdefault("agentNotes", f"Part of the run stopped: {type(part).__name__}: "
+                                        f"{str(part)[:300]}")
+            continue
+        for key, value in part.items():
+            if key in ("notTested", "actions", "nextNotes"):
+                ev[key] += value
+            elif isinstance(value, dict) and isinstance(ev.get(key), dict):
+                ev[key].update(value)                 # clips from the web and the phones
+            elif value is not None:
+                ev[key] = value
+    ev["actions"] = sorted(ev["actions"], key=lambda a: a.get("at", 0))[-400:]
+    ev["nextNotes"] = ev["nextNotes"][:3]
+    if usage.get("limitHit"):
+        ev["agentNotes"] = f"Stopped early: {usage['limitHit']}."
+    usage["browserActions"] = len(ev["actions"])
+    if all(isinstance(p, BaseException) for p in parts) and parts:
+        raise parts[0]
+    await backend.event(type="finished", usage=usage, evidence=ev)
+    log.info("finished in %.0fs, cost $%.3f", time.monotonic() - t0, usage["costUsd"])
+
+
+async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: dict,
+                   evidence: Evidence, password: str | None, t0: float) -> dict:
+    """Test the criteria on web screens in a Daytona browser; returns the evidence."""
+    preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
+    groups = screen_groups(criteria, viewport)
+    account = inputs.get("account")
+    headers = await backend.access_headers()
+    password_hosts = inputs.get("passwordHosts")
     browser: BrowserSandbox = await open_browser_sandbox(run_id=backend.run_id[:8])
     workdir = Path(tempfile.mkdtemp(prefix="testninja-"))
     # A preset's language and colour scheme: Chromium starts with the language (navigator
@@ -276,12 +322,11 @@ async def test_run(backend: Backend) -> None:
                 blocker = (f"The preview address did not load ({err.output[-200:].strip()}). "
                            "Check that the preview is deployed and reachable from the internet.")
         if blocker:
-            for c in inputs["criteria"]:
+            for c in criteria:
                 await backend.event(type="result", position=c["position"],
                                     status="could_not_verify", expected=c["text"],
                                     observed=blocker, blocker=blocker, attempts=1)
-            await backend.event(type="finished", usage=usage, evidence={})
-            return
+            return {}
 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
@@ -395,11 +440,7 @@ async def test_run(backend: Backend) -> None:
                     str(workdir / "contact-sheet.png"), "contact-sheet.png", "image/png")
             except Exception as err:
                 log.warning("contact sheet upload failed: %s", err)
-        if usage.get("limitHit"):
-            ev["agentNotes"] = f"Stopped early: {usage['limitHit']}."
-        usage["browserActions"] = len(actions)
-        await backend.event(type="finished", usage=usage, evidence=ev)
-        log.info("finished in %.0fs, cost $%.3f", time.monotonic() - t0, usage["costUsd"])
+        return ev
     finally:
         try:
             await browser.delete()

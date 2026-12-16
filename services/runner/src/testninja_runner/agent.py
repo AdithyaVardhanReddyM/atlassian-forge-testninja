@@ -63,16 +63,51 @@ How to work:
 """
 
 
-def build_model():
-    """Gemini through OpenRouter (default) or Vertex AI, chosen by environment."""
-    name = os.environ.get("TESTNINJA_MODEL", "gemini-4-hydrogen")
+# The model, as an OpenRouter id. DeepSeek V4.1 Flash since 16 Dec 2026 (close to Gemini on agent
+# benchmarks at about a fifth of the cost); Gemini 4 Hydrogen is the fallback, one setting away:
+# TESTNINJA_MODEL=google/gemini-4-hydrogen. A bare name such as "gemini-4-hydrogen" means Google's.
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+FALLBACK_MODEL = "google/gemini-4-hydrogen"
+# OpenRouter list prices, $ per million tokens (in, out), for the run's spending limit.
+PRICES = {
+    "deepseek/deepseek-v4.1-flash-1214": (0.30, 1.20),
+    "google/gemini-4-hydrogen": (1.50, 7.50),
+    "moonshotai/kimi-k3.1-pro": (0.21, 8.10),
+}
+# Runs send screens of teams' private apps: only providers that neither keep nor train on them.
+OPENROUTER_PROVIDER = {"data_collection": "deny"}
+
+
+def model_id() -> str:
+    name = (os.environ.get("TESTNINJA_MODEL") or DEFAULT_MODEL).strip()
+    return name if "/" in name else f"google/{name}"
+
+
+def model_prices() -> tuple[float, float]:
+    """$ per million input and output tokens: TESTNINJA_PRICE_IN/OUT, else the list price."""
+    given = os.environ.get("TESTNINJA_PRICE_IN"), os.environ.get("TESTNINJA_PRICE_OUT")
+    if all(given):
+        return float(given[0]), float(given[1])
+    return PRICES.get(model_id(), PRICES[FALLBACK_MODEL])
+
+
+def litellm_model() -> tuple[str, dict]:
+    """The model name and extra request options for LiteLLM (also used for screenshots)."""
     provider = os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter")
     if provider == "openrouter":
-        return LiteLlm(model=f"openrouter/google/{name}")
+        return f"openrouter/{model_id()}", {"extra_body": {"provider": OPENROUTER_PROVIDER}}
     if provider == "vertex":
-        os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
-        return name
+        return f"vertex_ai/{model_id().removeprefix('google/')}", {}
     raise ValueError(f"Unknown TESTNINJA_MODEL_PROVIDER: {provider}")
+
+
+def build_model():
+    """The model through OpenRouter (default) or Vertex AI (Gemini only), chosen by environment."""
+    if os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter") == "vertex":
+        os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
+        return model_id().removeprefix("google/")
+    name, extra = litellm_model()
+    return LiteLlm(model=name, **extra)
 
 
 @dataclass
@@ -90,8 +125,8 @@ class CriterionResult:
 
 
 @dataclass
-class RunState:
-    browser: BrowserSandbox
+class Checklist:
+    """What any tester (browser or phone) tracks while it works through the criteria."""
     criteria: list[str]
     recording_started: float = field(default_factory=time.monotonic)
     results: list[CriterionResult] = field(default_factory=list)
@@ -104,6 +139,17 @@ class RunState:
     attempt: int = 1
     on_result: Callable[[CriterionResult], Awaitable[None]] | None = None
     last_judged_at: float = 0.0
+
+    def offset(self) -> float:
+        return round(time.monotonic() - self.recording_started, 1)
+
+    def position(self, criterion_number: int) -> int:
+        return self.positions[criterion_number - 1] if self.positions else criterion_number
+
+
+@dataclass
+class RunState(Checklist):
+    browser: BrowserSandbox | None = None
     # Saved test account password; typed by `type_password`, never shown to the model or logged.
     password: str | None = None
     # Addresses the password may be typed on (the team's own, the account's sign-in page, and
@@ -112,11 +158,66 @@ class RunState:
     # The app under test; `open_url` stays on its address and the trusted ones.
     preview_url: str | None = None
 
-    def offset(self) -> float:
-        return round(time.monotonic() - self.recording_started, 1)
 
-    def position(self, criterion_number: int) -> int:
-        return self.positions[criterion_number - 1] if self.positions else criterion_number
+def reporting_tools(state: Checklist) -> list:
+    """The tools every tester uses to report: one result per criterion, things it chose not to
+    test, and notes for the next tester. Shared by the browser and the phone agents."""
+
+    async def record_result(criterion_number: int, status: str, expected: str,
+                            observed: str, blocker: str = "",
+                            steps: list[str] | None = None) -> str:
+        """Record the result for one acceptance criterion, right after testing it.
+
+        criterion_number: 1-based number of the criterion in the list you were given.
+        status: one of "passed", "failed", "could_not_verify".
+        expected: what should happen according to the criterion, concretely for this screen.
+        observed: what you actually saw; for could_not_verify, what blocked you and how a
+        person could unblock it.
+        blocker: for could_not_verify only, the blocker in under eight plain words, e.g.
+        "feature flag bulk-archive is off" or "sign-in page rejected the account".
+        steps: the steps you took for this criterion, as a person would write them to
+        reproduce it, one short line each, e.g. ["Add the task \"Buy milk\"",
+        "Tap **Archive completed**"]. No element references like @e3.
+        """
+        if status not in RESULT_STATUSES:
+            return f"ERROR: status must be one of {RESULT_STATUSES}"
+        if not 1 <= criterion_number <= len(state.criteria):
+            return f"ERROR: criterion_number must be 1..{len(state.criteria)}"
+        if any(r.position == state.position(criterion_number) for r in state.results):
+            return f"Criterion {criterion_number} already has a result; move on."
+        now = state.offset()
+        result = CriterionResult(
+            state.position(criterion_number), state.criteria[criterion_number - 1], status,
+            expected, observed, state.last_judged_at, now, state.attempt,
+            blocker.strip() or None,
+            [str(x).strip() for x in (steps or []) if str(x).strip()][:12] or None)
+        state.last_judged_at = now
+        state.results.append(result)
+        if state.on_result:
+            await state.on_result(result)
+        return f"Recorded criterion {criterion_number} as {status}."
+
+    async def note_not_tested(what: str, why: str) -> str:
+        """Note something you deliberately did not exercise, and why (for the reviewer)."""
+        state.not_tested.append({"what": what, "why": why})
+        return "Noted."
+
+    async def note_for_next_time(note: str) -> str:
+        """Leave one short, practical note for whoever tests this feature next (it goes on the
+        team's test report page in Confluence): how to reach the feature, test data that
+        worked, a sign-in or loading quirk, a step that is easy to get wrong. Only facts you
+        found out in this run and that the testing notes you were given do not already say.
+        At most two notes per run; skip it when there is nothing new."""
+        text = " ".join((note or "").split())[:300]
+        if not text:
+            return "Nothing noted."
+        if len(state.next_notes) >= 3:
+            return "Enough notes for this run."
+        if text.lower() not in (n.lower() for n in state.next_notes):
+            state.next_notes.append(text)
+        return "Noted for next time."
+
+    return [record_result, note_not_tested, note_for_next_time]
 
 
 def build_agent(state: RunState) -> LlmAgent:
@@ -204,40 +305,6 @@ def build_agent(state: RunState) -> LlmAgent:
                   f"{_json.dumps(props)}.map(p => [p, s.getPropertyValue(p)]))); }})()")
         return await _run("eval", script)
 
-    async def record_result(criterion_number: int, status: str, expected: str,
-                            observed: str, blocker: str = "",
-                            steps: list[str] | None = None) -> str:
-        """Record the result for one acceptance criterion, right after testing it.
-
-        criterion_number: 1-based number of the criterion in the list you were given.
-        status: one of "passed", "failed", "could_not_verify".
-        expected: what should happen according to the criterion, concretely for this page.
-        observed: what you actually saw on the page; for could_not_verify, what blocked you
-        and how a person could unblock it.
-        blocker: for could_not_verify only, the blocker in under eight plain words, e.g.
-        "feature flag bulk-archive is off" or "sign-in page rejected the account".
-        steps: the steps you took for this criterion, as a person would write them to
-        reproduce it, one short line each, e.g. ["Add the task \"Buy milk\"",
-        "Click **Archive completed**"]. No element references like @e3.
-        """
-        if status not in RESULT_STATUSES:
-            return f"ERROR: status must be one of {RESULT_STATUSES}"
-        if not 1 <= criterion_number <= len(state.criteria):
-            return f"ERROR: criterion_number must be 1..{len(state.criteria)}"
-        if any(r.position == state.position(criterion_number) for r in state.results):
-            return f"Criterion {criterion_number} already has a result; move on."
-        now = state.offset()
-        result = CriterionResult(
-            state.position(criterion_number), state.criteria[criterion_number - 1], status,
-            expected, observed, state.last_judged_at, now, state.attempt,
-            blocker.strip() or None,
-            [str(x).strip() for x in (steps or []) if str(x).strip()][:12] or None)
-        state.last_judged_at = now
-        state.results.append(result)
-        if state.on_result:
-            await state.on_result(result)
-        return f"Recorded criterion {criterion_number} as {status}."
-
     async def type_password(ref: str) -> str:
         """Type the saved test account's password into a password field. You never see the
         password; just pass the field's reference from the latest snapshot."""
@@ -270,33 +337,12 @@ def build_agent(state: RunState) -> LlmAgent:
                 return ("ERROR: could not type into that field; take a snapshot and pick the "
                         "password input.")
 
-    async def note_not_tested(what: str, why: str) -> str:
-        """Note something you deliberately did not exercise, and why (for the reviewer)."""
-        state.not_tested.append({"what": what, "why": why})
-        return "Noted."
-
-    async def note_for_next_time(note: str) -> str:
-        """Leave one short, practical note for whoever tests this feature next (it goes on the
-        team's test report page in Confluence): how to reach the feature, test data that
-        worked, a sign-in or loading quirk, a step that is easy to get wrong. Only facts you
-        found out in this run and that the testing notes you were given do not already say.
-        At most two notes per run; skip it when there is nothing new."""
-        text = " ".join((note or "").split())[:300]
-        if not text:
-            return "Nothing noted."
-        if len(state.next_notes) >= 3:
-            return "Enough notes for this run."
-        if text.lower() not in (n.lower() for n in state.next_notes):
-            state.next_notes.append(text)
-        return "Noted for next time."
-
     return LlmAgent(
         name="testninja",
         model=build_model(),
         instruction=INSTRUCTION,
         tools=[snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
-               open_url, read_text, computed_style, type_password, record_result,
-               note_not_tested, note_for_next_time],
+               open_url, read_text, computed_style, type_password, *reporting_tools(state)],
     )
 
 

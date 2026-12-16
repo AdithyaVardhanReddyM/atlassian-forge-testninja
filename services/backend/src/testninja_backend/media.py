@@ -55,10 +55,10 @@ def media_url(run_id: str, name: str) -> str:
     return f"{public_url()}/media/{run_id}/{name}?k={sign(str(run_id), name)}"
 
 
-def watch_url(run_id: str, position: int | None = None) -> str:
+def watch_url(run_id: str, position: int | None = None, screen: str | None = None) -> str:
     from .previews import public_url
     url = f"{public_url()}/watch/{run_id}?k={sign(str(run_id), 'watch')}"
-    return url + (f"&c={position}" if position else "")
+    return url + (f"&c={position}" if position else "") + (f"&s={screen}" if screen else "")
 
 
 def allowed(setting: str | None, repo_private: bool | None) -> bool:
@@ -131,28 +131,46 @@ def _clock(seconds: float | None) -> str:
 
 
 @router.get("/watch/{run_id}", response_class=HTMLResponse)
-async def watch(run_id: str, k: str = "", c: int | None = None) -> HTMLResponse:
-    """A player for the run's recording, with a chapter per criterion."""
+async def watch(run_id: str, k: str = "", c: int | None = None,
+                s: str | None = None) -> HTMLResponse:
+    """A player for the run's recording, with a chapter per criterion. A run on phones has one
+    recording per phone: `s` (android, ios) or the chosen criterion picks which one plays."""
     async with db.pool.connection() as conn:
         run = await _run_for(conn, run_id, k, "watch")
         ev = await (await conn.execute(
-            "select recording_path from run_evidence where run_id = %s", (run_id,))).fetchone()
+            """select recording_path, coalesce(device_recordings, '[]'::jsonb)
+               from run_evidence where run_id = %s""", (run_id,))).fetchone()
         rows = await (await conn.execute(
-            """select position, criterion, status, started_at_s from criterion_results
+            """select position, criterion, status, started_at_s, screen from criterion_results
                where run_id = %s order by position""", (run_id,))).fetchall()
-    video = await launcher.signed_url(ev[0], 120) if ev and ev[0] else None
+    phones = {rec["screen"]: rec for rec in ((ev[1] if ev else None) or []) if rec.get("path")}
+    picked = s if s in phones else next((sc for p, _, _, _, sc in rows if p == c), None)
+    if picked not in phones:
+        picked = None if ev and ev[0] else next(iter(phones), None)
+    path = phones[picked]["path"] if picked else (ev[0] if ev else None)
+    video = await launcher.signed_url(path, 120) if path else None
     if not video:
         raise HTTPException(404)
-    chapters = [{"position": p, "criterion": t, "status": s,
-                 "at": float(a) if a is not None else None} for p, t, s, a in rows]
+    chapters = [{"position": p, "criterion": t, "status": st,
+                 "at": float(a) if a is not None else None}
+                for p, t, st, a, sc in rows
+                if (sc == picked if picked else sc not in phones)]
     start = next((ch["at"] for ch in chapters if ch["position"] == c and ch["at"] is not None),
                  0.0)
-    return HTMLResponse(_page(run, video, chapters, start, c),
+    tabs = []
+    if phones:
+        names = {"android": "Android", "ios": "iPhone"}
+        options = ([(None, "Web")] if ev and ev[0] else []) + \
+            [(sc, names.get(sc, sc)) for sc in sorted(phones)]
+        tabs = [(name, watch_url(run_id, screen=sc) if sc else watch_url(run_id), sc == picked)
+                for sc, name in options]
+    return HTMLResponse(_page(run, video, chapters, start, c, tabs),
                         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                                  "X-Robots-Tag": "noindex"})
 
 
-def _page(run: dict, video: str, chapters: list[dict], start: float, current: int | None) -> str:
+def _page(run: dict, video: str, chapters: list[dict], start: float, current: int | None,
+          tabs: list[tuple[str, str, bool]] | None = None) -> str:
     e = html.escape
     key = run.get("issue_key") or ""
     title = f"{key}: {run['ticket_summary']}" if run.get("ticket_summary") else key
@@ -210,6 +228,11 @@ def _page(run: dict, video: str, chapters: list[dict], start: float, current: in
   .mark {{ flex:none; width:20px; }}
   .text {{ flex:1; }}
   .meta {{ flex:none; color:var(--muted); font-size:13px; white-space:nowrap; }}
+  .tabs {{ display:flex; gap:6px; margin-bottom:12px; }}
+  .tab {{ border:1px solid var(--border); border-radius:8px; padding:4px 12px; color:var(--text);
+         background:var(--card); }}
+  .tab.on {{ border-color:var(--text); font-weight:600; }}
+  video {{ max-height:78vh; }}
 </style></head>
 <body><main>
 <header>
@@ -217,6 +240,7 @@ def _page(run: dict, video: str, chapters: list[dict], start: float, current: in
   <div class="sub">Recording of the test run on commit <code>{e(commit)}</code></div></div>
   <div class="links">{''.join(links)}</div>
 </header>
+{('<nav class="tabs">' + "".join(f'<a class="tab{" on" if on else ""}" href="{e(url)}">{e(name)}</a>' for name, url, on in tabs) + "</nav>") if tabs else ""}
 <div class="card"><video id="v" controls playsinline preload="metadata"
   src="{e(video)}#t={start:.1f}"></video></div>
 <div class="card chapters">{''.join(items)}</div>

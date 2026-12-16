@@ -43,6 +43,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
@@ -61,10 +62,13 @@ ISSUE_KEY = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9_]{1,9}-\d{1,7})(?![A-Za-z
 COMMAND = re.compile(r"^[ \t]*/testninja\b(.*)$", re.I | re.M)
 RERUN_WORDS = ("re-run", "rerun", "retest", "re-test", "run", "test", "again")
 TAG = re.compile(r"<[^>]+>")
-SCREEN_ONLY = re.compile(r"\b(on|in|with|using)?\s*(a|an|the)?\s*(phone|mobile|tablet|ipad)"
-                         r"([- ]sized)?(\s+(screen|size|viewport))?\b")
+SCREEN_ONLY = re.compile(r"\b(on|in|with|using)?\s*(a|an|the)?\s*(phone|mobile|tablet|ipad|"
+                         r"android|ios|iphone|both platforms)"
+                         r"([- ]sized)?(\s+(screen|size|viewport|app|emulator|simulator))?\b")
 BITBUCKET_API = os.environ.get("TESTNINJA_BITBUCKET_API", "https://api.atlassian.com/ex/bitbucket")
 _background: set[asyncio.Task] = set()
+# How long a pull request waits for its other platforms' app builds after the first arrives.
+APP_BUILD_WAIT_MINUTES = 25
 
 
 def in_background(coro) -> None:
@@ -186,7 +190,7 @@ def merge_status(pr: dict, run: dict | None, approval: dict | None,
         return pr["blocked_reason"], False
     if pr.get("draft"):
         return "Pull request is a draft", False
-    if not pr.get("preview_url"):
+    if not pr.get("preview_url") and not run:
         return ("Preview build failed" if pr.get("preview_state") == "failed"
                 else "Waiting for preview"), False
     if not run:
@@ -579,16 +583,55 @@ async def _sync(conn, pr_id: str, description: str | None) -> None:
     preview_problem = None
     if not pr["preview_url"] and pr["head_commit"]:
         preview_problem = await find_preview_for(conn, pr, host, description)
+    # App builds: a mobile app's pull request is tested on the phones once its head commit's
+    # build arrives. A repository that has sent builds before waits for this commit's.
+    from . import builds as app_builds
+    app = {}
+    mobile_repo = False
+    if pr["jira_installation"] and pr["head_commit"]:
+        app = await app_builds.for_commit(
+            conn, pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+            repo_full_name=pr["repo_full_name"], commit=pr["head_commit"])
+        mobile_repo = bool(app) or bool(await (await conn.execute(
+            """select 1 from app_builds where jira_installation = %s
+                 and (repo_uuid = %s or repo_full_name = lower(%s)) limit 1""",
+            (pr["jira_installation"], pr["repo_uuid"], pr["repo_full_name"] or ""))).fetchone())
+    pr["app_builds"] = app
+    if mobile_repo and not pr["preview_url"] and pr.get("preview_note"):
+        # A mobile app has no web preview: hints about preview links and deploys don't apply.
+        pr["preview_note"] = None
+        await conn.execute("update pull_requests set preview_note = null where id = %s",
+                           (pr["id"],))
+    # Each platform builds in its own pipeline job, so the builds of one commit arrive minutes
+    # apart. Wait for every platform the repository has been sending (for up to 25 minutes
+    # after the first), so both phones are tested in one run.
+    still_building: list[str] = []
+    if app:
+        sent = await (await conn.execute(
+            """select distinct platform from app_builds where jira_installation = %s
+                 and (repo_uuid = %s or repo_full_name = lower(%s)) and state = 'ready'
+                 and created_at > now() - interval '30 days'""",
+            (pr["jira_installation"], pr["repo_uuid"], pr["repo_full_name"] or ""))).fetchall()
+        first = min(b["created_at"] for b in app.values())
+        if first and first > datetime.now(UTC) - timedelta(minutes=APP_BUILD_WAIT_MINUTES):
+            still_building = [p for (p,) in sent if p not in app]
     blocked = None
     if not pr["jira_installation"]:
         blocked = ("GitHub account not connected to a Jira site" if pr["host"] == "github"
                    else "Workspace not connected to a Jira site")
     elif not pr["issue_key"]:
         blocked = "No Jira work item key in the branch name or title"
-    elif preview_problem and not pr["preview_url"]:
+    elif mobile_repo and not app:
+        blocked = (f"Waiting for the app build of commit `{(pr['head_commit'] or '')[:7]}` "
+                   "from the TestNinja step in the pipeline")
+    elif still_building:
+        names = " and ".join(app_builds.PLATFORM_NAME[p] for p in sorted(still_building))
+        blocked = (f"Waiting for the app build of commit `{(pr['head_commit'] or '')[:7]}` "
+                   f"({names} still building)")
+    elif preview_problem and not pr["preview_url"] and not app:
         blocked = preview_problem
     pr["blocked_reason"] = blocked
-    if not blocked and not pr["draft"] and pr["preview_url"]:
+    if not blocked and not pr["draft"] and (pr["preview_url"] or app):
         existing = await (await conn.execute(
             "select id from runs where pull_request_id = %s and commit_sha = %s limit 1",
             (pr_id, pr["head_commit"]))).fetchone()
@@ -644,6 +687,29 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         return None, f"Could not read {pr['issue_key']} from Jira"
     if not ticket["criteria"]:
         return None, f"{pr['issue_key']} has no acceptance criteria"
+    # What to test: the preview on web screens, and the head commit's app builds on phones.
+    from . import builds as app_builds
+    from . import screens as screen_sizes
+    app = pr.get("app_builds")
+    if app is None:
+        app = await app_builds.for_commit(
+            conn, pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+            repo_full_name=pr["repo_full_name"], commit=pr["head_commit"])
+    conf = await app_builds.settings(conn, pr["jira_installation"])
+    asked = screens or [viewport]
+    web = [sc for sc in asked if sc in screen_sizes.WEB] if pr["preview_url"] else []
+    platforms = [sc for sc in (screens or []) if sc in screen_sizes.APPS]
+    if not platforms and (conf["autoTest"] or trigger != "pr"):
+        platforms = [p for p in screen_sizes.APPS if p in app]
+    missing = [p for p in platforms if p not in app]
+    if missing:
+        return None, (f"No {app_builds.PLATFORM_NAME[missing[0]]} build for commit "
+                      f"`{(pr['head_commit'] or '')[:7]}`")
+    if not web and not platforms:
+        return None, "No preview and no app build to test"
+    run_builds = {p: app_builds.summary(app[p]) for p in platforms}
+    run_devices = {p: conf["devices"][p] for p in platforms}
+    screens = web + platforms
     # The account the last run on this pull request used, else the site's default. None for a
     # fork: its preview runs code from outside the team, which could capture the password.
     account = None if pr.get("from_fork") else await (await conn.execute(
@@ -655,9 +721,11 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         (pr["jira_installation"],))).fetchone()
     run_id = await insert_and_launch(
         conn, installation_id=pr["jira_installation"], issue_key=pr["issue_key"],
-        ticket=ticket, preview=pr["preview_url"], criteria=ticket["criteria"][:20],
-        trigger=trigger, triggered_by=triggered_by, steering=steering, viewport=viewport,
-        screens=screens, account_id=str(account[0]) if account else None,
+        ticket=ticket, preview=pr["preview_url"] if web else None,
+        criteria=ticket["criteria"][:20], trigger=trigger, triggered_by=triggered_by,
+        steering=steering, viewport=screens[0], screens=screens,
+        app_builds=run_builds or None, devices=run_devices or None,
+        account_id=str(account[0]) if account else None,
         preview_trusted=pr.get("preview_trusted", True) is not False,
         pr={"id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"],
             "number": pr["pr_number"], "commit": pr["head_commit"]})
@@ -727,9 +795,15 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
                 "has no acceptance criteria to test.")
     if pr["draft"]:
         return "This pull request is a draft. TestNinja tests it once it is ready for review."
-    if not pr["preview_url"]:
-        return ((pr.get("preview_note") or f"There is no preview for commit `{short}` yet.")
-                + " TestNinja tests it as soon as the preview is ready.")
+    from . import builds as app_builds
+    app = await app_builds.for_commit(
+        conn, pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+        repo_full_name=pr["repo_full_name"], commit=pr["head_commit"])
+    pr["app_builds"] = app
+    if not pr["preview_url"] and not app:
+        return ((pr.get("preview_note") or f"There is no preview or app build for commit "
+                                            f"`{short}` yet.")
+                + " TestNinja tests it as soon as one is ready.")
     active = await (await conn.execute(
         """select 1 from runs where pull_request_id = %s and purpose = 'test'
            and state in ('queued', 'running') limit 1""", (pr["id"],))).fetchone()
@@ -938,19 +1012,36 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
             preview = found.preview.url if found.preview else None
     except Exception as err:
         log.warning("could not find a preview of %s for %s: %s", branch, pr["id"], err)
-    if not preview:
-        note = (f"TestNinja found no preview of `{branch or 'the target branch'}`"
+    # Phone failures are tried on the target branch's app build, web failures on its preview.
+    from . import builds as app_builds
+    from . import screens as screen_sizes
+    target_builds = await app_builds.for_commit(
+        conn, pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+        repo_full_name=pr["repo_full_name"], commit=commit) if commit else {}
+    checks = [(c, sc) for c, sc in failed_checks
+              if (sc in screen_sizes.APPS and sc in target_builds)
+              or (sc not in screen_sizes.APPS and preview)]
+    if not checks:
+        phones = any(sc in screen_sizes.APPS for _, sc in failed_checks)
+        what = "app build" if phones and not any(
+            sc not in screen_sizes.APPS for _, sc in failed_checks) else "preview"
+        note = (f"TestNinja found no {what} of `{branch or 'the target branch'}`"
                 + (f" (commit `{commit[:7]}`)" if commit else "")
                 + ", so it could not check whether these failures already happen there.")
         await conn.execute("update runs set baseline_note = %s where id = %s", (note, run_id))
         return None
+    platforms = sorted({sc for _, sc in checks if sc in screen_sizes.APPS})
+    conf = await app_builds.settings(conn, pr["jira_installation"]) if platforms else {}
     ticket = {"id": run["issue_id"], "summary": run["ticket_summary"],
               "context": run["ticket_context"]}
     return await insert_and_launch(
         conn, installation_id=run["installation_id"], issue_key=run["issue_key"], ticket=ticket,
-        preview=preview, criteria=failed, trigger="baseline", triggered_by=None,
-        steering=BASELINE_STEERING.format(branch=branch or "target"), viewport=run["viewport"],
-        checks=failed_checks,
+        preview=preview if any(sc not in screen_sizes.APPS for _, sc in checks) else None,
+        criteria=list(dict.fromkeys(c for c, _ in checks)), trigger="baseline",
+        triggered_by=None, steering=BASELINE_STEERING.format(branch=branch or "target"),
+        viewport=run["viewport"], checks=checks,
+        app_builds={p: app_builds.summary(target_builds[p]) for p in platforms} or None,
+        devices={p: conf["devices"][p] for p in platforms} or None,
         account_id=str(run["test_account_id"]) if run["test_account_id"] else None,
         purpose="baseline", baseline_of=run_id, baseline_branch=branch, commit=commit)
 

@@ -15,7 +15,7 @@ With the pipe (`bitbucket-pipe/`):
     name: Deploy preview
     script:
       - ./deploy-preview.sh                     # your deploy, unchanged
-      - pipe: docker://us-docker.pkg.dev/testninjs/public/testninja-report:1
+      - pipe: docker://us-docker.pkg.dev/testninjs/public/testninja-report:2
         variables:
           TESTNINJA_KEY: $TESTNINJA_KEY
           PREVIEW_URL: "https://pr-$BITBUCKET_PR_ID.preview.acme.com"
@@ -65,6 +65,45 @@ With the action, once it is published from a public repository (this one is priv
 
 The action reports the pull request's head commit (`github.event.pull_request.head.sha`), not the merge commit that `GITHUB_SHA` names in `pull_request` workflows.
 
+## Mobile apps
+
+For a mobile app, the same step hands TestNinja the app builds of a commit instead of an address. TestNinja installs them on a cloud Android emulator and iPhone simulator (Limrun) and tests the pull request's acceptance criteria with real taps, swipes, long presses and pinches, recording each phone.
+
+- **Android:** the `.apk` (a debug build is fine). An `.aab` cannot be installed; build an `.apk` or use `bundletool build-apks --mode universal`.
+- **iPhone:** a simulator build, the `.app` folder from `xcodebuild -sdk iphonesimulator` (the step zips it), or a `.zip` of it. An `.ipa` only runs on real iPhones.
+
+GitHub Actions:
+
+```yaml
+- uses: AdithyaVardhanReddyM/atlassian-forge-testninja/integrations/github-action@main
+  with:
+    key: ${{ secrets.TESTNINJA_KEY }}
+    android-build: android/app/build/outputs/apk/debug/app-debug.apk
+    ios-build: ios/build/Build/Products/Debug-iphonesimulator/MyApp.app
+```
+
+Bitbucket Pipelines (Android; Bitbucket has no Macs to build the iPhone app):
+
+```yaml
+- pipe: docker://us-docker.pkg.dev/testninjs/public/testninja-report:2
+  variables:
+    TESTNINJA_KEY: $TESTNINJA_KEY
+    ANDROID_BUILD: app/build/outputs/apk/debug/app-debug.apk
+```
+
+Any other CI, in three calls: ask for an upload link, PUT the file, say it is complete.
+
+```bash
+R=$(curl -sS -X POST "$TESTNINJA/report/build" -H "Authorization: Bearer $TESTNINJA_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"fileName": "app-debug.apk", "commit": "<sha>", "repository": "acme/tasks", "host": "github"}')
+curl -sS -X PUT "$(echo "$R" | jq -r .uploadUrl)" \
+  -H "Content-Type: $(echo "$R" | jq -r '.uploadHeaders["Content-Type"]')" --upload-file app-debug.apk
+curl -sS -X POST "$(echo "$R" | jq -r .completeUrl)" -H "Authorization: Bearer $TESTNINJA_KEY"
+```
+
+`POST /report/build` takes `platform` (`android` or `ios`, else read from the file name), `fileName`, `size`, `commit`, `repository`, `host`, and optionally `pullRequest`, `branch`, `buildUrl`, `name` and `appId`. Instead of a file, send `url`: a download link the phones fetch themselves. The `complete` answer says which pull requests TestNinja will test. A repository that sends builds has each commit wait for its build before testing.
+
 ## Any other CI (Jenkins, CircleCI, GitLab, Argo CD)
 
 `POST /report/deployment` with `Authorization: Bearer <key>` and a JSON body:
@@ -89,6 +128,6 @@ When a later report puts another commit at the same address (a shared QA server)
 The pipe is a small Docker image. Build and push it to a public registry, then use it as `pipe: docker://<image>`:
 
 ```bash
-docker build -t us-docker.pkg.dev/testninjs/public/testninja-report:1 integrations/bitbucket-pipe
-docker push us-docker.pkg.dev/testninjs/public/testninja-report:1
+gcloud builds submit integrations/bitbucket-pipe \
+  --tag us-docker.pkg.dev/testninjs/public/testninja-report:2 --project testninjs
 ```

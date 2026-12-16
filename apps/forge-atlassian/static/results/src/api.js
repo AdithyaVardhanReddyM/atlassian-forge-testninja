@@ -127,3 +127,26 @@ export const checkOptions = async () => (DEV ? { default: 'https://staging.ninja
 export const startCheck = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/confluence/check', payload));
 export const getCheck = async (runId) => (DEV ? (await mock).mockRun(runId) : call('/forge/confluence/check/get', { runId }));
 export const listChecks = async (pageId) => (DEV ? { checks: [] } : call('/forge/confluence/check/list', { pageId }));
+
+// Mobile apps: app builds for the phones, and the site's default devices. A build uploaded here
+// goes from the browser straight to Cloud Storage through a short-lived signed link; the backend
+// then reads the app's id, name and version from the file.
+export const listBuilds = async (issueKey) => (DEV ? (await mock).mockBuilds() : call('/forge/jira/builds', { issueKey }));
+export const linkBuild = async (issueKey, platform, url, appId) => (DEV ? (await mock).mockLinkBuild(platform, url) : call('/forge/jira/builds/link', { issueKey, platform, url, appId }));
+export async function uploadBuild(issueKey, file, onProgress) {
+  if (DEV) return (await mock).mockUploadBuild(file, onProgress);
+  const made = await call('/forge/jira/builds/upload', { issueKey, fileName: file.name, size: file.size });
+  await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', made.uploadUrl);
+    xhr.setRequestHeader('Content-Type', made.contentType);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error(`The upload failed (${xhr.status}).`)));
+    xhr.onerror = () => reject(new Error('The upload failed. Check your connection and try again.'));
+    xhr.send(file);
+  });
+  return call('/forge/jira/builds/complete', { buildId: made.buildId });
+}
+export const getMobileSettings = async () => (DEV ? (await mock).mockMobile() : call('/forge/settings/mobile/get', {}));
+export const saveMobileSettings = async (settings) => (DEV ? (await mock).mockMobile(settings) : call('/forge/settings/mobile/save', settings));
+export const deleteBuild = async (buildId) => (DEV ? (await mock).mockMobile(null, buildId) : call('/forge/settings/mobile/delete-build', { buildId }));

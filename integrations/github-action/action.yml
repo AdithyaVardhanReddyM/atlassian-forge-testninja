@@ -1,12 +1,15 @@
-# TestNinja step for GitHub Actions: tells TestNinja where a commit was deployed, so the pull
-# request with that commit is tested there. Run it after your deploy step.
+# TestNinja step for GitHub Actions. For a web app, it tells TestNinja where a commit was deployed;
+# for a mobile app, it hands over the app builds. The pull request with that commit is then tested
+# against its Jira acceptance criteria: in a browser, or on cloud Android and iPhone devices.
 #
 #   - uses: AdithyaVardhanReddyM/atlassian-forge-testninja/integrations/github-action@main
 #     with:
 #       key: ${{ secrets.TESTNINJA_KEY }}
-#       url: https://pr-${{ github.event.number }}.preview.acme.com
+#       url: https://pr-${{ github.event.number }}.preview.acme.com        # web apps
+#       android-build: app/build/outputs/apk/debug/app-debug.apk          # mobile apps
+#       ios-build: build/Build/Products/Debug-iphonesimulator/MyApp.app
 name: TestNinja report deploy
-description: Tell TestNinja where this commit was deployed, so it can test the pull request's Jira acceptance criteria there.
+description: Tell TestNinja where this commit was deployed, or hand it the app builds, so it tests the pull request's Jira acceptance criteria.
 branding:
   icon: check-circle
   color: green
@@ -16,6 +19,18 @@ inputs:
     required: true
   url:
     description: Where this commit now runs, such as https://pr-42.preview.acme.com.
+    required: false
+    default: ""
+  android-build:
+    description: Path to the Android build (.apk) of this commit, to test on a cloud Android emulator.
+    required: false
+    default: ""
+  ios-build:
+    description: Path to the iOS simulator build of this commit (the .app folder, or a .zip of it), to test on a cloud iPhone simulator.
+    required: false
+    default: ""
+  app-id:
+    description: The app's package name or bundle id. Optional; TestNinja reads it from the build.
     required: false
     default: ""
   environment:
@@ -64,6 +79,10 @@ runs:
         BRANCH: ${{ github.head_ref || github.ref_name }}
         PULL_REQUEST: ${{ github.event.pull_request.number }}
         BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        ANDROID_BUILD: ${{ inputs.android-build }}
+        IOS_BUILD: ${{ inputs.ios-build }}
+        APP_ID: ${{ inputs.app-id }}
+        UPLOAD: ${{ github.action_path }}/../bitbucket-pipe/upload-build.sh
       run: |
         stop() {
           echo "::warning title=TestNinja::$*"
@@ -72,7 +91,24 @@ runs:
           exit 0
         }
         [ -n "$TESTNINJA_KEY" ] || stop "No key. Create one under Previews in TestNinja settings and store it as a secret."
-        if [ "$STATUS" = "ready" ] && [ -z "$PREVIEW_URL" ]; then stop "Give the address this commit was deployed to (url)."; fi
+        # Mobile apps: hand over each build; a failed upload warns and the others still go.
+        if [ -n "$ANDROID_BUILD$IOS_BUILD" ]; then
+          export ENDPOINT HOST=github
+          SAID=""
+          for pair in "android:$ANDROID_BUILD" "ios:$IOS_BUILD"; do
+            platform="${pair%%:*}"; path="${pair#*:}"
+            [ -n "$path" ] || continue
+            if OUT=$(bash "$UPLOAD" "$platform" "$path" 2>&1); then
+              echo "$OUT"; SAID="${OUT##*$'\n'}"
+            else
+              echo "::warning title=TestNinja::$OUT"; SAID="$OUT"
+              [ "$FAIL_ON_ERROR" = "true" ] && exit 1
+            fi
+          done
+          echo "message=$SAID" >> "$GITHUB_OUTPUT"
+          [ -n "$PREVIEW_URL" ] || exit 0
+        fi
+        if [ "$STATUS" = "ready" ] && [ -z "$PREVIEW_URL" ]; then stop "Give the address this commit was deployed to (url), or the app builds (android-build, ios-build)."; fi
         BODY=$(jq -n \
           --arg url "$PREVIEW_URL" --arg commit "$COMMIT" --arg repository "$REPOSITORY" \
           --arg environment "$ENVIRONMENT" --arg status "$STATUS" --arg branch "$BRANCH" \

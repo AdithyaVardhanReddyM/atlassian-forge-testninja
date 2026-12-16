@@ -73,7 +73,7 @@ async def run_for_others(conn, run_id: str) -> dict:
     cur = await conn.execute(
         """select r.id, r.issue_key, r.ticket_summary, r.commit_sha, r.preview_url, r.state,
                   r.summary, r.created_at, r.finished_at, r.repository, r.pull_request,
-                  r.screens, r.viewport, r.preset_name, i.site_url
+                  r.screens, r.viewport, r.preset_name, i.site_url, r.app_builds
            from runs r join installations i using (installation_id) where r.id = %s""",
         (run_id,))
     row = await cur.fetchone()
@@ -87,7 +87,9 @@ async def run_for_others(conn, run_id: str) -> dict:
     run["results"] = [dict(zip([c.name for c in cur.description], r))
                       for r in await cur.fetchall()]
     ev = await (await conn.execute(
-        "select recording_path, console_errors from run_evidence where run_id = %s",
+        """select coalesce(recording_path, side_by_side_path,
+                           device_recordings -> 0 ->> 'path'), console_errors
+           from run_evidence where run_id = %s""",
         (run_id,))).fetchone()
     run["recording_path"] = ev[0] if ev else None
     run["console_errors"] = (ev[1] if ev else None) or []
@@ -257,8 +259,12 @@ def render_page(run: dict, video: str | None, shots: dict, pdf: str | None = Non
     key = run["issue_key"]
     title = f"{key}: {run['ticket_summary']}" if run.get("ticket_summary") else key
     when = (run.get("finished_at") or run["created_at"]).strftime("%d %b %Y, %H:%M UTC")
-    meta = [f"Tested {e(when)}", f'on <a href="{e(run["preview_url"])}">'
-            f'{e(run["preview_url"])}</a>']
+    from .builds import describe
+    meta = [f"Tested {e(when)}"]
+    if run.get("preview_url"):
+        meta.append(f'on <a href="{e(run["preview_url"])}">{e(run["preview_url"])}</a>')
+    if run.get("app_builds"):
+        meta.append(f"on {e(describe(run['app_builds']))}")
     if run.get("commit_sha"):
         meta.append(f"commit <code>{e(run['commit_sha'][:7])}</code>")
     if run.get("pull_request"):
@@ -429,7 +435,8 @@ async def to_pdf(run: dict) -> bytes:
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(109, 110, 111)
     when = (run.get("finished_at") or run["created_at"]).strftime("%d %b %Y, %H:%M UTC")
-    meta = f"Tested {when} on {run['preview_url']}"
+    from .builds import where_tested
+    meta = f"Tested {when} on {where_tested(run.get('preview_url'), run.get('app_builds'))}"
     if run.get("commit_sha"):
         meta += f", commit {run['commit_sha'][:7]}"
     if run.get("pull_request"):

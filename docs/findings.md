@@ -257,3 +257,167 @@ What the first runs taught, and the fixes:
   the tester's note ("clearing the search box with Backspace updates the list at once") was
   added to Testing notes, and a sentence checked from the report page passed on
   ninja-tasks.vercel.app.
+
+## Android emulator and iOS simulator on Limrun, driven over MCP, recorded — passed (16 Dec 2026)
+
+Script: `spikes/limrun_devices.py` (`discover`, `drive`, `act`, `cleanup`). Output in
+`recordings/limrun/` (gitignored), including `side-by-side.mp4`.
+
+- Provider: Limrun (Y Combinator). One organization API key in `LIM_API_KEY`; the trial is
+  2,000 free minutes once, then $0.10/min iOS and $0.05/min Android. This whole check used
+  about 10 device minutes.
+- `limrun_api` (Python) creates, lists and deletes instances. It has no device control: taps,
+  screenshots and recordings go through each instance's own MCP server (`status.mcpUrl`,
+  `Authorization: Bearer <status.token>`), which an ADK agent can use as an MCP toolset. The
+  API key never reaches the device side.
+- Both devices were ready about 1 s after the create call (`wait=True`). Without a region they
+  were placed in `eu-north1`; Cloud Run is in `us-east4`, so pass a US region from the runner.
+- Tools: iOS has `ios-use`, `ios-app`, `ios-logs`, `ios-open-url`,
+  `ios-screenshot-and-element-tree`; Android has `android-use`, `android-open-url`,
+  `android-screenshot-and-element-tree`. `*-use` takes a list of actions, each with a `kind`
+  (`tap`, `type`/`setText`, `scroll`/`scrollScreen`, `wait` in ms, `startRecording`,
+  `stopRecording`, and more). Schemas are saved in `recordings/limrun/*-mcp-tools.json`.
+- Screenshot and element tree come back in one call. iOS returns the accessibility tree, and
+  Safari exposes web page fields in it (labels and generated ids such as `textfield-email`).
+  Taps by generated id use `{"kind": "tap", "axUniqueId": ...}`; `selector.AXUniqueId` only
+  matches a real accessibility identifier.
+- Android returns UIAutomator XML. Chrome does not expose web page content in it, so web pages
+  on Android are driven by screen coordinates; native apps are expected to expose their views.
+  Opening the keyboard moves the page, so the agent must look again after every tap.
+- Recording: `startRecording` / `stopRecording` actions. Without a URL, stop returns a
+  download link on the instance (token in the link); with `presignedUrl` the device uploads the
+  video itself, which suits a Cloud Storage signed upload link. Both runs gave 15 s H.264 MP4s
+  (Android 360×808, iPhone 602×1310, about 1.3 MB each).
+- Android Chrome showed a Gemini toolbar tip on first open; the agent has to dismiss pop-ups
+  like it.
+- Not tried yet: installing an app build (`initial_assets` at create, from Asset Storage or a
+  signed URL), Expo Go, private tunnels to a preview backend, and an ADK agent run end to end.
+
+## Gestures on Limrun, and the tool layer for mobile — partly checked (16 Dec 2026)
+
+Scripts in the session scratchpad; screenshots `recordings/limrun/g*.jpg` and `h*.jpg`.
+
+- iPhone through the instance's MCP server (`ios-use` raw touches): long press (`touchDown`,
+  `wait` 1.2 s, `touchUp`) opened the home-screen icon menu; a two-finger spread (`x2`/`y2` on
+  every touch step) zoomed a Safari page about 2×; a slow one-finger drag panned it. Moves need
+  short `wait`s between them (16–30 ms); a burst of moves with no waits did nothing.
+- iPhone extras: hardware buttons (`home`, `lock`, `side`), orientation, accessibility actions
+  (`cancel` dismisses a sheet, a row's custom actions run swipe-to-delete without a touch).
+- Android through MCP has only tap, text, keys, scroll and find. Raw touches (drag, long press,
+  two-finger) exist on Limrun's Android device client (TypeScript SDK, `lim android perform`)
+  and over the ADB tunnel, not over MCP.
+- System alerts and first-run sheets (Maps asked for location, notifications and contacts)
+  sit over the app and swallow gestures; the agent must clear them first.
+- Tool layer candidate: `agent-device` (Callstack, MIT), the mobile counterpart of
+  agent-browser: accessibility snapshots with `@e` refs and `--settle` diffs, `press`, `fill`,
+  `longpress`, `swipe`, `gesture pan|fling|pinch|rotate|drag|path|tap` (two-finger on Android
+  and iOS app sessions), `back`, `orientation`, alerts, `record`, app logs, network capture,
+  and replayable `.ad` scripts. A Limrun plugin attaches it to an instance we create, with only
+  that instance's URL and token (`LIM_IOS_INSTANCE_URL`/`_TOKEN`, plus
+  `LIM_ANDROID_INSTANCE_ADB_URL` on Android), so the API key stays with the runner.
+- agent-device 0.22.4 with `@agent-device/limrun` on a Limrun iPhone: `connect limrun`, then
+  `open com.apple.mobilesafari <url>` (about 22 s the first time while it sets up its runner,
+  then 1–3 s per command). The snapshot is a short `@eN [role] "label"` list. `gesture pinch 2.0`
+  and `0.5`, `gesture pan`, `gesture fling` all worked first time with no timing tuning
+  (`recordings/limrun/ad-*.png`); `record start/stop` saved a 31 s MP4. A ref used after the
+  page moved was refused as expired and not sent, instead of tapping the wrong place.
+- The daemon keeps the instance credentials it started with; restart it (`daemon stop`) when
+  switching instances, or run one daemon per run. Android needs `adb` on the host (not on this
+  Mac yet), so Android through agent-device is not checked.
+- Appium (XCUITest fork for iOS, UiAutomator2 over the ADB tunnel) and Maestro also work on
+  Limrun. They suit teams that already have suites, not the agent's own driving.
+
+
+## The phone runner end to end, and the mobile feature — built (16 Dec 2026)
+
+Spikes: `spikes/mobile_runner.py` (runner phone part without the backend),
+`spikes/build_device_image.py` (Daytona image `testninja-devices-v1`: Node 22.21, agent-device
+0.22.4 with `@agent-device/limrun`, adb, ffmpeg; a sandbox boots from it in about 3 s).
+
+- The runner creates the devices over Limrun's REST API (`POST /v1/{android,ios}_instances?wait=true`)
+  with `spec.model`, an `OSVersion` clue, `jurisdiction: us` and the build in `initialAssets`, so
+  the app is installed and open when the device is ready (1 to 3 s). The Python SDK cannot set
+  the model, so REST is used directly. The API key stays in the runner.
+- agent-device runs in the sandbox with one daemon for both phones (every device's
+  `LIM_*_INSTANCE_URL/TOKEN` in each command's environment, one `--session` per platform).
+- Both phones run at the same time. API Demos on Android (drag a dot onto another: "Dropped!";
+  long-press a name: "Sample action" menu) and Settings on iPhone: 4 of 4 passed, 142 s, 23 model
+  calls, $0.18. A stale reference was refused ("Not dispatched") and the agent looked again.
+- `record start/stop` gives one MP4 per phone; ffmpeg puts them side by side.
+- `logs read` does not exist in 0.22.4: read `logs path` and tail the file.
+- A 2019 demo APK with only 32-bit ARM code fails with `INSTALL_FAILED_NO_MATCHING_ABIS`; the run
+  reports could_not_verify with that reason.
+- Backend: `app_builds` table and `/report/build` (signed PUT to Cloud Storage, then complete);
+  the backend reads the package name and version from the APK's binary manifest and the bundle
+  id from the simulator app's Info.plist, and turns away `.aab`, `.ipa` and device builds with
+  what to do instead. Tests: `tests/test_builds.py`, `tests/test_mobile.py`.
+- Sample mobile app: `demo/mobile-app` (Expo SDK 58, React Native 0.88), with swipe to delete,
+  pull to refresh and a long-press menu, built only from React Native's own components.
+  CocoaPods under Homebrew Ruby 4.0 needs `LANG=en_US.UTF-8`.
+- Our own app (`demo/mobile-app`, Release simulator build made locally with Xcode 27.1) on a
+  Limrun iPhone, through `spikes/mobile_app_e2e.py` (build in Limrun asset storage): swipe to
+  delete and pull to refresh (`scroll refresh`) passed. The long-press menu failed at first:
+  the sample app wrapped its menu in a labelled Pressable, which hid Edit and Duplicate from
+  the iOS accessibility tree. With `look_at_screen` (a Gemini vision call on a screenshot) and
+  `tap_what_you_see` (the model gives the spot as fractions of the screen; agent-device's
+  `screenshot` prints the size in tap units, e.g. 402x874), the agent saw the menu, tapped
+  Duplicate, passed the criterion and named the accessibility gap: 8 model calls, $0.06.
+  The sample app's menu is fixed since.
+- On iPhone, `keyboard dismiss` is often refused; `keyboard enter` closes it. A ref from a
+  settled diff must be used with its suffix (`@e8-s384843`).
+- Cost: three gesture criteria with retries took 43 model calls ($0.57) without vision and
+  repeated full snapshots; one criterion with vision took 8 calls ($0.06).
+
+## Mobile pull request demo, deployed — passed (16 Dec 2026)
+
+Backend 0.10.0 (revision 00035), runner with `LIM_API_KEY` from Secret Manager
+(`testninja-limrun-api-key`), Forge app 7.0.0 upgraded on opensoftware, evidence bucket CORS
+open for signed PUTs. Public sample repo AdithyaVardhanReddyM/ninja-tasks-mobile (Expo app from
+`demo/mobile-app`, workflow builds the APK on Ubuntu and the simulator app on macOS in about
+9.5 minutes and sends them with `.github/testninja-upload.sh`). The site key for the step was
+created for opensoftware (hint `Nm5_`; GitHub secret TESTNINJA_KEY, copy in `.env`).
+
+- KAN-5 (four criteria: swipe to delete, pull to refresh, long-press menu, Duplicate names the
+  copy "<title> (copy)") and PR #1, where the iPhone names copies "Copy of …".
+- The real builds were read correctly: APK 67 MB `com.ninjatasks.mobile` 1.0.0 (binary
+  manifest parser), simulator app 17 MB.
+- The first build to arrive (Android) started a run on Android alone: 4 of 4 passed, 149 s,
+  $0.19. Fixed: a pull request now waits up to 25 minutes for every platform the repository
+  sends (`APP_BUILD_WAIT_MINUTES`), "(iOS still building)".
+- `/testninja re-run on both platforms` first answered with web-preview advice. Fixed: a
+  re-run needs a preview only when there is no app build; preview notes are hidden for
+  repositories that send builds.
+- The two-phone run: 7 of 8 passed, the iPhone Duplicate check failed with "named 'Copy of Call
+  the bank' instead of 'Call the bank (copy)'", 159 s, 39 model calls, $0.44, both recordings
+  and the side-by-side video. The baseline on main's iPhone build passed, so the PR comment says
+  "Failed, passes on `main`" and "1 failure is new in this pull request".
+- Jira panel (Chrome, issue context): Needs work 7/8, Devices Android, iPhone, both build chips,
+  "New in this pull request", the merge gate, and the phone recordings playing.
+- Confluence report page: "7 of 8 passed on Android, iPhone", the failure titled "(iPhone)"
+  and "in the iPhone build Ninja Tasks 1.0.0 (1)".
+- An APK's display name is in compiled resources; TestNinja now takes it from the same app's
+  other builds.
+
+- Bitbucket Pipe image `us-docker.pkg.dev/testninjs/public/testninja-report:2` published
+  (16 Dec 2026). The `public` Artifact Registry repository (multi-region us) did not exist, so
+  version 1 had never been published; it was created with `allUsers` as reader. Built with Cloud
+  Build (no local Docker needed). Checked: an anonymous registry token pulls the manifest (200),
+  and a Cloud Build step running the image with a wrong key reported TestNinja's 401 reason
+  and ended successfully, so a TestNinja problem never fails a team's pipeline.
+
+## Model: DeepSeek V4.1 Flash instead of Gemini 4 Hydrogen (16 Dec 2026)
+
+Artificial Analysis (16 Dec 2026): Gemini 4 Hydrogen 54 on the Intelligence Index and 76.1% on
+AutomationBench (agentic SaaS workflows); DeepSeek V4.1 Flash 1214 41 and 73.4%; Kimi K3.1 Pro
+47 and 73.3%; Qwen4 Max 43 and 72.6%; MiniMax-M4 47 and 70.6%; GLM-5.4 42 and 69.4%; Grok 4.7 35
+and 65.6% at $12.43 per task; Gemini 3.8 Flash 31; DeepSeek V4 Pro 23 and text only.
+OpenRouter: DeepSeek V4.1 Flash 1214 reads images, has tools, $0.30 / $1.20 per million tokens
+(Gemini 4 Hydrogen $1.50 / $7.50).
+
+- `TESTNINJA_MODEL` takes any OpenRouter id (default `deepseek/deepseek-v4.1-flash-1214`); a bare
+  Gemini name still means Google's. Prices per model for the spending limit live in
+  `agent.PRICES`. Requests ask OpenRouter for providers with `data_collection: deny`.
+- Same checks on DeepSeek: TodoMVC web run passed, passed, failed (correct), 20 calls, $0.03.
+  The sample app on a cloud iPhone, with its menu hidden from accessibility: 3 of 3 passed using
+  `look_at_screen` and `tap_what_you_see` (DeepSeek's own vision), 15 calls, $0.03, 98 s; on
+  Gemini the same three criteria took 43 calls and $0.57.

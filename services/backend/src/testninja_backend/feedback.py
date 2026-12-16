@@ -40,7 +40,7 @@ user users""".split())
 async def criterion(conn, installation_id: str, run_id: str, position: int) -> dict:
     cur = await conn.execute(
         """select r.issue_key, r.preview_url, r.commit_sha, r.repository, r.pull_request,
-                  r.pull_request_id, r.state, r.viewport, r.ticket_summary, r.host,
+                  r.pull_request_id, r.state, r.viewport, r.ticket_summary, r.host, r.app_builds,
                   c.position, c.criterion, c.status, c.expected, c.observed, c.blocker,
                   c.screen, c.steps, c.screenshot_path, c.started_at_s, c.judged_at_s,
                   e.console_errors, e.failed_requests, i.site_url
@@ -258,8 +258,11 @@ def bug_adf(c: dict) -> dict:
     """The bug's description: where it was found, steps, expected, what happened, evidence."""
     site = (c.get("site_url") or "").rstrip("/")
     key = c["issue_key"]
+    from .builds import describe
+    on_build = describe(c.get("app_builds")) if c.get("screen") in ("android", "ios") else ""
     where = [_t("Found by TestNinja while testing "), _t(key, href=f"{site}/browse/{key}"),
-             _t(" on "), _t(c["preview_url"], href=c["preview_url"])]
+             _t(" on "), _t(on_build) if on_build or not c.get("preview_url")
+             else _t(c["preview_url"], href=c["preview_url"])]
     if c.get("commit_sha"):
         where.append(_t(f" (commit {c['commit_sha'][:7]}"
                         + (f", pull request #{c['pull_request']})" if c.get("pull_request")
@@ -440,7 +443,8 @@ def fix_prompt(run: dict, items: list[dict], pr: dict | None = None) -> str:
                  + ".")
     lines.append("")
     lines.append(f"Work item: {key} \"{run.get('ticket_summary') or ''}\" {site}/browse/{key}")
-    lines.append(f"App tested: {run['preview_url']}")
+    from .builds import where_tested
+    lines.append(f"App tested: {where_tested(run.get('preview_url'), run.get('app_builds'))}")
     for it in items:
         lines.append("")
         state = "Failed" if it["status"] == "failed" else "Could not be verified"

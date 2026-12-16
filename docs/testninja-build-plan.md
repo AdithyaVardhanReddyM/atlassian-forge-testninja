@@ -55,10 +55,11 @@ Phases 0 to 4 together make a complete product that can be demonstrated. Everyth
 | Database | Neon Postgres (project `steep-cherry-04161409`) | Runs, results, approvals and history are relational; JQL fields are synced from it; free tier, branch per pull request |
 | Queue | Postgres-backed job queue (Procrastinate) to start | One less service; swap for Cloud Tasks if needed |
 | Agent | Google ADK (Python) with the A2A server for `rovo:agentConnector` | The user's choice; native A2A |
-| Models | Gemini only. OpenRouter (through ADK's LiteLLM connector) while its credits last; Vertex AI on `testninjs` before submission. First pick `gemini-4-hydrogen` | One setting switches provider. The model plans, acts and judges each criterion |
+| Models | DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1214`) through OpenRouter since 16 Dec 2026, with OpenRouter told to use only providers that keep no data; Gemini 4 Hydrogen is the fallback (`TESTNINJA_MODEL=google/gemini-4-hydrogen`), and the choice on Vertex AI with GCP credits | Near Gemini on agent benchmarks (AutomationBench 73.4% against 76.1%) at about a fifth of the cost; reads images for the phone agent's screenshots. One setting switches model or provider |
 | Browser | Chromium in a Daytona sandbox per run, on a virtual screen; ffmpeg records the screen inside the sandbox; the agent drives it over CDP through a signed preview link | Keeps browser compute off GCP credits; the recording does not depend on the driving tool |
 | Browser actions | Vercel's `agent-browser` (accessibility snapshot with element references) as the first set of tools; Stagehand later for cached, replayable actions | Small, reliable tools for the model; cheap repeat runs later |
 | Runner | Cloud Run Jobs running the agent loop; the browser lives in Daytona | A stuck browser never affects the API; runs scale on their own |
+| Mobile devices | Limrun (Y Combinator): cloud iOS simulators and Android emulators. The runner creates and deletes them with the Python SDK; the agent drives each one through its own MCP server | One provider for both platforms, devices ready in about a second, recording built in, 2,000 free trial minutes; Google's Developer Device Platform is the cheaper Android option later, paid from GCP credits |
 | Recordings | Google Cloud Storage with short-lived signed links | Never public; retention set per customer |
 | Secrets | Test account credentials encrypted with Cloud KMS, per tenant | Never stored in Forge storage, Confluence or logs |
 | Sample app | Small Next.js app on Vercel, linked to both a Bitbucket and a GitHub repository | Gives real preview deployments for development, tests and the demo |
@@ -297,12 +298,13 @@ The idea: Confluence is where a team's knowledge about its product lives, so Tes
 
 ## Phase 10 — Mobile apps
 
-Needs its own infrastructure, separate from the web browser runs: cloud Android emulators and iOS simulators, with the provider chosen at the start of this phase. Phone-sized screens for web apps are not part of this phase; they already run in the normal browser run.
+Needs its own infrastructure, separate from the web browser runs: cloud Android emulators and iOS simulators on Limrun (chosen and checked 16 Dec 2026; see `docs/findings.md`). Phone-sized screens for web apps are not part of this phase; they already run in the normal browser run.
 
-- Upload step for app builds: a Bitbucket Pipe and a GitHub Action.
-- Automatic pickup from GitHub build output and Expo's build service.
-- Android apps on cloud emulators.
-- iOS apps on cloud simulators, shown side by side with Android.
+- Upload step for app builds: a Bitbucket Pipe and a GitHub Action (built, 16 Dec 2026: `ANDROID_BUILD` / `IOS_BUILD`, `android-build` / `ios-build`, and `POST /report/build` for any CI).
+- Upload or link a build in the Jira panel (built).
+- Android apps on cloud emulators, iOS apps on cloud simulators, tested at the same time and shown side by side, with a result grid per device (built).
+- The phones are driven with agent-device (Callstack) in a Daytona sandbox; Limrun's own device MCP is the fallback.
+- Still to do: automatic pickup from GitHub Actions artifacts and Expo's build service (EAS), real devices.
 
 ## Phase 11 — Setup, administration and release
 

@@ -24,7 +24,8 @@ LABEL = {"passed": "Passed", "failed": "Failed", "could_not_verify": "Could not 
          "pending": "Not checked yet"}
 ICON = {"passed": "✅", "failed": "❌", "could_not_verify": "⚠️", "not_tested": "➖",
         "overridden": "☑️", "pending": "⏳"}
-SCREEN = {"desktop": "desktop", "tablet": "tablet", "phone": "phone"}
+SCREEN = {"desktop": "desktop", "tablet": "tablet", "phone": "phone", "android": "Android",
+          "ios": "iPhone"}
 _MD = re.compile(r"\*\*|__|`")
 
 
@@ -60,6 +61,9 @@ def tested_line(run: dict) -> str:
         parts.append(f"commit {run['commit'][:7]}")
     if not parts and run.get("previewUrl"):
         parts.append(run["previewUrl"])
+    if run.get("builds"):
+        from .builds import describe
+        parts.append(describe(run["builds"]))
     return ", ".join(parts)
 
 

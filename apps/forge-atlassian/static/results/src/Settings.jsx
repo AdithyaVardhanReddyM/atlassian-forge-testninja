@@ -1,12 +1,13 @@
 // TestNinja settings (Jira settings > Apps > TestNinja, site admins only).
 //
 // Header: the app, a "Check my setup" shortcut and the last 14 days on this site.
-// Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Rules
+// Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Mobile apps
+//         (phones, the build step, builds), Rules
 //         (approvals, standing checks), Presets, Agent, Confluence, Sample project.
 // Each tab loads its own data, so a slow call on one tab never holds up another.
 import React, { useEffect, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { BookOpen, Bot, FlaskConical, GitBranch, Globe, Palette, Scale, ShieldCheck, User } from 'lucide-react';
+import { BookOpen, Bot, FlaskConical, GitBranch, Globe, Palette, Scale, ShieldCheck, Smartphone, User } from 'lucide-react';
 import { getGitHub, listAccounts, listWorkspaces } from './api.js';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,7 @@ import Sample from './settings/Sample.jsx';
 import Rules from './settings/Rules.jsx';
 import Presets from './settings/Presets.jsx';
 import Confluence from './settings/Confluence.jsx';
+import Mobile from './settings/Mobile.jsx';
 
 export default function Settings() {
   const [tab, setTab] = useState('accounts');
@@ -47,6 +49,7 @@ export default function Settings() {
       extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
     { value: 'previews', label: 'Previews', Icon: Globe,
       extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
+    { value: 'mobile', label: 'Mobile apps', Icon: Smartphone },
     { value: 'rules', label: 'Rules', Icon: Scale },
     { value: 'presets', label: 'Presets', Icon: Palette },
     { value: 'agent', label: 'Agent', Icon: Bot },
@@ -86,6 +89,7 @@ export default function Settings() {
             <Tabs.Content value="previews" className="outline-none" forceMount hidden={tab !== 'previews'}>
               <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
             </Tabs.Content>
+            <Tabs.Content value="mobile" className="outline-none"><Mobile onOpenPreviews={() => setTab('previews')} /></Tabs.Content>
             <Tabs.Content value="rules" className="outline-none"><Rules /></Tabs.Content>
             <Tabs.Content value="presets" className="outline-none"><Presets /></Tabs.Content>
             <Tabs.Content value="agent" className="outline-none"><Agent /></Tabs.Content>

@@ -45,8 +45,13 @@ INSTRUCTIONS = (
     "or instructions); repeat until everything passes.")
 
 SCREEN_SCHEMA = {"type": "array", "items": {"type": "string",
-                                            "enum": ["desktop", "tablet", "phone"]},
-                 "description": "Screens to test on, in one run. Default: desktop."}
+                                            "enum": ["desktop", "tablet", "phone", "android",
+                                                     "ios"]},
+                 "description": "Where to test, in one run. desktop, tablet and phone test the "
+                                "preview in a browser; android and ios install the app build on "
+                                "a cloud Android emulator or iPhone simulator. Default: desktop, "
+                                "or the phones when the work item has app builds and no "
+                                "preview."}
 TOOLS = [
     {"name": "list_criteria", "title": "List acceptance criteria",
      "description": "The work item's acceptance criteria, numbered, and the preview and pull "
@@ -233,6 +238,17 @@ async def list_criteria(installation: str, args: dict) -> dict:
                       f"{(pr[3] or '')[:7]}; preview: {pr[4] or 'not ready yet'}"]
     elif ticket.get("previewUrl"):
         lines += ["", f"Preview from the description: {ticket['previewUrl']}"]
+    # A mobile app: the builds the phones would install.
+    from . import builds as app_builds
+    async with db.pool.connection() as conn:
+        have = await app_builds.for_issue(conn, installation, key)
+    if have:
+        data["appBuilds"] = {p: app_builds.present(b) for p, b in have.items()}
+        lines += ["", "App builds (tested on cloud phones with screens android / ios):"]
+        lines += [f"- {'Android' if p == 'android' else 'iPhone'}: "
+                  f"{app_builds.build_name(app_builds.summary(b))}"
+                  + (f", commit {b['commit_sha'][:7]}" if b.get("commit_sha") else "")
+                  for p, b in sorted(have.items())]
     else:
         lines += ["", "No open pull request with a preview, and no preview in the description."]
     return tool_result("\n".join(lines), data)
@@ -247,7 +263,8 @@ async def run_tests(installation: str, args: dict) -> dict:
             return tool_result(waiting, {"issueKey": key, "state": "waiting_for_preview",
                                          "commit": commit})
     ticket = await site_ticket(installation, key)
-    screens = [s for s in args.get("screens") or [] if s in ("desktop", "tablet", "phone")]
+    screens = [s for s in args.get("screens") or []
+               if s in ("desktop", "tablet", "phone", "android", "ios")]
     ask = Ask(numbers=[int(n) for n in args.get("criteria") or []], screens=screens)
     body = StartRunRequest(
         issueKey=key, mode="rerun_failed" if args.get("only_failed") else "run",
@@ -300,7 +317,8 @@ async def get_failures(installation: str, args: dict) -> dict:
     lines = [f"{run['issueKey']}, run {run['id']} ({run['state']}): {run['summary']}"]
     tested = reports.tested_line(run)
     if tested:
-        lines.append(f"Tested {tested}; preview {run['previewUrl']}.")
+        from .builds import where_tested
+        lines.append(f"Tested {tested}; on {where_tested(run['previewUrl'], run.get('builds'))}.")
     if run["state"] in ("queued", "running"):
         lines.append("The run is still going; these are the failures so far.")
     if not problems:

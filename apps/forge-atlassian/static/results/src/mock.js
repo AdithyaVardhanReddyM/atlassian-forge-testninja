@@ -90,8 +90,90 @@ export const mockGitHub = (linked = true) => {
 export const mockVercel = (connected = new URLSearchParams(window.location.search).has('vercel')) => (
   connected ? { connected: true, account: 'acme-dev', connectedAt: iso(2) } : { connected: false });
 
+// ------------------------------------------------------------------ mobile apps
+// ?mock=mobile: a finished run on both phones; mobile-running while it runs; mobile-ready: a
+// work item with app builds and no preview, not tested yet. The videos are dev-only files in
+// dev-media/ (git-ignored), from a real run.
+const appTicket = {
+  ...ticket, key: 'KAN-12', summary: 'Tasks app: swipe to delete and pull to refresh', previewUrl: null,
+  criteria: [
+    'Swiping a task to the left shows **Delete**, and tapping it removes the task from the list.',
+    'Pulling the list down refreshes it and shows "Updated just now".',
+    'Long-pressing a task opens a menu with **Edit** and **Duplicate**.',
+  ],
+};
+const builds = [
+  { id: 'b-and', platform: 'android', state: 'ready', source: 'pipeline', fileName: 'app-debug.apk', appId: 'com.ninja.tasks', appName: 'Ninja Tasks',
+    version: '1.4.0', buildNumber: '41', commit: '9f2c41ab77d1', pullRequest: 12, issueKey: 'KAN-12', createdAt: iso(14) },
+  { id: 'b-ios', platform: 'ios', state: 'ready', source: 'pipeline', fileName: 'NinjaTasks.app.zip', appId: 'com.ninja.tasks', appName: 'Ninja Tasks',
+    version: '1.4.0', buildNumber: '41', commit: '9f2c41ab77d1', pullRequest: 12, issueKey: 'KAN-12', createdAt: iso(13) },
+];
+const recentBuilds = [
+  { id: 'b-old', platform: 'android', state: 'ready', source: 'upload', fileName: 'app-release.apk', appId: 'com.ninja.tasks', appName: 'Ninja Tasks',
+    version: '1.3.2', buildNumber: '38', issueKey: 'KAN-9', createdAt: iso(60 * 30) },
+];
+const MODELS = { android: ['phone', 'tablet', 'foldable'], ios: ['iphone', 'iphone-se', 'iphone-17e', 'iphone-16-pro-max', 'ipad', 'ipad-pro-13'] };
+const OS = { android: ['14', '15', '16', '17'], ios: ['17', '18', '26', '27'] };
+let mobileSettings = { devices: { android: { model: 'phone', os: '15' }, ios: { model: 'iphone', os: '26' } }, autoTest: true };
+export const mockBuilds = () => ({ builds, recent: recentBuilds, settings: mobileSettings, models: MODELS, osVersions: OS });
+export const mockLinkBuild = (platform, url) => ({ build: { id: `b-${Date.now()}`, platform, state: 'ready', source: 'link', fileName: url.split('/').pop(), link: url, createdAt: new Date().toISOString() } });
+export async function mockUploadBuild(file, onProgress) {
+  for (let i = 1; i <= 10; i += 1) { await new Promise((r) => setTimeout(r, 120)); onProgress?.(i / 10); }
+  const platform = file.name.endsWith('.apk') ? 'android' : 'ios';
+  return { build: { id: `b-${Date.now()}`, platform, state: 'ready', source: 'upload', fileName: file.name, appId: 'com.ninja.tasks', appName: 'Ninja Tasks', version: '1.5.0', buildNumber: '42', createdAt: new Date().toISOString() } };
+}
+let mobileBuilds = [...builds, ...recentBuilds];
+export const mockMobile = (save, deleteId) => {
+  if (save) mobileSettings = { ...mobileSettings, ...save };
+  if (deleteId) mobileBuilds = mobileBuilds.filter((b) => b.id !== deleteId);
+  return { settings: mobileSettings, builds: mobileBuilds, models: MODELS, osVersions: OS,
+    key: { hint: 'x9Qa', createdAt: iso(60 * 24), lastUsedAt: iso(13) }, reportUrl: 'https://testninja.example/report/build' };
+};
+const phoneResults = [
+  { position: 1, criterion: appTicket.criteria[0], status: 'passed', screen: 'android', attempts: 1, startedAt: 2, judgedAt: 31,
+    expected: 'Swiping **Buy milk** left reveals **Delete**; tapping it removes the row.', observed: 'Swiped "Buy milk" left, **Delete** appeared, tapped it. The list went from 3 tasks to 2 and "Buy milk" is gone.',
+    steps: ['Swipe the task "Buy milk" to the left', 'Tap **Delete**'] },
+  { position: 2, criterion: appTicket.criteria[1], status: 'passed', screen: 'android', attempts: 1, startedAt: 31, judgedAt: 58,
+    expected: 'Pulling down shows the refresh spinner, then "Updated just now".', observed: 'Pulled the list down; a spinner showed for about a second, then the header read "Updated just now".' },
+  { position: 3, criterion: appTicket.criteria[2], status: 'passed', screen: 'android', attempts: 1, startedAt: 58, judgedAt: 96,
+    expected: 'A long press on a task opens a menu with **Edit** and **Duplicate**.', observed: 'Long-pressed "Call the bank"; a menu opened with "Edit", "Duplicate" and "Delete".' },
+  { position: 4, criterion: appTicket.criteria[0], status: 'failed', screen: 'ios', attempts: 2, startedAt: 1, judgedAt: 14,
+    expected: 'Swiping **Buy milk** left reveals **Delete**; tapping it removes the row.',
+    observed: 'Swiped "Buy milk" left twice. No **Delete** button appeared:\n- the row moved 8 points and snapped back\n- the list still shows 3 tasks',
+    steps: ['Swipe the task "Buy milk" to the left', 'Swipe again, slower'] },
+  { position: 5, criterion: appTicket.criteria[1], status: 'passed', screen: 'ios', attempts: 1, startedAt: 14, judgedAt: 23,
+    expected: 'Pulling down shows the refresh spinner, then "Updated just now".', observed: 'Pulled down; "Updated just now" appeared under the title.' },
+  { position: 6, criterion: appTicket.criteria[2], status: 'passed', screen: 'ios', attempts: 1, startedAt: 23, judgedAt: 33,
+    expected: 'A long press on a task opens a menu with **Edit** and **Duplicate**.', observed: 'Long-pressed "Call the bank"; the context menu shows "Edit", "Duplicate" and "Delete".' },
+];
+const phoneRun = {
+  ...finished, id: 'run-m1', issueKey: 'KAN-12', previewUrl: null, viewport: 'android', screens: ['android', 'ios'], commit: '9f2c41ab77d1', pullRequest: '12',
+  builds: { android: { id: 'b-and', name: 'Ninja Tasks', appId: 'com.ninja.tasks', version: '1.4.0', buildNumber: '41', commit: '9f2c41ab77d1', source: 'pipeline' },
+    ios: { id: 'b-ios', name: 'Ninja Tasks', appId: 'com.ninja.tasks', version: '1.4.0', buildNumber: '41', commit: '9f2c41ab77d1', source: 'pipeline' } },
+  devices: { android: { model: 'phone', os: '15' }, ios: { model: 'iphone', os: '26' } },
+  summary: '5 of 6 checks passed; swipe to delete fails on iPhone.', statusLine: '1 failed, 5 of 6 passed', browserActions: 41,
+  counts: { passed: 5, failed: 1, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 },
+  results: phoneResults,
+  evidence: {
+    recordingUrl: null, recordingSeconds: null, consoleErrors: [], failedRequests: [], notTested: [], agentNotes: null,
+    deviceRecordings: [
+      { screen: 'android', url: '/dev-media/android.mp4', seconds: 111.7, device: 'Android phone, Android 15' },
+      { screen: 'ios', url: '/dev-media/ios.mp4', seconds: 33.5, device: 'iPhone 16 Pro, iOS 26' },
+    ],
+    appProblems: [{ screen: 'ios', kind: 'error', text: '[TaskList] swipe action provider returned no actions for row 0' }],
+  },
+};
+
 export function mockState() {
   const mode = new URLSearchParams(window.location.search).get('mock') || 'finished';
+  if (mode === 'mobile') return { ticket: appTicket, latestRun: phoneRun, history: [older], pullRequests, accountId: 'acct-me', presets, codingAgent: '@claude', standingChecks: [] };
+  if (mode === 'mobile-running') {
+    const live = { ...phoneRun, state: 'running', finishedAt: null, evidence: null, summary: 'Testing on both phones.', statusLine: 'Testing 3/6',
+      counts: { passed: 3, failed: 0, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 3 },
+      results: phoneResults.map((r) => ([1, 2, 4].includes(r.position) ? { ...r, status: r.position === 4 ? 'pending' : r.status } : { ...r, status: 'pending', startedAt: null, judgedAt: null })) };
+    return { ticket: appTicket, latestRun: live, history: [], accountId: 'acct-me' };
+  }
+  if (mode === 'mobile-ready') return { ticket: appTicket, latestRun: null, history: [], accounts: [] };
   if (mode === 'ready') return { ticket, latestRun: null, history: [], accounts: accounts.map(({ id, label, username, isDefault, lastLoginOkAt }) => ({ id, label, username, isDefault, lastLoginOkAt })) };
   if (mode === 'running') return { ticket, latestRun: running, history: [finished, older] };
   if (mode === 'blocked') {

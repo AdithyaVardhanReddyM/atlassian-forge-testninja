@@ -136,6 +136,11 @@ modules:
           title: Only what failed last time
           type: boolean
           required: false
+        screens:
+          description: "Optional: where to test, such as desktop and phone, or android and ios for the app build on cloud phones."
+          title: Screens and devices
+          type: string
+          required: false
       outputs:
         runId:
           description: "The id of the TestNinja run."
@@ -420,6 +425,11 @@ permissions:
       - address: https://storage.googleapis.com
     images:
       - address: https://storage.googleapis.com
+    # App builds uploaded from the Jira panel go straight to Cloud Storage through a short-lived
+    # signed link (builds.py); the file never passes through Forge or the backend.
+    fetch:
+      client:
+        - address: https://storage.googleapis.com
 app:
   # One installation covers Jira (required) and Confluence (optional) on a site.
   compatibility:

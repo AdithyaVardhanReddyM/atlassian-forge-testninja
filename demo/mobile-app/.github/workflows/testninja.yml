@@ -1,0 +1,51 @@
+# Build the app for each pull request and hand the builds to TestNinja, which tests the Jira
+# work item's acceptance criteria on a cloud Android emulator and iPhone simulator.
+# The key is the TestNinja site key (Jira settings > Apps > TestNinja > Previews), saved as the
+# repository secret TESTNINJA_KEY.
+name: Build for TestNinja
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  TESTNINJA_KEY: ${{ secrets.TESTNINJA_KEY }}
+  ENDPOINT: https://testninja-backend-958932356400.us-east4.run.app
+  HOST: github
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+  REPOSITORY: ${{ github.repository }}
+  BRANCH: ${{ github.head_ref || github.ref_name }}
+  PULL_REQUEST: ${{ github.event.pull_request.number }}
+  BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - name: Build the APK
+        run: cd android && ./gradlew assembleRelease --no-daemon -q
+      - name: Send the build to TestNinja
+        run: bash .github/testninja-upload.sh android android/app/build/outputs/apk/release/app-release.apk || echo "::warning::TestNinja did not get the Android build"
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx expo prebuild -p ios
+      - name: Build the simulator app
+        run: |
+          cd ios
+          xcodebuild -workspace NinjaTasks.xcworkspace -scheme NinjaTasks -configuration Release \
+            -sdk iphonesimulator -derivedDataPath ../build -quiet CODE_SIGNING_ALLOWED=NO
+      - name: Send the build to TestNinja
+        run: bash .github/testninja-upload.sh ios build/Build/Products/Release-iphonesimulator/NinjaTasks.app || echo "::warning::TestNinja did not get the iPhone build"

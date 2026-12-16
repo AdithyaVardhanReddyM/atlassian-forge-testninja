@@ -135,6 +135,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "steering": run.get("steering"),
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
         "screens": run.get("screens") or [run["viewport"]],
+        "builds": run.get("app_builds") or None, "devices": run.get("devices") or None,
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
         "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
         "testAccountId": str(run["test_account_id"]) if run.get("test_account_id") else None,
@@ -163,6 +164,14 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "failedRequests": evidence.get("failed_requests") or [],
             "notTested": evidence.get("not_tested") or [],
             "agentNotes": evidence.get("agent_notes"),
+            "deviceRecordings": [
+                {**{k: v for k, v in rec.items() if k != "path"},
+                 "url": await launcher.signed_url(rec.get("path")) if with_links else None}
+                for rec in (evidence.get("device_recordings") or [])],
+            "sideBySideUrl": await launcher.signed_url(evidence.get("side_by_side_path"))
+            if with_links else None,
+            "appProblems": evidence.get("app_problems") or [],
+            "deviceLabels": evidence.get("device_labels") or None,
         }
     return out
 
@@ -217,10 +226,16 @@ class StartRunRequest(BaseModel):
     previewUrl: str | None = None
     criteria: list[str] | None = Field(default=None, max_length=MAX_CRITERIA)
     steering: str | None = Field(default=None, max_length=2000)
-    viewport: Literal["desktop", "phone", "tablet"] = "desktop"
-    # Several screens in one run; overrides viewport when given.
-    screens: list[Literal["desktop", "phone", "tablet"]] | None = Field(default=None,
-                                                                        max_length=3)
+    viewport: Literal["desktop", "phone", "tablet", "android", "ios"] = "desktop"
+    # Several screens in one run; overrides viewport when given. android and ios test the app
+    # build on a cloud device; the others test the preview in a browser.
+    screens: list[Literal["desktop", "phone", "tablet", "android", "ios"]] | None = Field(
+        default=None, max_length=5)
+    # The build each phone installs: a build id or a download link. Omitted: the pull
+    # request's head commit build, else the work item's newest build.
+    builds: dict[str, str] | None = None
+    # Device model and OS per platform, e.g. {"ios": {"model": "ipad", "os": "26"}}.
+    devices: dict[str, dict] | None = None
     # Saved test account to sign in with: an id, "none", or omitted for the default account.
     testAccountId: str | None = None
     # A run preset (presets.py): colour scheme, language, account, screens, instructions.
@@ -278,15 +293,16 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             """select id, preview_url, repo_full_name, pr_number, head_commit, preview_trusted,
-                      host, from_fork
+                      host, from_fork, repo_uuid
                from pull_requests
                where jira_installation = %s and issue_key = %s and state = 'open'
-                 and preview_url is not null order by updated_at desc limit 1""",
+               order by (preview_url is not null) desc, updated_at desc limit 1""",
             (installation_id, issue_key))
         row = await cur.fetchone()
     if row and not body.previewUrl:
         pr_link = {"id": str(row[0]), "host": row[6], "repo": row[2], "number": row[3],
-                   "commit": row[4], "preview": row[1], "trusted": row[5], "fork": row[7]}
+                   "commit": row[4], "preview": row[1], "trusted": row[5], "fork": row[7],
+                   "repoUuid": row[8]}
     criteria = [c.strip() for c in (body.criteria or ticket["criteria"]) if c and c.strip()]
     if numbers:
         missing = [n for n in numbers if not 1 <= n <= len(criteria)]
@@ -307,10 +323,6 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         raise CannotStart("No acceptance criteria found on this work item. Add an "
                           "\"Acceptance criteria\" heading with a list under it, or type the "
                           "criteria in the panel.")
-    if not preview.startswith(("https://", "http://")):
-        raise CannotStart("No preview address. Open a pull request for this work item, add a "
-                          "line like \"Preview: https://…\" to the description, or paste it "
-                          "in the panel.")
     criteria = criteria[:MAX_CRITERIA]
     preset = None
     if body.presetId:
@@ -341,6 +353,41 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         screens = previous.get("screens")
     else:
         screens = default_screens if body.viewport == "desktop" else None
+    from . import builds as app_builds
+    if not body.screens and not screens and body.viewport == "desktop" \
+            and not preview.startswith(("https://", "http://")):
+        # No preview but app builds: test the app on the phones it has builds for.
+        async with db.pool.connection() as conn:
+            have = await app_builds.for_issue(conn, installation_id, issue_key)
+            if pr_link:
+                have.update(await app_builds.for_commit(
+                    conn, installation_id, host=pr_link["host"], repo_uuid=pr_link["repoUuid"],
+                    repo_full_name=pr_link["repo"], commit=pr_link["commit"]))
+        screens = [p for p in screen_sizes.APPS if p in have] or None
+    planned = screen_sizes.normalise(screens or ([body.viewport] if body.viewport else None))
+    if body.mode == "rerun_failed" and checks:
+        planned = screen_sizes.normalise([sc for _, sc in checks])
+    if any(sc in screen_sizes.WEB for sc in planned) \
+            and not preview.startswith(("https://", "http://")):
+        raise CannotStart("No preview address. Open a pull request for this work item, add a "
+                          "line like \"Preview: https://…\" to the description, or paste it "
+                          "in the panel.")
+    platforms = [sc for sc in planned if sc in screen_sizes.APPS]
+    run_builds: dict = {}
+    run_devices: dict = {}
+    if platforms:
+        async with db.pool.connection() as conn:
+            try:
+                rows = await app_builds.resolve(
+                    conn, installation_id, issue_key, platforms, explicit=body.builds,
+                    pr=pr_link, previous=previous if body.mode != "run" else None,
+                    created_by=triggered_by)
+            except app_builds.CannotUse as err:
+                raise CannotStart(str(err)) from err
+            conf = await app_builds.settings(conn, installation_id)
+        run_builds = {p: app_builds.summary(r) for p, r in rows.items()}
+        run_devices = {p: {**conf["devices"][p], **((body.devices or {}).get(p) or {})}
+                       for p in platforms}
 
     async with db.pool.connection() as conn:
         account_id = None
@@ -360,10 +407,11 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
             account_id = await default_account_id(conn, installation_id)
         run_id = await insert_and_launch(
             conn, installation_id=installation_id, issue_key=issue_key, ticket=ticket,
-            preview=preview, criteria=criteria, trigger=trigger or body.mode,
+            preview=preview or None, criteria=criteria, trigger=trigger or body.mode,
             triggered_by=triggered_by, steering=body.steering, viewport=body.viewport,
             account_id=account_id, pr=pr_link, screens=screens, checks=checks,
             report_to=report_to, preset=preset, standing=standing,
+            app_builds=run_builds or None, devices=run_devices or None,
             # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
             preview_trusted=(pr_link or {}).get("trusted", True) is not False
             if preview == (pr_link or {}).get("preview") else True)
@@ -388,7 +436,7 @@ async def site_ticket(installation_id: str, issue_key: str) -> dict:
 
 
 async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticket: dict,
-                            preview: str, criteria: list[str], trigger: str,
+                            preview: str | None, criteria: list[str], trigger: str,
                             triggered_by: str | None, steering: str | None = None,
                             viewport: str = "desktop", account_id: str | None = None,
                             pr: dict | None = None, purpose: str = "test",
@@ -397,7 +445,9 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             screens: list[str] | None = None,
                             checks: list[tuple[str, str]] | None = None,
                             report_to: dict | None = None, preset: dict | None = None,
-                            standing: dict[str, str] | None = None) -> str:
+                            standing: dict[str, str] | None = None,
+                            app_builds: dict | None = None,
+                            devices: dict | None = None) -> str:
     """Create a run with one pending result per criterion and screen, then start its runner.
     `screens` tests every criterion on each screen in turn (default: `viewport` alone);
     `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
@@ -422,9 +472,10 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  ticket_summary, ticket_context, host, repository,
                                  pull_request, commit_sha, pull_request_id, purpose,
                                  baseline_of, baseline_branch, preview_trusted, screens,
-                                 report_to, preset_id, preset_name, color_scheme, locale)
+                                 report_to, preset_id, preset_name, color_scheme, locale,
+                                 app_builds, devices)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
@@ -433,7 +484,9 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
              baseline_branch, preview_trusted, screens,
              json.dumps(report_to) if report_to else None,
              (preset or {}).get("id"), (preset or {}).get("name"),
-             (preset or {}).get("colorScheme"), (preset or {}).get("locale")))).fetchone())[0]
+             (preset or {}).get("colorScheme"), (preset or {}).get("locale"),
+             json.dumps(app_builds) if app_builds else None,
+             json.dumps(devices) if devices else None))).fetchone())[0]
         for i, (c, screen) in enumerate(checks, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion, screen,
@@ -519,7 +572,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
                       r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
                       a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context,
-                      r.preview_trusted, r.color_scheme, r.locale
+                      r.preview_trusted, r.color_scheme, r.locale, r.app_builds, r.devices
                from runs r left join test_accounts a on a.id = r.test_account_id
                where r.id = %s""", (run_id,))
         row = await cur.fetchone()
@@ -537,8 +590,11 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         for url, ok in ((row[8], True), (row[1], row[14] is not False)):
             if ok and host_of(url) and host_of(url) not in password_hosts:
                 password_hosts.append(host_of(url))
+    from . import builds as app_builds
     from . import guidance
     context = await guidance.for_run(row[5], row[0]) if row[6] == "test" else None
+    async with db.pool.connection() as conn:
+        apps = await app_builds.run_apps(conn, row[17]) if row[17] else {}
     return {"passwordHosts": password_hosts, "runId": run_id, "issueKey": row[0],
             "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
@@ -548,6 +604,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
             "evidencePrefix": f"{row[5]}/runs/{run_id}", "purpose": row[6],
             "ticketSummary": row[12], "ticketContext": row[13],
+            "apps": apps, "devices": row[18] or {},
             "account": {"label": row[7], "loginUrl": row[8], "username": row[9],
                         "notes": row[10], "hasPassword": row[11]} if row[9] else None}
 
@@ -591,6 +648,8 @@ class RunnerEvent(BaseModel):
     judgedAt: float | None = None
     screenshotPath: str | None = None
     steps: list[str] | None = None
+    # A phone whose part of the run stopped: mark only what was not judged yet.
+    onlyIfPending: bool = False
     error: str | None = None
     model: str | None = None
     usage: dict | None = None
@@ -618,10 +677,12 @@ async def runner_event(event: RunnerEvent,
                           started_at_s = %s, judged_at_s = %s,
                           screenshot_path = coalesce(%s, screenshot_path),
                           steps = coalesce(%s, steps)
-                   where run_id = %s and position = %s""",
+                   where run_id = %s and position = %s
+                     and (not %s or status = 'pending')""",
                 (event.status, event.expected, event.observed, event.blocker, event.attempts,
                  event.startedAt, event.judgedAt, event.screenshotPath,
-                 json.dumps(event.steps[:12]) if event.steps else None, run_id, event.position))
+                 json.dumps(event.steps[:12]) if event.steps else None, run_id, event.position,
+                 event.onlyIfPending))
         elif event.type in ("finished", "error"):
             u = event.usage or {}
             async with conn.transaction():
@@ -652,6 +713,13 @@ async def runner_event(event: RunnerEvent,
                          json.dumps(ev.get("actions") or []), ev.get("agentNotes"),
                          json.dumps([str(n)[:400] for n in (ev.get("nextNotes") or [])][:6]),
                          run_id))
+                    await conn.execute(
+                        """update run_evidence set device_recordings = %s, side_by_side_path = %s,
+                                  app_problems = %s, device_labels = %s
+                           where run_id = %s""",
+                        (json.dumps(ev.get("deviceRecordings") or []), ev.get("sideBySidePath"),
+                         json.dumps(ev.get("appProblems") or []),
+                         json.dumps(ev.get("devices")) if ev.get("devices") else None, run_id))
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s

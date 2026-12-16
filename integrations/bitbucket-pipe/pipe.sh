@@ -7,7 +7,10 @@
 #
 # Variables:
 #   TESTNINJA_KEY   (required) the key from Previews in TestNinja settings; keep it secured
-#   PREVIEW_URL     (required) where this commit now runs, such as https://pr-42.preview.acme.com
+#   PREVIEW_URL     where this commit now runs, such as https://pr-42.preview.acme.com (web apps)
+#   ANDROID_BUILD   path to the Android .apk of this commit (mobile apps)
+#   IOS_BUILD       path to the iOS simulator .app (or its .zip) of this commit (mobile apps)
+#   APP_ID          (optional) the app's package name or bundle id; read from the build otherwise
 #   ENVIRONMENT     (optional) a name for that place: preview, qa2, staging
 #   STATUS          (optional) ready (default), building or failed
 #   NAME            (optional) how the deploy is named in TestNinja's messages
@@ -24,6 +27,30 @@ stop() {
 }
 
 [ -n "${TESTNINJA_KEY:-}" ] || stop "TESTNINJA_KEY is not set. Create a key under Previews in TestNinja settings (Jira settings > Apps > TestNinja) and add it as a secured workspace or repository variable."
+
+# Mobile apps: ANDROID_BUILD (an .apk) and IOS_BUILD (a simulator .app or its .zip) go to
+# TestNinja for this commit, and its pull request is tested on cloud phones.
+if [ -n "${ANDROID_BUILD:-}${IOS_BUILD:-}" ]; then
+  export ENDPOINT="${TESTNINJA_URL:-https://testninja-backend-958932356400.us-east4.run.app}"
+  export HOST=bitbucket COMMIT="${COMMIT:-${BITBUCKET_COMMIT:-}}"
+  export REPOSITORY="${BITBUCKET_REPO_FULL_NAME:-}" REPOSITORY_UUID="${BITBUCKET_REPO_UUID:-}"
+  export WORKSPACE_UUID="${BITBUCKET_REPO_OWNER_UUID:-}" BRANCH="${BITBUCKET_BRANCH:-}"
+  export PULL_REQUEST="${BITBUCKET_PR_ID:-}" NAME="${NAME:-}" APP_ID="${APP_ID:-}"
+  if [ -n "${BITBUCKET_REPO_FULL_NAME:-}" ] && [ -n "${BITBUCKET_BUILD_NUMBER:-}" ]; then
+    export BUILD_URL="https://bitbucket.org/${BITBUCKET_REPO_FULL_NAME}/pipelines/results/${BITBUCKET_BUILD_NUMBER}"
+  fi
+  for pair in "android:${ANDROID_BUILD:-}" "ios:${IOS_BUILD:-}"; do
+    platform="${pair%%:*}"; path="${pair#*:}"
+    [ -n "$path" ] || continue
+    if ! out=$(/upload-build.sh "$platform" "$path" 2>&1); then
+      warn "$out"
+      [ "${FAIL_ON_ERROR:-false}" = "true" ] && exit 1
+    else
+      echo "$out"
+    fi
+  done
+  [ -n "${PREVIEW_URL:-}" ] || exit 0
+fi
 STATUS="${STATUS:-ready}"
 case "$STATUS" in ready|building|failed) ;; *) stop "STATUS must be ready, building or failed, not '$STATUS'." ;; esac
 if [ "$STATUS" = "ready" ] && [ -z "${PREVIEW_URL:-}" ]; then

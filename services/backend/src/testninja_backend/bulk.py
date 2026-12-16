@@ -188,12 +188,15 @@ async def automation_run(request: Request,
             return automation_error(f"TestNinja has no preset called {inputs['preset']}.")
         preset_id = preset["id"]
     only_failed = str(inputs.get("onlyFailed") or "").lower() in ("true", "1", "yes")
+    # Where to test, in words: "android, ios", "desktop and phone", "both platforms".
+    from .screens import from_text
+    where = from_text(str(inputs.get("screens") or ""), apps=True) or None
     try:
         ticket = await site_ticket(ctx.installation_id, key)
         run, already = await begin_run(
             ctx.installation_id, ticket,
             StartRunRequest(issueKey=key, mode="rerun_failed" if only_failed else "run",
-                            presetId=preset_id,
+                            presetId=preset_id, screens=where,
                             previewUrl=(str(inputs.get("previewUrl") or "").strip() or None)),
             triggered_by=ctx.account_id, trigger="automation")
     except CannotStart as err:

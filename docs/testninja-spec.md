@@ -193,7 +193,9 @@ In build order:
 
 Getting the app build for each pull request is the hard part. TestNinja picks it up automatically from GitHub build output or Expo's build service where it can; otherwise the team adds one upload step to its pipeline, which is how the existing mobile testing products work. On Bitbucket the upload step is always needed.
 
-Emulators cannot cover camera, fingerprint or face login, real push notifications, or in-app purchases.
+Emulators cannot cover fingerprint or face login, or real push notifications. Limrun can feed the camera from a video and serve in-app purchases from a local StoreKit configuration on iOS; TestNinja does not use either yet.
+
+How it works (built 16 Dec 2026): a run's screens can include `android` and `ios` next to the web screens. Each phone gets a Limrun device with the build installed; an agent drives it with agent-device (taps, typing, swipes, long presses, pinches, drags, system alerts), records it, and reports a result per criterion per phone. The panel shows the phones side by side, a grid of each criterion on each device, the builds tested, and app crashes from the app's logs. Pull requests wait for their head commit's build when the repository sends builds.
 
 ## What TestNinja will not do
 
@@ -212,7 +214,7 @@ Emulators cannot cover camera, fingerprint or face login, real push notification
 - **Assignable agent module is new.** Its release status is unlabelled and results must be written back to the ticket by the backend.
 - **Marketplace listing.** An app spanning Jira and Confluence must be a paid listing.
 - **Loom upload limits are undocumented,** and inline playback in a Jira comment posted by an app is unconfirmed.
-- **Mobile device provider.** The suggested cloud simulator service has been generally available for one month and needs a trial.
+- **Mobile device provider.** Limrun, a young company; checked on 16 Dec 2026 on its free trial. Google's Developer Device Platform is the fallback for Android.
 - **Cost per run.** Estimated at $0.30–$0.70 for web and about $1 for mobile; both are estimates, not measurements.
 - **Codegeist rules.** The official rules page could not be read by our tools; deadline and prize details come from secondary sources.
 

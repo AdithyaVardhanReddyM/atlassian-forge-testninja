@@ -50,7 +50,7 @@ def status_icon(status: str) -> str:
         return "✅"
     if s.startswith("changes requested") or s == "preview build failed":
         return "❌"
-    if s in ("testing", "queued", "waiting for preview"):
+    if s in ("testing", "queued", "waiting for preview") or s.startswith("waiting for the app build"):
         return "⏳"
     if s == "awaiting approval":
         return "👀"
@@ -167,9 +167,12 @@ async def context(conn, pr: dict, st: dict) -> dict:
             ctx["details"][r[0]] = dict(zip(
                 ("position", "expected", "observed", "started", "judged", "shot", "clip"), r))
         row = await (await conn.execute(
-            """select r.ticket_summary, a.label, r.error, e.recording_path is not null,
+            """select r.ticket_summary, a.label, r.error,
+                      e.recording_path is not null
+                        or jsonb_array_length(coalesce(e.device_recordings, '[]'::jsonb)) > 0,
                       jsonb_array_length(coalesce(e.console_errors, '[]'::jsonb)),
-                      jsonb_array_length(coalesce(e.failed_requests, '[]'::jsonb))
+                      jsonb_array_length(coalesce(e.failed_requests, '[]'::jsonb)),
+                      r.app_builds, coalesce(e.app_problems, '[]'::jsonb)
                from runs r left join test_accounts a on a.id = r.test_account_id
                left join run_evidence e on e.run_id = r.id where r.id = %s""",
             (run["id"],))).fetchone()
@@ -177,8 +180,12 @@ async def context(conn, pr: dict, st: dict) -> dict:
             if row[0] and not ctx["ticket"].get("summary"):
                 ctx["ticket"] = {**ctx["ticket"], "summary": row[0]}
             ctx["account"], ctx["error"] = row[1], row[2]
+            problems = row[7] or []
             ctx["evidence"] = {"recording": bool(row[3]), "console": row[4] or 0,
-                               "requests": row[5] or 0}
+                               "requests": row[5] or 0,
+                               "crashes": sum(1 for p in problems if p.get("kind") == "crash"),
+                               "appErrors": sum(1 for p in problems if p.get("kind") != "crash")}
+            ctx["builds"] = row[6] or {}
     approval = st.get("approval")
     if approval and approval.get("account_id") and pr.get("host") == "github":
         # The app cannot read Jira profiles; an approver who signed in with GitHub is named
@@ -229,11 +236,17 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     if pr.get("preview_url"):
         source = SOURCE_WORDS.get(pr.get("preview_source") or "")
         facts.append(f"[Preview]({pr['preview_url']})" + (f" {source}" if source else ""))
+    from .builds import build_name
+    for platform, b in sorted((ctx.get("builds") or {}).items()):
+        facts.append(f"📱 {'Android' if platform == 'android' else 'iPhone'} build "
+                     f"{cell(build_name(b))}")
     if ctx.get("account") and not pr.get("from_fork"):
         facts.append(f"signed in as {cell(ctx['account'])}")
     run_screens = (run or {}).get("screens") or [(run or {}).get("viewport") or "desktop"]
-    if run_screens != ["desktop"]:
-        facts.append(" and ".join(f"{s}" for s in run_screens) + (" screens" if len(run_screens) > 1 else "-sized screen"))
+    web_screens = [s for s in run_screens if s in ("desktop", "tablet", "phone")]
+    if web_screens and web_screens != ["desktop"]:
+        facts.append(" and ".join(web_screens) + (" screens" if len(web_screens) > 1
+                                                  else "-sized screen"))
     if facts:
         out += [" · ".join(facts), ""]
     if run and run.get("trigger") == "comment":
@@ -265,7 +278,7 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
         out += sections(results, ctx, branch, gh, link)
 
     # Notes about the preview and the run.
-    if pr.get("preview_url") and pr.get("preview_note"):
+    if pr.get("preview_url") and pr.get("preview_note") and not (run or {}).get("app_builds"):
         out += [pr["preview_note"], ""]
     if pr.get("from_fork"):
         out += [("This pull request comes from a fork, so TestNinja tests it without signing in "
@@ -276,6 +289,9 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     if finished and noise:
         out += [(f"🧰 The page also logged {' and '.join(noise)} during the run; they are listed "
                 f"on {link or 'the Jira work item'}."), ""]
+    if finished and ev.get("crashes"):
+        out += [(f"💥 The app crashed {_n(ev['crashes'], 'time')} during the run; the crash log "
+                 f"is on {link or 'the Jira work item'}."), ""]
 
     # Earlier rounds and the commands.
     earlier = st.get("earlier") or []
@@ -322,6 +338,11 @@ def callout(pr: dict, st: dict, ctx: dict, link: str, branch: str,
     if pr.get("state") in ("declined", "closed"):
         return "NOTE", ["This pull request was closed."]
     if not run:
+        if status.lower().startswith("waiting for the app build"):
+            # A mobile app: notes about web preview links do not apply.
+            return "NOTE", [("TestNinja tests this pull request on cloud Android and iPhone "
+                             "devices as soon as the TestNinja step in the pipeline hands over "
+                             "the app build of this commit. This comment updates then.")]
         if pr.get("preview_note") and not pr.get("preview_url"):
             return ("CAUTION" if status == "Preview build failed" else "NOTE"), \
                 [pr["preview_note"]]
@@ -387,9 +408,10 @@ def callout(pr: dict, st: dict, ctx: dict, link: str, branch: str,
 
 def check_name(r: dict, run_screens: list[str]) -> str:
     """The criterion, with its screen when the run covered several or a non-desktop one."""
+    from .screens import label
     screen = r.get("screen")
     if screen and (len(run_screens) > 1 or screen != "desktop"):
-        return f"{r['criterion']} ({screen})"
+        return f"{r['criterion']} ({label(screen)})"
     return r["criterion"]
 
 

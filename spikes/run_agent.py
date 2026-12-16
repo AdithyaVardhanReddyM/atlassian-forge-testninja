@@ -27,7 +27,8 @@ CRITERIA = [
     "Marking a todo as complete lowers the 'items left' counter by one.",
     "A completed todo is removed from the list automatically right after it is checked.",
 ]
-PRICE_IN, PRICE_OUT = 1.50, 7.50  # $/M tokens, gemini-4-hydrogen on OpenRouter
+from testninja_runner.agent import model_prices  # noqa: E402
+PRICE_IN, PRICE_OUT = model_prices()  # $/M tokens for the configured model
 
 
 async def main() -> None:

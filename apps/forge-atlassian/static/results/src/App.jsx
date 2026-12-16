@@ -16,14 +16,17 @@ import {
   Bot, Footprints, Globe, History as HistoryIcon, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw,
   Smartphone, Square, SlidersHorizontal, Tablet, Target, Terminal, User, Users, Wifi,
 } from 'lucide-react';
-import { cancelRun, getIssueState, getRun, githubSignIn, reviewPullRequest, startRun } from './api.js';
+import { cancelRun, getIssueState, getRun, githubSignIn, listBuilds, reviewPullRequest, startRun } from './api.js';
+import {
+  AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone,
+} from './mobile/parts.jsx';
 import CriterionActions, { CriterionNotes } from './panel/CriterionActions.jsx';
 import { RunMenu, ShareCard } from './panel/RunActions.jsx';
 import { useUserNames } from '@/lib/users';
 import RichText, { shortUrl } from './RichText.jsx';
 import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Badge, Card, Field, Input, Kbd, MultiSegmented, Textarea } from '@/components/ui/controls';
+import { Badge, Card, Field, Input, Kbd, Textarea } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { Tooltip, TooltipProvider } from '@/components/ui/overlays';
 import {
@@ -32,11 +35,18 @@ import {
 
 export { verdictOf };
 
+// Web screens test the preview in a browser; android and ios install the app build on a cloud
+// Android emulator or iPhone simulator.
 const SCREENS = [
   { value: 'desktop', label: 'Desktop', title: '1440 × 900', Icon: Monitor },
   { value: 'tablet', label: 'Tablet', title: '820 × 1180', Icon: Tablet },
   { value: 'phone', label: 'Phone', title: '393 × 852', Icon: Smartphone },
+  { value: 'android', label: 'Android', title: 'The app build on a cloud Android emulator', Icon: AndroidGlyph, app: true },
+  { value: 'ios', label: 'iPhone', title: 'The app build on a cloud iPhone simulator', Icon: AppleGlyph, app: true },
 ];
+const WEB_SCREENS = SCREENS.filter((s) => !s.app);
+const APP_SCREENS = SCREENS.filter((s) => s.app);
+const screenInfo = (v) => SCREENS.find((s) => s.value === v) || SCREENS[0];
 const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
 // Runs that nobody started from this panel, and who or what asked for them.
 const STARTED_BY = {
@@ -174,12 +184,45 @@ function SectionTitle({ title, children }) {
 
 // ------------------------------------------------------------------ ready
 
-function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens }) {
+function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens, initialBuilds, initialDevices }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
   const [editPreview, setEditPreview] = useState(!ticket.previewUrl);
   const [screens, setScreens] = useState(initialScreens || ['desktop']);
+  const [touched, setTouched] = useState(Boolean(initialScreens));
+  // App builds this work item can test, the build picked for each phone, and the devices.
+  const [catalog, setCatalog] = useState(null);
+  const [picked, setPicked] = useState(initialBuilds || {});
+  const [devices, setDevices] = useState(initialDevices || {});
+  const web = screens.filter((v) => !isPhone(v));
+  const phones = screens.filter(isPhone);
+  useEffect(() => {
+    let live = true;
+    listBuilds(ticket.key).then((res) => {
+      if (!live) return;
+      setCatalog(res);
+      // Newest build per platform for this work item, unless one was picked already.
+      setPicked((cur) => {
+        const next = { ...cur };
+        for (const p of ['android', 'ios']) {
+          if (!next[p]) next[p] = res.builds.find((b) => b.platform === p && b.state === 'ready')?.id;
+        }
+        return next;
+      });
+      setDevices((cur) => ({ ...res.settings.devices, ...cur }));
+      // A work item with app builds and no preview is a mobile app: start on its phones.
+      const have = ['android', 'ios'].filter((p) => res.builds.some((b) => b.platform === p && b.state === 'ready'));
+      if (!touched && !ticket.previewUrl && have.length) setScreens(have);
+    }).catch(() => setCatalog({ builds: [], recent: [], settings: { devices: {} }, models: {}, osVersions: {} }));
+    return () => { live = false; };
+  }, [ticket.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setWeb = (v) => { setTouched(true); setScreens([...v, ...phones]); };
+  const setPhones = (v) => { setTouched(true); setScreens([...web, ...v]); };
+  const addBuild = (b) => {
+    setCatalog((c) => ({ ...c, builds: [b, ...(c?.builds || []).filter((x) => x.id !== b.id)] }));
+    setPicked((cur) => ({ ...cur, [b.platform]: b.id }));
+  };
   const [notes, setNotes] = useState('');
   const fallback = (accounts.find((a) => a.isDefault) || accounts[0])?.id || 'none';
   const [account, setAccount] = useState(initialAccount !== undefined ? (initialAccount || 'none') : fallback);
@@ -188,7 +231,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
     ? draft.split('\n').map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean)
     : ticket.criteria;
   const previewOk = /^https?:\/\/\S+\.\S+/.test(preview.trim());
-  const canRun = criteria.length > 0 && previewOk && !busy;
+  const buildsOk = phones.every((p) => picked[p]);
+  const canRun = criteria.length > 0 && screens.length > 0 && (!web.length || previewOk) && buildsOk && !busy;
 
   const source = {
     section: 'From the Acceptance criteria section',
@@ -249,6 +293,32 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
       </div>
 
       <div className="grid gap-4 border-t border-line p-5 @lg:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium leading-5">Web</span>
+          <ToggleRow label="Web screens" value={web} onChange={setWeb} options={WEB_SCREENS} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium leading-5">Mobile app</span>
+          <ToggleRow label="Phones" value={phones} onChange={setPhones} options={APP_SCREENS} />
+        </div>
+        {phones.map((p) => (
+          <div key={p} className="flex flex-col gap-2 @lg:col-span-2 @2xl:col-span-1">
+            <span className="flex items-center justify-between gap-3 text-[13px] font-medium leading-5">
+              {PLATFORMS[p].label} build
+              {catalog?.models?.[p] && (
+                <span className="w-[230px]">
+                  <DeviceSelect platform={p} device={devices[p]} models={catalog.models[p]} osVersions={catalog.osVersions[p]}
+                    onChange={(d) => setDevices((cur) => ({ ...cur, [p]: d }))} />
+                </span>
+              )}
+            </span>
+            {catalog ? (
+              <BuildPicker platform={p} issueKey={ticket.key} builds={catalog.builds} recent={catalog.recent} value={picked[p]}
+                onChange={(id) => setPicked((cur) => ({ ...cur, [p]: id }))} onAdded={addBuild} />
+            ) : <Skeleton className="h-[58px] rounded-xl" />}
+          </div>
+        ))}
+        {web.length > 0 && (
         <Field label="Preview">
           {editPreview ? (
             <Input value={preview} mono placeholder="https://your-branch.vercel.app" onChange={(e) => setPreview(e.target.value)} autoFocus={!ticket.previewUrl && !inline} />
@@ -262,11 +332,7 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
             </div>
           )}
         </Field>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium leading-5">Screens</span>
-          <MultiSegmented label="Screen sizes" value={screens} onChange={setScreens} className="self-start"
-            options={SCREENS.map((s) => ({ value: s.value, label: s.label, title: s.title, icon: <s.Icon aria-hidden="true" /> }))} />
-        </div>
+        )}
         {accounts.length > 0 && (
           <Field label="Sign in as">
             <Select value={account} onValueChange={setAccount} options={accountOptions} />
@@ -279,17 +345,39 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
         <span className="text-[13px] text-muted">
-          Real browser, screen recorded. {screens.length > 1 ? `Each criterion on ${screens.length} screens, one after another.` : 'Usually 1 to 3 minutes.'}
+          {phones.length && web.length ? 'Real browser and cloud phones, all screen recorded. ' : phones.length ? 'Cloud phones running your build, screen recorded. ' : 'Real browser, screen recorded. '}
+          {phones.length > 1 ? 'Both phones test at the same time.' : screens.length > 1 ? `Each criterion on ${screens.length} screens.` : 'Usually 1 to 3 minutes.'}
         </span>
         <Button variant="primary" size={inline ? 'md' : 'lg'} loading={busy} disabled={!canRun}
           onClick={() => onRun({
-            mode: 'run', previewUrl: preview.trim(), viewport: screens[0], screens, steering: notes.trim() || undefined,
+            mode: 'run', previewUrl: web.length ? preview.trim() : undefined, viewport: screens[0], screens, steering: notes.trim() || undefined,
             criteria: editing ? criteria : undefined, testAccountId: accounts.length ? account : undefined,
+            builds: phones.length ? Object.fromEntries(phones.map((p) => [p, picked[p]])) : undefined,
+            devices: phones.length ? Object.fromEntries(phones.map((p) => [p, devices[p]]).filter(([, d]) => d)) : undefined,
           })}>
           {!busy && <Play aria-hidden="true" />}{busy ? 'Starting' : 'Run test'}
         </Button>
       </div>
     </Card>
+  );
+}
+
+// Pill toggles like MultiSegmented, but every option may be off (a run can be web or phones only).
+function ToggleRow({ label, value, onChange, options }) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex gap-0.5 self-start rounded-[10px] bg-muted-bg p-[3px]">
+      {options.map((o) => {
+        const on = value.includes(o.value);
+        return (
+          <button key={o.value} type="button" aria-pressed={on} title={o.title}
+            onClick={() => onChange(options.map((x) => x.value).filter((x) => (x === o.value ? !on : value.includes(x))))}
+            className={cn('inline-flex h-[30px] items-center gap-1.5 rounded-lg border-0 px-3 text-[13px] font-medium transition-colors duration-150 [&_svg]:size-3.5',
+              on ? 'bg-surface font-semibold text-fg shadow-[0_1px_2px_rgba(30,31,33,0.14)] dark:bg-line-strong' : 'bg-transparent text-muted hover:text-fg')}>
+            <o.Icon aria-hidden="true" />{o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -306,6 +394,10 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   const [playing, setPlaying] = useState(null);
   const [focus, setFocus] = useState(null);
   const player = useRef(null);
+  const phonePlayer = useRef(null);
+  const phoneRecordings = (ev.deviceRecordings || []).filter((rec) => rec.url);
+  const onVideo = (r) => r.startedAt != null && (isPhone(r.screen)
+    ? phoneRecordings.some((rec) => rec.screen === r.screen) : Boolean(ev.recordingUrl));
   const rows = useRef({});
   const current = active ? run.results.find((r) => r.status === 'pending')?.position : null;
 
@@ -313,10 +405,14 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
   const ordered = useMemo(() => (active ? run.results
     : [...run.results].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || a.position - b.position)), [run.results, active]);
 
-  const jump = (r) => {
+  const jump = (r, fromPlayer) => {
     if (!r) return;
     setFocus(r.position);
-    if (r.startedAt != null) player.current?.seek(r.startedAt);
+    if (!fromPlayer && r.startedAt != null && isPhone(r.screen) && phonePlayer.current) {
+      phonePlayer.current.seek(r);              // shows both phones at this criterion
+      return;
+    }
+    if (!fromPlayer && r.startedAt != null) player.current?.seek(r.startedAt);
     rows.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const firstProblem = ordered.find(isProblem);
@@ -338,13 +434,24 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
 
       {setup && isLatest && !active && (
         <Ready inline ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId}
-          initialScreens={runScreens(run)}
+          initialScreens={runScreens(run)} initialDevices={run.devices || undefined}
+          initialBuilds={run.builds ? Object.fromEntries(Object.entries(run.builds).map(([k, b]) => [k, b.id])) : undefined}
           busy={busy} onClose={() => setSetup(false)} onRun={(p) => { setSetup(false); onRun(p); }} />
       )}
       {run.error && <Message tone="danger" title="The run stopped">{run.error}</Message>}
       {ev.agentNotes && <Message tone="warning" title="Note from the tester">{ev.agentNotes}</Message>}
 
-      {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results} playing={playing} onPlaying={setPlaying} onPick={jump} />}
+      {phoneRecordings.length > 0 && (
+        <DevicePlayer ref={phonePlayer} recordings={phoneRecordings} results={run.results} devices={run.devices}
+          playing={playing} onPlaying={setPlaying} onPick={jump} />
+      )}
+      {ev.recordingUrl && <Recording ref={player} ev={ev} results={run.results.filter((r) => !isPhone(r.screen))} playing={playing} onPlaying={setPlaying} onPick={jump} />}
+      {runScreens(run).length > 1 && run.results.length > 0 && (
+        <>
+          <SectionTitle title="By screen and device">{runScreens(run).length} places, each criterion on every one</SectionTitle>
+          <ResultsMatrix results={run.results} screens={runScreens(run)} screenInfo={screenInfo} onPick={jump} />
+        </>
+      )}
 
       <SectionTitle title="Acceptance criteria">
         {active ? `${done} of ${total} checked` : (
@@ -362,11 +469,11 @@ function Run({ run, runNumber, runCount, ticket, accounts, isLatest, busy, onRun
             showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
             refFn={(el) => { rows.current[r.position] = el; }}
-            onJump={ev.recordingUrl && r.startedAt != null ? () => jump(r) : null} />
+            onJump={onVideo(r) ? () => jump(r) : null} />
         ))}
       </ol>
 
-      {!active && <Evidence ev={ev} />}
+      {!active && <Evidence ev={ev} web={runScreens(run).some((v) => !isPhone(v))} phones={runScreens(run).filter(isPhone)} />}
     </section>
   );
 }
@@ -383,10 +490,12 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
   }, [active]);
   const elapsed = active ? secondsBetween(run.startedAt || run.createdAt, new Date(now).toISOString())
     : secondsBetween(run.startedAt || run.createdAt, run.finishedAt);
-  const screenList = runScreens(run).map((v) => SCREENS.find((s) => s.value === v) || SCREENS[0]);
+  const screenList = runScreens(run).map(screenInfo);
+  const onlyPhones = screenList.every((s) => s.app);
+  const titleOf = (s) => (s.app ? deviceName(s.value, run.devices?.[s.value]) : `${s.label} ${s.title}`);
   const screen = screenList.length > 1
-    ? { Icon: screenList[screenList.length - 1].Icon, label: screenList.map((s) => s.label).join(', '), title: screenList.map((s) => `${s.label} ${s.title}`).join(' · ') }
-    : screenList[0];
+    ? { Icon: onlyPhones ? Smartphone : screenList[screenList.length - 1].Icon, label: screenList.map((s) => s.label).join(', '), title: screenList.map(titleOf).join(' · ') }
+    : { ...screenList[0], title: titleOf(screenList[0]) };
   const subject = run.pullRequest ? `pull request #${run.pullRequest}` : 'this work item';
   const currentRow = run.results.find((r) => r.position === current);
 
@@ -404,7 +513,8 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
               <span className={cn('text-[30px] font-extrabold leading-9 tracking-[-0.025em]', TONE_TEXT[verdict.tone])}>{verdict.label}</span>
               <div className="text-[15px] leading-[23px] text-fg-2">
                 {active
-                  ? (currentRow ? <>Checking criterion {current}: <RichText text={currentRow.criterion} className="inline [&_p]:inline" /></> : 'Starting the browser…')
+                  ? (currentRow ? <>Checking criterion {current}{isPhone(currentRow.screen) ? ` on ${screenInfo(currentRow.screen).label}` : ''}: <RichText text={currentRow.criterion} className="inline [&_p]:inline" /></>
+                    : onlyPhones ? 'Starting the phones…' : 'Starting the browser…')
                   : <RichText text={run.summary} />}
               </div>
               {active && (
@@ -426,9 +536,10 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
         </div>
 
         <dl className="m-0 grid grid-cols-2 border-y border-line @xl:grid-cols-4 [&>div]:border-line [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(odd)]:border-r @xl:[&>div:not(:last-child)]:border-r [&>div:nth-child(-n+2)]:border-b @xl:[&>div]:border-b-0">
-          <Stat icon={<screen.Icon />} label={screenList.length > 1 ? 'Screens' : 'Screen'} value={screen.label} title={screen.title} />
+          <Stat icon={<screen.Icon />} label={onlyPhones ? (screenList.length > 1 ? 'Devices' : 'Device') : screenList.length > 1 ? 'Screens' : 'Screen'}
+            value={onlyPhones && screenList.length === 1 ? deviceName(screen.value, run.devices?.[screen.value]) : screen.label} title={screen.title} />
           <Stat icon={<Clock3 />} label="Duration" value={elapsed != null ? duration(elapsed) : '…'} />
-          <Stat icon={<MousePointerClick />} label="Browser actions" value={run.browserActions ?? '…'} />
+          <Stat icon={<MousePointerClick />} label={screenList.some((s) => s.app) ? 'Actions' : 'Browser actions'} value={run.browserActions ?? '…'} />
           <Stat icon={<User />} label="Signed in as" value={run.testAccount || 'Not signed in'} />
         </dl>
 
@@ -440,6 +551,16 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
                 <Globe className="size-3.5 text-muted" aria-hidden="true" /><span className="truncate">{shortUrl(run.previewUrl, 34)}</span>
               </a>
             )}
+            {Object.entries(run.builds || {}).map(([platform, b]) => {
+              const P = PLATFORMS[platform];
+              return (
+                <Tooltip key={platform} content={`${P?.label} build${b.appId ? ` · ${b.appId}` : ''}`}>
+                  <span className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg">
+                    {P && <P.Glyph className="size-3.5 text-muted" />}<span className="truncate">{buildName(b)}</span>
+                  </span>
+                </Tooltip>
+              );
+            })}
             {run.commit && (
               <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 font-mono text-xs">
                 <GitCommitHorizontal className="size-3.5 text-muted" aria-hidden="true" />{run.commit.slice(0, 7)}
@@ -467,7 +588,7 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
                 <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>
               ) : (
                 <>
-                  <Tooltip content="Change criteria, preview, screen or account">
+                  <Tooltip content="Change criteria, preview, screens, builds or account">
                     <Button size="icon" aria-label="Change setup" aria-expanded={setup} onClick={onSetup}
                       className={setup ? 'bg-muted-bg' : undefined}><SlidersHorizontal /></Button>
                   </Tooltip>
@@ -831,17 +952,27 @@ function Finding({ icon, label, text, tone }) {
 
 // ------------------------------------------------------------------ evidence and history
 
-function Evidence({ ev }) {
+function Evidence({ ev, web = true, phones = [] }) {
   const errors = ev.consoleErrors || [];
   const requests = ev.failedRequests || [];
   const notTested = ev.notTested || [];
+  const problems = ev.appProblems || [];
+  const crashes = problems.filter((x) => x.kind === 'crash');
   const [tab, setTab] = useState(null);
-  if (!ev.recordingUrl && !errors.length && !requests.length && !notTested.length) return null;
+  if (!ev.recordingUrl && !(ev.deviceRecordings || []).length && !errors.length && !requests.length && !notTested.length && !problems.length) return null;
   const tiles = [
-    { key: 'console', Icon: Terminal, n: errors.length, label: errors.length === 1 ? 'console error' : 'console errors', tone: errors.length ? 'danger' : 'success',
-      sub: errors.length ? errors[0].text : 'None during the run' },
-    { key: 'network', Icon: Wifi, n: requests.length, label: requests.length === 1 ? 'failed request' : 'failed requests', tone: requests.length ? 'danger' : 'success',
-      sub: requests.length ? `${requests[0].status} ${shortUrl(requests[0].url, 40)}` : 'Every request succeeded' },
+    ...(web ? [
+      { key: 'console', Icon: Terminal, n: errors.length, label: errors.length === 1 ? 'console error' : 'console errors', tone: errors.length ? 'danger' : 'success',
+        sub: errors.length ? errors[0].text : 'None during the run' },
+      { key: 'network', Icon: Wifi, n: requests.length, label: requests.length === 1 ? 'failed request' : 'failed requests', tone: requests.length ? 'danger' : 'success',
+        sub: requests.length ? `${requests[0].status} ${shortUrl(requests[0].url, 40)}` : 'Every request succeeded' },
+    ] : []),
+    ...(phones.length ? [
+      { key: 'app', Icon: Smartphone, n: crashes.length || problems.length,
+        label: crashes.length ? (crashes.length === 1 ? 'app crash' : 'app crashes') : problems.length === 1 ? 'app error logged' : 'app errors logged',
+        tone: crashes.length ? 'danger' : problems.length ? 'warning' : 'success',
+        sub: problems.length ? problems[0].text : 'The app logged no crashes or errors' },
+    ] : []),
     { key: 'skipped', Icon: EyeOff, n: notTested.length, label: 'not tested', tone: 'neutral',
       sub: notTested.length ? notTested[0].why : 'Everything in scope was exercised' },
   ];
@@ -871,6 +1002,9 @@ function Evidence({ ev }) {
           {tab === 'network' && (requests.length
             ? <LogList items={requests.map((q) => [String(q.status), `${q.method} ${shortUrl(q.url, 90)}`])} mono />
             : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />Every request the page made succeeded.</p>)}
+          {tab === 'app' && (problems.length
+            ? <LogList items={problems.map((x) => [`${screenInfo(x.screen).label} ${x.kind === 'crash' ? 'crash' : 'error'}`, x.text])} mono />
+            : <p className="m-0 flex items-center gap-2 px-4 py-3 text-[13px] text-fg-2"><StatusMark tone="success" size={15} />The app logged no crashes or errors during the run.</p>)}
           {tab === 'skipped' && (notTested.length
             ? <LogList items={notTested.map((n) => [null, `**${n.what}**: ${n.why}`])} rich />
             : <p className="m-0 px-4 py-3 text-[13px] text-fg-2">Everything in scope was exercised.</p>)}
@@ -936,9 +1070,9 @@ export function Loading() {
 }
 
 function ScreenTag({ screen }) {
-  const s = SCREENS.find((x) => x.value === screen) || SCREENS[0];
+  const s = screenInfo(screen);
   return (
-    <Badge tone="outline" size="sm" title={`Checked on a ${s.label.toLowerCase()} screen (${s.title})`}>
+    <Badge tone="outline" size="sm" title={s.app ? `Checked in the app on ${s.label}` : `Checked on a ${s.label.toLowerCase()} screen (${s.title})`}>
       <s.Icon aria-hidden="true" />{s.label}
     </Badge>
   );

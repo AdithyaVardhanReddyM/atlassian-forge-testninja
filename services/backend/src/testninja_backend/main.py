@@ -32,6 +32,7 @@ from .runs import router as runs_router
 from .sample import router as sample_router
 from .vercel import router as vercel_router
 from .bulk import router as bulk_router
+from .builds import router as builds_router
 from .confluence_routes import router as confluence_router
 from .dashboards import router as dashboards_router
 from .feedback import router as feedback_router
@@ -42,7 +43,7 @@ from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 
 @asynccontextmanager
@@ -75,6 +76,7 @@ app.include_router(bulk_router)
 app.include_router(dashboards_router)
 app.include_router(rules_router)
 app.include_router(confluence_router)
+app.include_router(builds_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

@@ -42,15 +42,19 @@ TIMEOUT_S = 45
 
 
 def build_model():
-    """Gemini through OpenRouter (default) or Vertex AI, as the runner chooses it."""
-    name = os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL",
-                                                                    "gemini-4-hydrogen")
+    """The model through OpenRouter (default) or Vertex AI, chosen as the runner chooses it: an
+    OpenRouter id such as deepseek/deepseek-v4.1-flash-1214 (the default), or a bare Gemini name.
+    Only OpenRouter providers that neither keep nor train on the conversation are used."""
+    name = (os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL")
+            or "deepseek/deepseek-v4.1-flash-1214").strip()
+    name = name if "/" in name else f"google/{name}"
     provider = os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter")
     if provider == "openrouter":
         from google.adk.models.lite_llm import LiteLlm
-        return LiteLlm(model=f"openrouter/google/{name}")
+        return LiteLlm(model=f"openrouter/{name}",
+                       extra_body={"provider": {"data_collection": "deny"}})
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
-    return name
+    return name.removeprefix("google/")
 
 
 async def answer(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_id: str,
@@ -134,7 +138,8 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
                              screens: list[str] | None = None, instructions: str = "") -> str:
         """Start a TestNinja run on one work item; results are posted on the work item.
         criteria_numbers: test only these (1-based); screens: any of "desktop", "tablet",
-        "phone"; instructions: extra instructions for the tester."""
+        "phone" (the preview in a browser), "android", "ios" (the app build on a cloud Android
+        emulator or iPhone simulator); instructions: extra instructions for the tester."""
         from .jira_agent import start_for_work_item
         from .runs import CannotStart
         key = issue_key.strip().upper()
@@ -143,7 +148,8 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
         if started.get("run_id"):
             return "A test was already started in this answer."
         ask = Ask(numbers=[int(n) for n in criteria_numbers or []],
-                  screens=[s for s in screens or [] if s in ("desktop", "tablet", "phone")],
+                  screens=[s for s in screens or []
+                           if s in ("desktop", "tablet", "phone", "android", "ios")],
                   steering=instructions.strip() or None)
         try:
             run_id, said = await start_for_work_item(
