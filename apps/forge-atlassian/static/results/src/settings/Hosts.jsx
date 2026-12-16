@@ -100,7 +100,7 @@ function Bitbucket({ onChange, onSelfApproval }) {
   return (
     <Card className="overflow-hidden rounded-[18px]">
       <ServiceHead title="Bitbucket"
-        icon={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#0052cc]"><BitbucketLogo className="size-[18px] text-white" /></span>}
+        icon={<span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#0052cc]"><BitbucketLogo mono className="size-[18px] text-white" /></span>}
         badge={linked ? <Badge tone="success">Connected</Badge> : null}>
         Test every pull request, block merges until approved.
       </ServiceHead>
