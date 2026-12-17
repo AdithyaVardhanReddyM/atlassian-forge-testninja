@@ -518,6 +518,23 @@ async def map_web(backend, inputs: dict) -> None:
     workdir = Path(tempfile.mkdtemp(prefix="testninja-map-"))
     ev: dict = {}
     minutes = max(3, min(25, int(ex.get("minutes") or 10)))
+    place = (inputs.get("places") or [None])[0]
+    if place:
+        # Exploring as a visitor from another country (exits.py).
+        from .exits import use_place
+        reached = await use_place(browser, place, "chrome")
+        if not reached.get("ok"):
+            await steps.close()
+            await browser.delete()
+            await backend.event(type="map", item={"kind": "summary", "text": reached["problem"]})
+            await backend.event(type="finished", usage=usage,
+                                evidence={"agentNotes": reached["problem"],
+                                          "places": [{**reached, "label": place.get("label")}]})
+            return
+        if place.get("locale"):
+            browser.env["AGENT_BROWSER_ARGS"] = (f"--lang={place['locale']}\n"
+                                                 f"--accept-lang={place['locale']}")
+        ev["places"] = [{**reached, "label": place.get("label")}]
     try:
         await use_screen(browser, screen)
         blocker = await wait_until_ready(browser, preview, headers)

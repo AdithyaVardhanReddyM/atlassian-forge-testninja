@@ -29,7 +29,8 @@ async def view(ctx: ForgeContext, tokens: ForgeTokens | None = None) -> dict:
     from .previews import public_url
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
-            "select start_statuses, agent_screens from installations where installation_id = %s",
+            "select start_statuses, agent_screens, agent_places from installations "
+            "where installation_id = %s",
             (ctx.installation_id,))).fetchone()
         keys = await (await conn.execute(
             """select id, label, key_hint, created_at, last_used_at from agent_keys
@@ -53,6 +54,7 @@ async def view(ctx: ForgeContext, tokens: ForgeTokens | None = None) -> dict:
     return {
         "startStatuses": row[0] if row else [],
         "screens": list(row[1]) if row and row[1] else ["desktop"],
+        "places": list(row[2]) if row and row[2] else [],
         "statuses": unique,
         "mcpUrl": f"{public_url()}/mcp",
         "keys": [{"id": str(k[0]), "label": k[1], "hint": k[2],
@@ -78,6 +80,7 @@ class AgentSettings(BaseModel):
     startStatuses: list[Status] = Field(default_factory=list, max_length=10)
     screens: list[Literal["desktop", "tablet", "phone", "firefox", "edge", "safari"]] = Field(
         min_length=1, max_length=6)
+    places: list[str] = Field(default_factory=list, max_length=6)
 
 
 @router.post("/forge/settings/agent/save")
@@ -86,11 +89,14 @@ async def save(body: AgentSettings, ctx: Annotated[ForgeContext, Depends(forge_c
     from .screens import normalise
     require_settings(ctx)
     await remember(ctx, tokens)
+    from .places import normalise as known_places
     async with db.pool.connection() as conn:
         await conn.execute(
-            """update installations set start_statuses = %s, agent_screens = %s
+            """update installations set start_statuses = %s, agent_screens = %s,
+                      agent_places = %s
                where installation_id = %s""",
             (json.dumps([s.model_dump() for s in body.startStatuses]), normalise(body.screens),
+             await known_places(conn, ctx.installation_id, body.places) or None,
              ctx.installation_id))
     return await view(ctx, tokens)
 

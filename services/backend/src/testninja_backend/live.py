@@ -101,17 +101,28 @@ async def feed(conn, run_id: str, after: int) -> dict | None:
         """select r.state, r.issue_key, r.ticket_summary, r.live, r.started_at, r.created_at,
                   r.finished_at, r.purpose, r.screens, r.viewport, r.summary, r.preview_url,
                   e.recording_path, e.recording_seconds, e.browser_recordings,
-                  e.device_recordings, r.page_title
+                  e.device_recordings, r.page_title, r.places, r.installation_id
            from runs r left join run_evidence e on e.run_id = r.id where r.id = %s""",
         (run_id,))).fetchone()
     if not row:
         return None
     (state, issue_key, summary_text, live, started, created, finished, purpose, screens,
      viewport, summary, preview, rec_path, rec_seconds, browser_recs, device_recs,
-     page_title) = row
+     page_title, run_places, installation_id) = row
     results = await (await conn.execute(
-        """select position, criterion, status, screen from criterion_results where run_id = %s
-           order by position""", (run_id,))).fetchall()
+        """select position, criterion, status, screen, place from criterion_results
+           where run_id = %s order by position""", (run_id,))).fetchall()
+    # Places: Chrome from the run's first place is the main recording ("chrome@de").
+    place_names: dict = {}
+    main_place = None
+    if run_places:
+        from .places import BUILTIN, custom_places
+        custom = {p["id"]: p for p in await custom_places(conn, installation_id)}
+        for pid in run_places:
+            p = BUILTIN.get(pid) or custom.get(pid) or {}
+            place_names[pid] = {"name": p.get("name") or pid, "country": p.get("country")}
+        chrome_places = {pl for *_, sc, pl in results if sc in ("desktop", "tablet", "phone")}
+        main_place = next((p for p in run_places if p in chrome_places), None)
     active = state in ("queued", "running")
     out = {
         "state": state, "active": active, "purpose": purpose,
@@ -121,8 +132,9 @@ async def feed(conn, run_id: str, after: int) -> dict | None:
         "startedAt": (started or created).isoformat() if (started or created) else None,
         "finishedAt": finished.isoformat() if finished else None,
         "screens": screens or [viewport or "desktop"],
-        "results": [{"position": p, "criterion": c[:300], "status": s, "screen": sc}
-                    for p, c, s, sc in results],
+        "results": [{"position": p, "criterion": c[:300], "status": s, "screen": sc,
+                     "place": pl} for p, c, s, sc, pl in results],
+        "places": place_names,
         "steps": await steps_after(conn, run_id, after),
         "streams": (live or {}) if active else {},
         "frames": await _frames(conn, run_id) if active else [],
@@ -131,10 +143,12 @@ async def feed(conn, run_id: str, after: int) -> dict | None:
     if not active:
         recs = []
         if rec_path:
-            recs.append({"screen": "chrome", "url": await launcher.signed_url(rec_path, 120),
+            recs.append({"screen": f"chrome@{main_place}" if main_place else "chrome",
+                         "url": await launcher.signed_url(rec_path, 120),
                          "seconds": float(rec_seconds) if rec_seconds is not None else None})
         for r in (browser_recs or []) + (device_recs or []):
-            recs.append({"screen": r.get("screen"), "seconds": r.get("seconds"),
+            key = f"{r.get('screen')}@{r['place']}" if r.get("place") else r.get("screen")
+            recs.append({"screen": key, "seconds": r.get("seconds"),
                          "device": r.get("device"),
                          "url": await launcher.signed_url(r.get("path"), 120)})
         out["recordings"] = [r for r in recs if r["url"]]
@@ -298,6 +312,11 @@ const RUN="__RUN__",KEY="__KEY__",EMBED=__EMBED__;
 if(EMBED){document.body.classList.add('embed');document.getElementById('hdr').remove();document.getElementById('stepsCard').remove()}
 const NAMES={chrome:'Chrome',desktop:'Desktop',tablet:'Tablet',phone:'Phone',firefox:'Firefox',edge:'Edge',android:'Android',ios:'iPhone',safari:'Safari on iPhone'};
 const PHONES=['android','ios','safari'],CHROME=['chrome','desktop','tablet','phone'];
+const PL={},base=s=>String(s||'').split('@')[0],plc=s=>String(s||'').split('@')[1]||'';
+const flag=c=>c&&/^[A-Za-z]{2}$/.test(c)?String.fromCodePoint(...[...c.toUpperCase()].map(x=>0x1F1A5+x.charCodeAt(0))):'';
+const from=s=>{const p=PL[plc(s)];return p?' from '+p.name:''};
+const nm=s=>(NAMES[base(s)]||base(s))+from(s);
+const lg=s=>{const p=PL[plc(s)];return (LOGO[base(s)]||'')+(p&&flag(p.country)?'<span class="flag">'+flag(p.country)+'</span>':'')};
 const grad=(id,stops,x1,y1,x2,y2)=>`<defs><linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops.map(([o,c])=>`<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient></defs>`;
 const svg=(body,box='0 0 24 24')=>`<svg viewBox="${box}" aria-hidden="true" focusable="false">${body}</svg>`;
 const CHROME_MARK=svg('<path fill="#EA4335" d="M24 13.99h19.59A22 22 0 0 0 5.54 12.04l9.79 16.97A10.01 10.01 0 0 1 24 13.99Z"/><path fill="#34A853" d="M15.33 29 5.54 12.04a22 22 0 0 0 17.33 33.93L32.67 29a10.01 10.01 0 0 1-17.34 0Z"/><path fill="#FBBC04" d="M32.67 29 22.87 45.97A22 22 0 0 0 43.59 13.99H24A10.01 10.01 0 0 1 32.67 29Z"/><circle cx="24" cy="24" r="10.01" fill="#fff"/><circle cx="24" cy="24" r="7.92" fill="#1A73E8"/>','0 0 48 48');
@@ -318,7 +337,7 @@ if($('follow'))$('follow').onclick=()=>{follow=!follow;$('follow').setAttribute(
 async function poll(){
   try{
     const r=await fetch(`/live/${RUN}/feed?k=${KEY}&after=${after}`,{cache:'no-store'});
-    if(r.ok){const d=await r.json();data=d;if(d.steps.length){steps=steps.concat(d.steps);after=d.steps[d.steps.length-1].seq}render()}
+    if(r.ok){const d=await r.json();data=d;Object.assign(PL,d.places||{});if(d.steps.length){steps=steps.concat(d.steps);after=d.steps[d.steps.length-1].seq}render()}
   }catch(e){}
   timer=setTimeout(poll,data&&!data.active?15000:1500);
 }
@@ -340,7 +359,7 @@ function render(){
   }
   const screens=screensOf(d);
   if(!current||!screens.includes(current))current=screens[0]||null;
-  $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${LOGO[s]||''}${esc(NAMES[s]||s)}</button>`).join('');
+  $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${lg(s)}${esc(nm(s))}</button>`).join('');
   $('tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{current=b.dataset.s;video=null;show()});
   $('tabs').style.display=screens.length>1?'flex':'none';
   connect(d);show();
@@ -350,9 +369,9 @@ function renderSteps(d){
   const by={};for(const s of steps){(by[s.position??0]=by[s.position??0]||[]).push(s)}
   const pending=d.results.find(r=>r.status==='pending');
   const nums={};for(const r of d.results)if(!(r.criterion in nums))nums[r.criterion]=Object.keys(nums).length+1;
-  const first=(d.screens||[])[0]||'desktop',scr=r=>r.screen||first;
+  const first=(d.screens||[])[0]||'desktop',scr=r=>(r.screen||first)+(r.place?'@'+r.place:'');
   const several=new Set(d.results.map(scr)).size>1,chromes=(d.screens||[]).filter(s=>CHROME.includes(s)).length;
-  const head=s=>CHROME.includes(s)?CHROME_MARK+(chromes>1?'Chrome '+esc((NAMES[s]||s).toLowerCase()):'Chrome'):(LOGO[s]||'')+esc(NAMES[s]||s);
+  const head=s=>CHROME.includes(base(s))?CHROME_MARK+(chromes>1?'Chrome '+esc((NAMES[base(s)]||s).toLowerCase()):'Chrome')+esc(from(s)):lg(s)+esc(nm(s));
   const blocks=[];let last=null;
   if(by[0])blocks.push(`<div class="crit">${by[0].map(stepHtml).join('')}</div>`);
   for(const r of d.results){
@@ -405,7 +424,7 @@ function paint(){
   if(f.url)$('url').textContent=f.url;
 }
 function seek(screen,at){
-  const s=screen&&['desktop','tablet','phone'].includes(screen)?'chrome':screen;
+  const b=base(screen),s=b&&['desktop','tablet','phone'].includes(b)?'chrome'+(plc(screen)?'@'+plc(screen):''):screen;
   if(s&&data.recordings.some(r=>r.screen===s)&&s!==current){current=s;render()}
   const v=$('video');if(v){v.currentTime=Math.max(0,at-0.5);v.play().catch(()=>{})}
 }

@@ -49,14 +49,17 @@ GATE_SEVERITIES = ("critical", "serious")
 async def settings(conn, installation_id: str) -> dict:
     row = await (await conn.execute(
         """select visual_checks, a11y_checks, a11y_standard, compare_address, a11y_gate,
-                  check_address from installations where installation_id = %s""",
+                  check_address, ui_review, l10n_review
+           from installations where installation_id = %s""",
         (installation_id,))).fetchone()
     if not row:
         return {"visual": True, "a11y": True, "standard": "wcag22aa", "compareAddress": None,
-                "gate": "report", "stagingAddress": None}
+                "gate": "report", "stagingAddress": None, "uiReview": True, "l10n": "auto"}
     return {"visual": bool(row[0]), "a11y": bool(row[1]),
             "standard": row[2] if row[2] in STANDARDS else "wcag22aa",
-            "compareAddress": row[3], "gate": row[4] or "report", "stagingAddress": row[5]}
+            "compareAddress": row[3], "gate": row[4] or "report", "stagingAddress": row[5],
+            "uiReview": row[6] is not False,
+            "l10n": row[7] if row[7] in ("auto", "always", "off") else "auto"}
 
 
 def view(s: dict) -> dict:
@@ -75,6 +78,8 @@ class ChecksSettings(BaseModel):
     standard: Literal["wcag22aa", "wcag21aa", "wcag21a"] = "wcag22aa"
     compareAddress: str | None = Field(default=None, max_length=500)
     gate: Literal["report", "block_new_serious"] = "report"
+    uiReview: bool = True
+    l10n: Literal["auto", "always", "off"] = "auto"
 
 
 @router.post("/forge/settings/checks/save")
@@ -90,9 +95,11 @@ async def checks_save(body: ChecksSettings,
     async with db.pool.connection() as conn:
         await conn.execute(
             """update installations set visual_checks = %s, a11y_checks = %s,
-                      a11y_standard = %s, compare_address = %s, a11y_gate = %s
+                      a11y_standard = %s, compare_address = %s, a11y_gate = %s,
+                      ui_review = %s, l10n_review = %s
                where installation_id = %s""",
-            (body.visual, body.a11y, body.standard, address, body.gate, ctx.installation_id))
+            (body.visual, body.a11y, body.standard, address, body.gate, body.uiReview,
+             body.l10n, ctx.installation_id))
         return view(await settings(conn, ctx.installation_id))
 
 
@@ -101,11 +108,12 @@ async def runner_checks(conn, installation_id: str, purpose: str, preview: str |
     if purpose != "test" or not preview:
         return None
     s = await settings(conn, installation_id)
-    if not (s["visual"] or s["a11y"]):
+    if not (s["visual"] or s["a11y"] or s["uiReview"] or s["l10n"] != "off"):
         return None
     name, tags = STANDARDS[s["standard"]]
+    # UI review and localization (runner review.py) look at the same visited pages.
     return {"visual": s["visual"], "a11y": s["a11y"], "tags": tags, "standard": name,
-            "compare": True}
+            "compare": s["visual"] or s["a11y"], "ui": s["uiReview"], "l10n": s["l10n"]}
 
 
 # ---------------------------------------------------------------- the compared address

@@ -89,6 +89,12 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
     out = await present_run(run, results, evidence, with_links)
     out["mainCheck"] = await main_check(conn, run)
+    if out.get("places"):
+        from .places import BUILTIN, custom_places, public
+        custom = {p["id"]: p for p in await custom_places(conn, run["installation_id"])} \
+            if any(p.startswith("c:") for p in out["places"]) else {}
+        out["placeInfo"] = [public(BUILTIN.get(p) or custom.get(p) or
+                                   {"id": p, "name": "A removed place"}) for p in out["places"]]
     if any(r.get("testId") for r in out["results"]):
         from .suites import test_info
         info = await test_info(conn, [r["testId"] for r in out["results"] if r.get("testId")])
@@ -103,6 +109,8 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
         out["pageChecks"] = await pagechecks.for_run(conn, run_id)
         out["platformChecks"] = await platforms.for_run(conn, run_id)
         out["designChecks"] = await design.for_run(conn, run_id)
+        from . import reviews
+        out["reviews"] = await reviews.for_run(conn, run_id)
         try:
             out["coverage"] = await coverage.run_view(conn, run)
         except Exception as err:  # the results show without it
@@ -160,6 +168,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "standing": bool(r.get("standing_check_id")),
             "api": r.get("api") or None,
             "testId": str(r["test_id"]) if r.get("test_id") else None,
+            "place": r.get("place"),
         })
     state = run["state"]
     out = {
@@ -168,6 +177,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "steering": run.get("steering"),
         "previewUrl": run["preview_url"], "viewport": run["viewport"],
         "screens": run.get("screens") or [run["viewport"]],
+        "places": run.get("places") or [],
         "builds": run.get("app_builds") or None, "devices": run.get("devices") or None,
         "commit": run["commit_sha"], "pullRequest": run["pull_request"],
         "repository": run.get("repository"), "outdated": bool(run.get("outdated")),
@@ -189,6 +199,12 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "impactId": str(run["impact_id"]) if run.get("impact_id") else None,
         "purpose": run.get("purpose"),
     }
+    if evidence and with_links and (evidence.get("recording_path") or
+                                     evidence.get("device_recordings")):
+        # A signed link to the recording page, which anyone with it can open: the panel copies
+        # it with "&c=<criterion>" to point at one moment (media.watch_url).
+        from .media import watch_url
+        out["watchUrl"] = watch_url(str(run["id"]))
     if evidence:
         out["evidence"] = {
             "recordingUrl": await launcher.signed_url(evidence.get("recording_path"))
@@ -209,6 +225,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             if with_links else None,
             "appProblems": evidence.get("app_problems") or [],
             "deviceLabels": evidence.get("device_labels") or None,
+            "places": evidence.get("places") or [],
             "browserRecordings": [
                 {**{k: v for k, v in rec.items() if k != "path"},
                  "url": await launcher.signed_url(rec.get("path")) if with_links else None}
@@ -271,12 +288,14 @@ async def issue_state(body: IssueRequest,
         presets = await list_presets(conn, ctx.installation_id)
         agent = await coding_agent(conn, ctx.installation_id)
         standing = await standing_for(conn, ctx.installation_id, body.issueKey)
+        from .places import catalog as place_catalog
+        places = await place_catalog(conn, ctx.installation_id)
     accounts = [{"id": a["id"], "label": a["label"], "username": a["username"],
                  "isDefault": a["isDefault"], "lastLoginOkAt": a["lastLoginOkAt"]}
                 for a in await list_accounts(ctx.installation_id)]
     return {"ticket": ticket, "latestRun": latest, "history": history, "accounts": accounts,
             "pullRequests": pull_requests, "presets": presets, "codingAgent": agent,
-            "standingChecks": standing,
+            "standingChecks": standing, "places": places,
             "site": ctx.site_url, "accountId": ctx.account_id}
 
 
@@ -301,6 +320,9 @@ class StartRunRequest(BaseModel):
     testAccountId: str | None = None
     # A run preset (presets.py): colour scheme, language, account, screens, instructions.
     presetId: str | None = None
+    # Places the web screens test from (places.py): ids such as "de" or "c:<uuid>". Omitted:
+    # the preset's places, else the runner's own connection.
+    places: list[str] | None = Field(default=None, max_length=6)
 
 
 class CannotStart(Exception):
@@ -324,7 +346,8 @@ async def start_run(body: StartRunRequest,
 async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *,
                     triggered_by: str | None, trigger: str | None = None,
                     numbers: list[int] | None = None, report_to: dict | None = None,
-                    default_screens: list[str] | None = None) -> tuple[dict, bool]:
+                    default_screens: list[str] | None = None,
+                    default_places: list[str] | None = None) -> tuple[dict, bool]:
     """Start a test run on a work item, from any surface: the panel, the agent, a status
     change, a comment, another agent. Returns (run, already running); raises CannotStart.
 
@@ -379,9 +402,9 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
                or (previous or {}).get("previewUrl") or ticket["previewUrl"] or "").strip()
     checks = None
     if body.mode == "rerun_failed" and previous:
-        checks = [(r["criterion"], r["screen"]) for r in previous["results"]
+        checks = [(r["criterion"], r["screen"], r.get("place")) for r in previous["results"]
                   if r["status"] in ("failed", "could_not_verify", "pending")]
-        criteria = list(dict.fromkeys(c for c, _ in checks))
+        criteria = list(dict.fromkeys(c[0] for c in checks))
         if not criteria:
             raise CannotStart("Nothing failed in the last run.")
     if not criteria:
@@ -400,7 +423,17 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         body = body.model_copy(update={
             "steering": "\n".join(x for x in (notes, body.steering) if x) or None,
             "screens": body.screens or preset["screens"] or None,
-            "testAccountId": body.testAccountId or preset["testAccountId"]})
+            "testAccountId": body.testAccountId or preset["testAccountId"],
+            "places": body.places if body.places is not None else (preset.get("places") or None)})
+    from . import places as place_list
+    if body.places is not None:
+        asked_places = body.places
+    elif body.mode != "run" and previous:
+        asked_places = previous.get("places")
+    else:
+        asked_places = default_places
+    async with db.pool.connection() as conn:
+        places = await place_list.normalise(conn, installation_id, asked_places)
     # Standing checks of the project join a full run (not a re-run of some criteria).
     standing: dict[str, str] = {}
     if body.mode == "run" and not body.criteria and not numbers:
@@ -431,7 +464,7 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         screens = [p for p in screen_sizes.APPS if p in have] or None
     planned = screen_sizes.normalise(screens or ([body.viewport] if body.viewport else None))
     if body.mode == "rerun_failed" and checks:
-        planned = screen_sizes.normalise([sc for _, sc in checks])
+        planned = screen_sizes.normalise([c[1] for c in checks])
     if any(sc in screen_sizes.WEB for sc in planned) \
             and not preview.startswith(("https://", "http://")):
         raise CannotStart("No preview address. Open a pull request for this work item, add a "
@@ -490,7 +523,8 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
             app_builds=run_builds or None, devices=run_devices or None,
             # An address typed in Jira is trusted; a pull request's keeps that PR's trust.
             preview_trusted=(pr_link or {}).get("trusted", True) is not False
-            if preview == (pr_link or {}).get("preview") else True, impact_id=impact_id)
+            if preview == (pr_link or {}).get("preview") else True, impact_id=impact_id,
+            places=places)
         if picked:
             from .pullrequests import link_suite_tests
             await link_suite_tests(conn, run_id, picked)
@@ -528,24 +562,30 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             app_builds: dict | None = None,
                             devices: dict | None = None, suite_id: str | None = None,
                             impact_id: str | None = None, exploration_id: str | None = None,
-                            explorer: int | None = None, app: str | None = None) -> str:
+                            explorer: int | None = None, app: str | None = None,
+                            places: list[str] | None = None) -> str:
     """Create a run with one pending result per criterion and screen, then start its runner.
     `screens` tests every criterion on each screen in turn (default: `viewport` alone);
     `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
     `report_to` says where the outcome goes when nobody is watching the panel (see
     reports.py).
+    `places` tests each web check from each of those places (places.py); `checks` may give a
+    place as a third item.
     `pr` links the run to a pull request: {id, host, repo, number, commit}. A baseline run
     (purpose "baseline") repeats another run's failures on the branch its pull request
     merges into; it is not linked to the pull request itself."""
     pr = pr or {}
     if checks:
-        screens = screen_sizes.normalise([s for _, s in checks], viewport)
-        checks = [(c, s if s in screens else screens[0]) for c, s in checks]
+        screens = screen_sizes.normalise([c[1] for c in checks], viewport)
+        checks = [(c[0], c[1] if c[1] in screens else screens[0], *c[2:]) for c in checks]
         checks.sort(key=lambda cs: screens.index(cs[1]))       # screen by screen, stable
     else:
         screens = screen_sizes.normalise(screens, viewport)
         checks = screen_sizes.plan(criteria, screens)
     viewport = screens[0]
+    from .places import plan as place_plan
+    rows = place_plan(checks, places, screen_sizes.PLACED)
+    used = [p for p in dict.fromkeys(r[2] for r in rows) if p]
     async with conn.transaction():
         run_id = (await (await conn.execute(
             """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
@@ -555,9 +595,10 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  baseline_of, baseline_branch, preview_trusted, screens,
                                  report_to, preset_id, preset_name, color_scheme, locale,
                                  app_builds, devices, suite_id, impact_id, exploration_id,
-                                 explorer, app)
+                                 explorer, app, places)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
@@ -569,16 +610,16 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
              (preset or {}).get("colorScheme"), (preset or {}).get("locale"),
              json.dumps(app_builds) if app_builds else None,
              json.dumps(devices) if devices else None, suite_id, impact_id, exploration_id,
-             explorer, app))).fetchone())[0]
-        for i, (c, screen) in enumerate(checks, 1):
+             explorer, app, used or None))).fetchone())[0]
+        for i, (c, screen, place) in enumerate(rows, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion, screen,
-                                                  standing_check_id)
-                   values (%s, %s, %s, %s, %s)""",
-                (run_id, i, c, screen, (standing or {}).get(c)))
+                                                  standing_check_id, place)
+                   values (%s, %s, %s, %s, %s, %s)""",
+                (run_id, i, c, screen, (standing or {}).get(c), place))
         await conn.execute(
             "insert into run_evidence (run_id, not_tested) values (%s, %s)",
-            (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the ticket"}
+            (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the work item"}
                                  for o in ticket.get("outOfScope", [])])))
     try:
         execution = await launcher.launch(str(run_id))
@@ -588,7 +629,7 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
         log.exception("launch failed")
         await conn.execute(
             """update runs set state = 'error', finished_at = now(), error = %s
-               where id = %s""", (f"The test runner could not start: {err}", run_id))
+               where id = %s""", ("TestNinja could not start a test runner just now. Try again in a minute.", run_id))
     if purpose == "test":
         from . import devpanel, workitems
         workitems.later(installation_id, issue_key)
@@ -655,15 +696,18 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             """select r.issue_key, r.preview_url, r.steering, r.viewport, r.state,
                       r.installation_id, r.purpose, a.label, a.login_url, a.username, a.notes,
                       a.secret_ciphertext is not null, r.ticket_summary, r.ticket_context,
-                      r.preview_trusted, r.color_scheme, r.locale, r.app_builds, r.devices
+                      r.preview_trusted, r.color_scheme, r.locale, r.app_builds, r.devices,
+                      r.places
                from runs r left join test_accounts a on a.id = r.test_account_id
                where r.id = %s""", (run_id,))
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, {"error": "run not found"})
         crit = await (await conn.execute(
-            "select position, criterion, screen from criterion_results where run_id = %s "
-            "order by position", (run_id,))).fetchall()
+            "select position, criterion, screen, place, after_position from criterion_results "
+            "where run_id = %s order by position", (run_id,))).fetchall()
+        from .places import runner_places
+        places = await runner_places(conn, row[5], row[19])
         ev = await (await conn.execute(
             "select not_tested from run_evidence where run_id = %s", (run_id,))).fetchone()
         # Where the test password may be typed: the team's own addresses, the account's
@@ -679,7 +723,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
     async with db.pool.connection() as conn:
         apps = await app_builds.run_apps(conn, row[17]) if row[17] else {}
         hosts = await api_hosts(conn, row[5], row[1],
-                                [c for _, c, _ in crit] + [row[2] or "", row[13] or ""])
+                                [c[1] for c in crit] + [row[2] or "", row[13] or ""])
         suite = None
         if row[6] == "explore":
             from .suites import explore_inputs
@@ -694,15 +738,20 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
         from . import design, platforms
         designs = await design.runner_designs(conn, run_id)
         compare_platforms = await platforms.runner_flag(conn, row[5], row[6])
+        ai_check = None
+        if row[6] == "ai":
+            from .aichecks import runner_plan
+            ai_check = await runner_plan(conn, run_id)
     return {"passwordHosts": password_hosts, "apiHosts": hosts, "suite": suite,
             "pageChecks": page_checks, "exploration": exploration, "designs": designs,
-            "platformChecks": compare_platforms,
+            "platformChecks": compare_platforms, "aiCheck": ai_check,
             "runId": run_id, "issueKey": row[0],
             "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
             "colorScheme": row[15], "locale": row[16], "guidance": context,
-            "criteria": [{"position": p, "text": c, "screen": sc or row[3]}
-                         for p, c, sc in crit],
+            "criteria": [{"position": p, "text": c, "screen": sc or row[3], "place": pl,
+                          "after": af} for p, c, sc, pl, af in crit],
+            "places": places,
             "outOfScope": [n["what"] for n in (ev[0] if ev else [])],
             "evidencePrefix": f"{row[5]}/runs/{run_id}", "purpose": row[6],
             "ticketSummary": row[12], "ticketContext": row[13],
@@ -846,6 +895,9 @@ async def runner_event(event: RunnerEvent,
             u = event.usage or {}
             async with conn.transaction():
                 if event.type == "finished":
+                    # AI checks: each rule's result from how often it held (aichecks.py).
+                    from .aichecks import finish_rules
+                    await finish_rules(conn, run_id)
                     await conn.execute(
                         """update criterion_results set status = 'could_not_verify',
                                   blocker = 'The agent did not reach this criterion before its '
@@ -887,6 +939,9 @@ async def runner_event(event: RunnerEvent,
                          json.dumps((ev.get("console") or [])[-400:]),
                          json.dumps((ev.get("vitals") or [])[-60:]),
                          json.dumps(ev.get("browserRecordings") or []), run_id))
+                    if ev.get("places"):
+                        await conn.execute("update run_evidence set places = %s where run_id = %s",
+                                           (json.dumps(ev["places"]), run_id))
                     if ev.get("pages"):
                         from .pagechecks import save_pages
                         await save_pages(conn, run_id, ev["pages"])
@@ -900,9 +955,11 @@ async def runner_event(event: RunnerEvent,
                     # Pictures of the screens checks were judged on, the same check on two
                     # platforms side by side, and designs against the built screens.
                     from . import design, platforms
+                    from . import reviews
                     for name, save in (("captures", platforms.save_captures),
                                        ("platforms", platforms.save_checks),
-                                       ("designs", design.save_checks)):
+                                       ("designs", design.save_checks),
+                                       ("reviews", reviews.save_reviews)):
                         if ev.get(name):
                             try:
                                 async with conn.transaction():
@@ -948,6 +1005,8 @@ async def runner_event(event: RunnerEvent,
         in_background(reports.on_run_finished(run_id))
         in_background(analyse_then_follow_up(run_id))
         in_background(suites.on_run_finished(run_id))
+        from . import aichecks
+        in_background(aichecks.after_test_run(run_id))
         from . import appmap, coverage
         in_background(coverage.on_run_finished(run_id))
         in_background(appmap.on_run_finished(run_id))

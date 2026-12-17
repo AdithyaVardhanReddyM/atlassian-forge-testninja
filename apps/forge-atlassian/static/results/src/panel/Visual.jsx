@@ -15,6 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Badge, Card, Segmented, Textarea } from '@/components/ui/controls';
 import { StatusMark } from '@/components/kit';
 
+// The model's word for a change, as the badge says it.
+const CHANGE_KIND = { layout: 'Layout', style: 'Style', text: 'Text', content: 'Content', added: 'Added', removed: 'Removed', image: 'Image' };
+
 const SCREEN_ICON = { desktop: Monitor, tablet: Tablet, phone: Smartphone };
 // The part of the page around every change, with room around it for context, so the changes
 // read at the panel's width. Same rectangle on both sides (rows line up, as the runner matched them).
@@ -159,7 +162,7 @@ function ChangedPage({ page, me, readOnly, onReview }) {
                   {c && (c.expected
                     ? <Badge tone="success" size="sm"><Check aria-hidden="true" />Explained</Badge>
                     : <Badge tone="danger" size="sm">Not explained</Badge>)}
-                  {c?.kind && <Badge tone="outline" size="sm" className="hidden @md:inline-flex">{c.kind}</Badge>}
+                  {c?.kind && <Badge tone="outline" size="sm" className="hidden @md:inline-flex">{CHANGE_KIND[c.kind] || c.kind}</Badge>}
                 </li>
               );
             })}

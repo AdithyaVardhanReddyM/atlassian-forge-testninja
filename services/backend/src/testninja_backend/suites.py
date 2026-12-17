@@ -45,7 +45,8 @@ def test_view(row: dict) -> dict:
             "pageUrl": row["page_url"], "status": row["status"],
             "lastStatus": row["last_status"],
             "lastRunId": str(row["last_run_id"]) if row["last_run_id"] else None,
-            "lastRunAt": row["last_run_at"].isoformat() if row["last_run_at"] else None}
+            "lastRunAt": row["last_run_at"].isoformat() if row["last_run_at"] else None,
+            "afterTestId": str(row["after_test_id"]) if row.get("after_test_id") else None}
 
 
 def suite_view(row: dict, counts: dict | None = None) -> dict:
@@ -103,11 +104,36 @@ async def test_info(conn, ids: list[str]) -> dict[str, dict]:
             for r in rows}
 
 
-def criterion_text(t: dict) -> str:
-    """A suite test as the tester reads it: the title, the steps and what passes."""
+def criterion_text(t: dict, after: dict | None = None) -> str:
+    """A suite test as the tester reads it: the title, the steps and what passes. A chained test
+    says it continues from where its first test ended."""
     steps = "\n".join(f"   {i}. {s}" for i, s in enumerate(t["steps"] or [], 1))
     kind = " (API test)" if t["kind"] == "api" else ""
-    return f"{t['title']}{kind}\n   Steps:\n{steps}\n   Passes when: {t['expected']}"
+    cont = (f"\n   Continues from \"{after['title']}\": start on the screen and with the state "
+            "that test left (signed in, items created). Do not reload, sign out or start over."
+            if after else "")
+    return f"{t['title']}{kind}{cont}\n   Steps:\n{steps}\n   Passes when: {t['expected']}"
+
+
+def chain_order(tests: list[dict], all_tests: list[dict]) -> list[dict]:
+    """The tests to run in an order where every chained test comes right after the test it
+    starts from; a chained test brings its first test along when that was not picked."""
+    by_id = {str(t["id"]): t for t in all_tests}
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(t: dict, depth: int = 0) -> None:
+        tid = str(t["id"])
+        if tid in seen or depth > 10:
+            return
+        before = by_id.get(str(t.get("after_test_id") or ""))
+        if before:
+            add(before, depth + 1)
+        seen.add(tid)
+        out.append(t)
+    for t in tests:
+        add(t)
+    return out
 
 
 # ---------------------------------------------------------------- exploring
@@ -298,8 +324,11 @@ async def start_suite_run(installation_id: str, suite_id: str, *, triggered_by: 
         if not tests:
             raise CannotRun("This suite has no kept tests to run yet. Review the proposed "
                             "tests and keep the ones you want first.")
-        tests = tests[:MAX_TESTS_PER_RUN]
-        texts = [criterion_text(t) for t in tests]
+        everything = await tests_of(conn, suite_id, ("active",))
+        tests = chain_order(tests, everything)[:MAX_TESTS_PER_RUN]
+        by_id = {str(t["id"]): t for t in everything}
+        texts = [criterion_text(t, by_id.get(str(t.get("after_test_id") or "")))
+                 for t in tests]
         account = test_account_id if test_account_id not in (None, "") else (
             str(suite["test_account_id"]) if suite["test_account_id"] else None)
         if account == "none":
@@ -312,10 +341,21 @@ async def start_suite_run(installation_id: str, suite_id: str, *, triggered_by: 
             preview=target, criteria=texts, trigger=trigger, triggered_by=triggered_by,
             steering=steering, account_id=account, purpose="suite",
             screens=screens or ["desktop"], report_to=report_to, suite_id=suite_id)
-        by_text = {criterion_text(t): str(t["id"]) for t in tests}
+        by_text = dict(zip(texts, (str(t["id"]) for t in tests)))
         for text, tid in by_text.items():
             await conn.execute("""update criterion_results set test_id = %s
                                   where run_id = %s and criterion = %s""", (tid, run_id, text))
+        # A chained test's row points at its first test's row on the same screen and place,
+        # so the runner can say it was not tested when that one did not pass.
+        for t in tests:
+            if t.get("after_test_id") and str(t["after_test_id"]) in by_text.values():
+                await conn.execute(
+                    """update criterion_results c set after_position = p.position
+                       from criterion_results p
+                       where c.run_id = %s and c.test_id = %s and p.run_id = c.run_id
+                         and p.test_id = %s and p.screen is not distinct from c.screen
+                         and p.place is not distinct from c.place""",
+                    (run_id, t["id"], t["after_test_id"]))
         await conn.execute("update test_suites set last_run_id = %s, updated_at = now() "
                            "where id = %s", (run_id, suite_id))
     return run_id
@@ -686,6 +726,8 @@ class TestIn(BaseModel):
     expected: str = Field(min_length=1, max_length=1200)
     priority: Literal["high", "normal"] = "normal"
     status: Literal["active", "proposed"] = "active"
+    # Chained tests: this test starts where that one ends (same suite), after it passed.
+    afterTestId: str | None = Field(default=None, max_length=60)
 
 
 @router.post("/forge/suites/tests/save")
@@ -696,23 +738,39 @@ async def save_test(body: TestIn, ctx: Annotated[ForgeContext, Depends(forge_con
     async with db.pool.connection() as conn:
         if not await load_suite(conn, ctx.installation_id, body.suiteId):
             raise HTTPException(404, {"error": "That test suite no longer exists."})
+        after = body.afterTestId or None
+        if after:
+            # The first test must be in this suite, and the chain must not loop back.
+            chain = {str(r[0]): str(r[1]) if r[1] else None for r in await (await conn.execute(
+                "select id, after_test_id from suite_tests where suite_id = %s",
+                (body.suiteId,))).fetchall()}
+            if after not in chain:
+                raise HTTPException(400, {"error": "That test is not in this suite."})
+            cur, hops = after, 0
+            while cur and hops < 50:
+                if body.id and cur == body.id:
+                    raise HTTPException(400, {"error": "A test cannot start after a test that "
+                                                       "starts after it."})
+                cur, hops = chain.get(cur), hops + 1
         if body.id:
             await conn.execute(
                 """update suite_tests set group_name = %s, title = %s, kind = %s, steps = %s,
-                          expected = %s, priority = %s, status = %s, updated_at = now()
+                          expected = %s, priority = %s, status = %s, after_test_id = %s,
+                          updated_at = now()
                    where id = %s and suite_id = %s""",
                 (body.group.strip() or "General", body.title.strip(), body.kind,
-                 json.dumps(steps), body.expected.strip(), body.priority, body.status, body.id,
-                 body.suiteId))
+                 json.dumps(steps), body.expected.strip(), body.priority, body.status, after,
+                 body.id, body.suiteId))
         else:
             await conn.execute(
                 """insert into suite_tests (suite_id, position, group_name, title, kind, steps,
-                                            expected, source, priority, status)
+                                            expected, source, priority, status, after_test_id)
                    values (%s, coalesce((select max(position) from suite_tests
                                          where suite_id = %s), 0) + 1,
-                           %s, %s, %s, %s, %s, 'written by the team', %s, %s)""",
+                           %s, %s, %s, %s, %s, 'written by the team', %s, %s, %s)""",
                 (body.suiteId, body.suiteId, body.group.strip() or "General", body.title.strip(),
-                 body.kind, json.dumps(steps), body.expected.strip(), body.priority, body.status))
+                 body.kind, json.dumps(steps), body.expected.strip(), body.priority, body.status,
+                 after))
         await conn.execute("update test_suites set updated_at = now() where id = %s",
                            (body.suiteId,))
     return await get_suite(SuiteRef(suiteId=body.suiteId), ctx)

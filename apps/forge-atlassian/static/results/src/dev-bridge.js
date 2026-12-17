@@ -12,6 +12,9 @@ const EXTENSIONS = {
   'testninja-bulk-search': () => ({ issueKeys: ['KAN-2', 'KAN-3', 'KAN-4'], jql: 'project = KAN' }),
   'testninja-bulk-sprint': () => ({ sprint: { id: 3, state: 'active' }, board: { id: 1 }, project: { key: 'KAN' } }),
   'testninja-gadget-awaiting': () => ({ gadgetConfiguration: { project: '' } }),
+  'testninja-bb-card': () => ({ type: 'bitbucket:repoPullRequestCard', repository: { uuid: '{repo-1}' }, pullRequest: { id: 4 } }),
+  'testninja-project': () => ({ type: 'jira:projectPage', project: { key: 'KAN' } }),
+  'testninja-activity': () => ({ type: 'jira:issueActivity', issue: { key: 'KAN-2' }, project: { key: 'KAN' } }),
 };
 export const view = {
   getContext: async () => {

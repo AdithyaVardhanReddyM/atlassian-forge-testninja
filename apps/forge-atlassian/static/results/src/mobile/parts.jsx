@@ -334,7 +334,7 @@ export function ResultsMatrix({ results, screens, screenInfo, onPick }) {
     const byCriterion = new Map();
     [...results].sort((a, b) => a.position - b.position).forEach((r) => {
       if (!byCriterion.has(r.criterion)) byCriterion.set(r.criterion, {});
-      byCriterion.get(r.criterion)[r.screen] = r;
+      byCriterion.get(r.criterion)[r.slot || r.screen] = r;
     });
     return [...byCriterion.entries()];
   }, [results]);

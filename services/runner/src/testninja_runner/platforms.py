@@ -63,6 +63,24 @@ Answer JSON only:
      "a": [x, y, w, h] or null, "b": [x, y, w, h] or null}}]}}
 """
 
+# The same screen reached from two countries (places): what a visitor there gets is the point.
+PLACES_PROMPT = PROMPT.replace(
+    "Two screenshots of the same screen of an app, taken at the same point of the same test: on "
+    "the\nleft {a}, on the right {b}.",
+    "Two screenshots of the same screen of an app, taken at the same point of the same test, by "
+    "visitors\nfrom two countries: on the left from {a}, on the right from {b}. Each browser "
+    "used its country's\nlanguage and time zone.").replace(
+    "Decide what a user would notice as a real difference between the two platforms:",
+    "Decide what a user would notice as a real difference between the two countries:").replace(
+    """- Mark platformNormal true when the difference is only each platform's own convention: back arrow
+  vs back button, the style of switches, tab bars and navigation bars, title alignment, system
+  fonts, status bar, date pickers, share sheets, scroll indicators.""",
+    """- Mark platformNormal true when the difference is what a visitor from that country should get:
+  text translated into the country's language, the local currency, local number, date and time
+  formats, a cookie banner the law there asks for. Keep it false when something looks wrong for
+  that country: a price in another country's currency, text left in another language, a feature,
+  product or option missing in one country, a layout broken by longer words, an error.""")
+
 
 def norm(text: str) -> str:
     t = " ".join((text or "").split()).strip(" .:;,›>‹<→←•·|").casefold()
@@ -272,13 +290,15 @@ def _union(boxes: list[dict | None]) -> dict | None:
 
 async def compare(a_png: str | Path, a_snap: dict | None, a_screen: str, b_png: str | Path,
                   b_snap: dict | None, b_screen: str, usage: dict, *, a_label: str | None = None,
-                  b_label: str | None = None) -> dict:
+                  b_label: str | None = None, places: bool = False) -> dict:
     """The differences between two screenshots of the same screen. Returns
     {state, summary, differences: [{n, kind, what, a, b, platformNormal, severity, labels}]}."""
     from PIL import Image
     # Short names read better in the differences ("on iPhone, not on Android"); the device
     # labels stay with the pictures.
     a_name, b_name = LABEL.get(a_screen, a_label or a_screen), LABEL.get(b_screen, b_label or b_screen)
+    if places:
+        a_name, b_name = a_label or a_screen, b_label or b_screen
     ia, ib = Image.open(a_png), Image.open(b_png)
     cands = candidates(a_snap, b_snap, a_name, b_name)
     # The pictures the model reads: both at one height, candidates numbered on each side.
@@ -292,7 +312,8 @@ async def compare(a_png: str | Path, a_snap: dict | None, a_screen: str, b_png: 
     right = draw_boxes(fb, [(c["n"], _px(c["b"], fb)) for c in cands if c["b"]])
     listing = "\n".join(f"{c['n']}. [{c['kind']}] {c['what']}" for c in cands) or \
         "(no element lists were available: compare the pictures)"
-    answer = await ask_json(PROMPT.format(a=a_name, b=b_name, candidates=listing),
+    answer = await ask_json((PLACES_PROMPT if places else PROMPT).format(
+        a=a_name, b=b_name, candidates=listing),
                             [data_url(side_by_side(left, right))], usage)
     by_n = {c["n"]: c for c in cands}
     diffs: list[dict] = []
@@ -352,34 +373,50 @@ async def compare_pairs(captures: list[dict], usage: dict, upload=None,
     """Every criterion checked on both screens of a pair, compared. `captures`: one per checked
     criterion and screen: {criterion, position, screen, label, png, snap, imagePath, width,
     height}. Returns the records the backend keeps."""
-    by_key: dict[tuple[str, str], dict] = {}
+    by_key: dict[tuple, dict] = {}
     for c in captures:
         if c.get("png") and c.get("criterion"):
-            by_key[(c["criterion"], c["screen"])] = c
+            by_key[(c["criterion"], c["screen"], c.get("place"))] = c
+    places = list(dict.fromkeys(c.get("place") for c in captures))
     jobs = []
     for crit in dict.fromkeys(c["criterion"] for c in captures if c.get("criterion")):
-        for sa, sb in PAIRS:
-            a, b = by_key.get((crit, sa)), by_key.get((crit, sb))
-            if a and b:
-                jobs.append((crit, a, b))
+        # The same place on two platforms.
+        for place in places:
+            for sa, sb in PAIRS:
+                a, b = by_key.get((crit, sa, place)), by_key.get((crit, sb, place))
+                if a and b:
+                    jobs.append((crit, a, b, False))
+        # The same screen from two places: the run's first place against each other one.
+        for screen in dict.fromkeys(c["screen"] for c in captures):
+            group = [by_key[(crit, screen, p)] for p in places if p and (crit, screen, p) in by_key]
+            jobs += [(crit, group[0], other, True) for other in group[1:]]
+    jobs.sort(key=lambda j: not j[3])         # countries first: what the run was asked for
     jobs = jobs[:limit]
     sem = asyncio.Semaphore(3)
 
-    async def one(crit, a, b):
+    def slot(c: dict) -> str:
+        return f"{c['screen']}@{c['place']}" if c.get("place") else c["screen"]
+
+    async def one(crit, a, b, by_place):
         async with sem:
             try:
                 res = await compare(a["png"], a.get("snap"), a["screen"], b["png"], b.get("snap"),
-                                    b["screen"], usage, a_label=a.get("label"),
-                                    b_label=b.get("label"))
+                                    b["screen"], usage,
+                                    a_label=a.get("placeLabel") if by_place else a.get("label"),
+                                    b_label=b.get("placeLabel") if by_place else b.get("label"),
+                                    places=by_place)
             except Exception as err:  # one comparison must not cost the others
                 log.warning("comparing %s and %s failed: %s", a["screen"], b["screen"], err)
                 res = {"state": "failed", "summary": "TestNinja could not compare these "
                                                      "screens.", "differences": []}
         return {"criterion": crit, "path": a.get("path") or b.get("path"),
                 "positionA": a.get("position"), "positionB": b.get("position"),
-                "screenA": a["screen"], "screenB": b["screen"],
-                "labelA": a.get("label") or LABEL.get(a["screen"]),
-                "labelB": b.get("label") or LABEL.get(b["screen"]),
+                "screenA": slot(a), "screenB": slot(b),
+                "labelA": (a.get("placeLabel") if by_place else None) or a.get("label")
+                or LABEL.get(a["screen"]),
+                "labelB": (b.get("placeLabel") if by_place else None) or b.get("label")
+                or LABEL.get(b["screen"]),
+                "kind": "places" if by_place else "platforms",
                 "imageA": a.get("imagePath"), "imageB": b.get("imagePath"),
                 "widthA": a.get("width"), "heightA": a.get("height"),
                 "widthB": b.get("width"), "heightB": b.get("height"), **res}

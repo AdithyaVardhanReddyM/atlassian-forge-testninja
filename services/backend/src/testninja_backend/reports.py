@@ -45,10 +45,14 @@ def check_name(r: dict, run: dict) -> str:
     """The criterion, with its screen when the run covered several or a non-desktop one. A
     closing full stop is dropped, as the result follows it ("…the list: Passed")."""
     name = r["criterion"].rstrip().rstrip(".")
+    where = []
     screen = r.get("screen")
     if screen and (several_screens(run) or screen != "desktop"):
-        return f"{name} ({SCREEN.get(screen, screen)})"
-    return name
+        where.append(SCREEN.get(screen, screen))
+    if r.get("place"):
+        info = {p["id"]: p for p in run.get("placeInfo") or []}
+        where.append("from " + (info.get(r["place"]) or {}).get("name", r["place"]))
+    return f"{name} ({', '.join(where)})" if where else name
 
 
 def tested_line(run: dict) -> str:
@@ -64,6 +68,8 @@ def tested_line(run: dict) -> str:
     if run.get("builds"):
         from .builds import describe
         parts.append(describe(run["builds"]))
+    if run.get("placeInfo"):
+        parts.append("from " + ", ".join(p["name"] for p in run["placeInfo"]))
     return ", ".join(parts)
 
 

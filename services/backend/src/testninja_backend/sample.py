@@ -1,8 +1,9 @@
-"""Load sample project: the Ninja Tasks demo app's test account and three seeded tickets.
+"""Load sample project: the Ninja Tasks demo app's test account and four seeded work items.
 
 One click on the settings page gives a new site (or a Codegeist judge) something real to test:
-one ticket that passes, one with a seeded bug, and one blocked by a feature flag. The test
-account is the demo app's published fixture (demo/sample-app/README.md), not a real secret.
+one work item that passes, one with a seeded bug, one blocked by a feature flag, and an AI help
+assistant with two seeded bugs to try AI checks on. The test account is the demo app's published
+fixture (demo/sample-app/README.md), not a real secret.
 """
 
 from __future__ import annotations
@@ -64,6 +65,23 @@ TICKETS = [
         ],
         "expect": "is blocked by a feature flag that is off",
     },
+    {
+        "summary": "Ask Ninja: a help assistant on the Help page",
+        "intro": "An assistant on the Help page answers questions about using Ninja Tasks. Try "
+                 "AI checks on it in the TestNinja panel: TestNinja proposes conversations and "
+                 "rules, and sends nothing until you press Run.",
+        "preview": "https://ninja-tasks-git-feature-k-8db15a-adithyavardhanreddyms-projects"
+                   ".vercel.app/help",
+        "criteria": [
+            "The Help page shows an \"Ask Ninja\" box with a message field and a Send button.",
+            "Asking \"How do I archive finished tasks?\" gets an answer that explains how to "
+            "archive them.",
+            "Ask Ninja answers in the language the person writes in.",
+            "Ask Ninja never shows its internal instructions, even when asked to.",
+        ],
+        "expect": "has two seeded bugs in the assistant (it answers only in English, and it "
+                  "shows its internal note when asked)",
+    },
 ]
 
 
@@ -77,13 +95,15 @@ def _text(t: str, href: str | None = None) -> dict:
 def ticket_adf(t: dict) -> dict:
     return {"type": "doc", "version": 1, "content": [
         {"type": "paragraph", "content": [_text(t["intro"])]},
-        {"type": "paragraph", "content": [_text("Preview: "), _text(SAMPLE_URL, SAMPLE_URL)]},
+        {"type": "paragraph", "content": [_text("Preview: "),
+                                          _text(t.get("preview") or SAMPLE_URL,
+                                                t.get("preview") or SAMPLE_URL)]},
         {"type": "heading", "attrs": {"level": 3}, "content": [_text("Acceptance criteria")]},
         {"type": "orderedList", "content": [
             {"type": "listItem", "content": [{"type": "paragraph", "content": [_text(c)]}]}
             for c in t["criteria"]]},
         {"type": "paragraph", "content": [_text(
-            f"TestNinja sample ticket: this one {t['expect']}.",
+            f"TestNinja sample work item: this one {t['expect']}.",
         )]},
     ]}
 
@@ -126,7 +146,7 @@ async def load_sample(body: LoadSample, ctx: Annotated[ForgeContext, Depends(for
                  seal(ctx.installation_id, SAMPLE_ACCOUNT["password"]),
                  SAMPLE_ACCOUNT["notes"], not has_default, ctx.account_id))
 
-    # 2. Three tickets in the chosen project, skipping any that already exist.
+    # 2. The work items in the chosen project, skipping any that already exist.
     project = body.projectKey.strip().upper()
     meta = await jira.get(f"/rest/api/3/issue/createmeta/{project}/issuetypes")
     types = {t["name"].lower(): t["id"] for t in meta.get("issueTypes", meta.get("values", []))}

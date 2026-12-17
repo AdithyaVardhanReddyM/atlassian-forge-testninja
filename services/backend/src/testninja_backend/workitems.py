@@ -100,10 +100,13 @@ def gate(status: str, approval: str, blocking_pr: dict | None, failed: int) -> t
 async def compute(conn, installation_id: str, issue_key: str) -> dict:
     from .pullrequests import pr_state
     row = await (await conn.execute(
-        """select id, state, commit_sha, created_at from runs
+        """select id, state, commit_sha, created_at,
+                  count(*) over () as runs from runs
            where installation_id = %s and issue_key = %s and purpose = 'test'
+             and baseline_of is null
            order by created_at desc limit 1""", (installation_id, issue_key))).fetchone()
-    run = {"id": row[0], "state": row[1], "commit": row[2]} if row else None
+    run = {"id": row[0], "state": row[1], "commit": row[2], "at": row[3], "runs": row[4]} \
+        if row else None
     results = []
     if run:
         results = [{"status": s} for (s,) in await (await conn.execute(
@@ -119,7 +122,8 @@ async def compute(conn, installation_id: str, issue_key: str) -> dict:
                                                                      "passes": True}
         prs.append({"state": pr["state"], "number": pr["pr_number"],
                     "repo": pr.get("repo_full_name"), "status": st["status"],
-                    "passes": st["passes"]})
+                    "passes": st["passes"],
+                    "approvers": [a["account_id"] for a in st.get("approvers") or []]})
     c = counts(results)
     status = result_status(run, results)
     approval, blocking = approval_status(prs)
@@ -127,7 +131,14 @@ async def compute(conn, installation_id: str, issue_key: str) -> dict:
     return {"status": status, "approval": approval, "failed": c["failed"],
             "passed": c["passed"] + c["overridden"], "total": len(results),
             "gate": g, "gateReason": why,
-            "runId": str(run["id"]) if run else None, "commit": run["commit"] if run else None}
+            "runId": str(run["id"]) if run else None, "commit": run["commit"] if run else None,
+            # Searchable too (jira:entityProperty): testninjaLastRun >= -7d,
+            # testninjaRuns > 3, testninjaApprovedBy = currentUser().
+            "lastRun": run["at"].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if run and run.get("at") else None,
+            "runs": int(run["runs"]) if run else 0,
+            "approvedBy": list(dict.fromkeys(a for p in prs if p["state"] == "open"
+                                             for a in p["approvers"]))[:10]}
 
 
 # ---------------------------------------------------------------- writing it to Jira
@@ -145,13 +156,25 @@ async def sync(installation_id: str, issue_key: str, *, force: bool = False) -> 
             "select payload from work_item_status where installation_id = %s and issue_key = %s",
             (installation_id, issue_key))).fetchone()
     payload = {k: state[k] for k in ("status", "approval", "failed", "passed", "total", "gate",
-                                     "gateReason", "runId", "commit")}
+                                     "gateReason", "runId", "commit", "lastRun", "runs",
+                                     "approvedBy")}
     if prev and prev[0] == payload and not force:
         return state
     cloud_id, token, _ = await site_token(installation_id)
     if not cloud_id or not token:
         log.info("no Jira token for %s yet; %s not synced", installation_id, issue_key)
         return state
+    if prev or state["status"] != "Not tested":
+        # Slack, Teams or Google Chat, when a site turned them on (notify.py).
+        from .notify import on_change
+
+        async def chat():
+            try:
+                await on_change(installation_id, issue_key, prev[0] if prev else None, state)
+            except Exception:
+                log.exception("chat notification for %s failed", issue_key)
+        from .pullrequests import in_background
+        in_background(chat())
     written = {**payload, "updated": datetime.now(UTC).isoformat()}
     ok = await put_property(cloud_id, token, issue_key, written)
     await put_fields(installation_id, cloud_id, token, issue_key, state)

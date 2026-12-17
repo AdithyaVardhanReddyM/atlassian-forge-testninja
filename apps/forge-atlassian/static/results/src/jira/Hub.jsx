@@ -6,7 +6,7 @@
 //   App map      every screen of the app with its picture and the moves between screens, what
 //                the tests cover, what explorer agents found, designs and platforms (AppMap.jsx)
 //   Test suites  lasting tests proposed from documents and the app
-// One project or all. The view is in the address (…/map, or …/coverage from older links), so a
+// One project or all; on a project's own TestNinja tab, that project. The view is in the address (…/map, or …/coverage from older links), so a
 // link can open it.
 import React, { useEffect, useRef, useState } from 'react';
 import { view } from '@forge/bridge';
@@ -27,7 +27,7 @@ const TABS = ['overview', 'report', 'map', 'suites'];
 const ALIAS = { coverage: 'map' };
 const viewOf = (path) => { const first = (path || '').split('/').filter(Boolean)[0]; return ALIAS[first] || first; };
 
-export default function Hub() {
+export default function Hub({ fixedProject = null }) {
   const [tab, setTabState] = useState('overview');
   const [suiteOpen, setSuiteOpen] = useState(null);
   const history = useRef(null);
@@ -54,8 +54,9 @@ export default function Hub() {
     try { history.current?.push(`/${next}`); } catch { /* ignore */ }
   };
   const openSuite = (id) => { setSuiteOpen(id || null); setTab('suites'); };
-  const [project, setProject] = useState('');
-  const [applied, setApplied] = useState('');
+  // On a project's own TestNinja tab (jira:projectPage) the project is fixed.
+  const [project, setProject] = useState(fixedProject || '');
+  const [applied, setApplied] = useState(fixedProject || '');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [days, setDays] = useState('30');
@@ -77,7 +78,7 @@ export default function Hub() {
     try { setPublished(await publishQuality(applied || null, Number(days))); setError(null); } catch (e) { setError(e.message); } finally { setPublishing(false); }
   };
   const site = data?.site;
-  const projectFilter = (
+  const projectFilter = fixedProject ? null : (
     <form role="search" className="relative w-44" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
       <FolderKanban className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
       <Input value={project} onChange={(e) => setProject(e.target.value)} onBlur={() => setApplied(project.trim().toUpperCase())}
@@ -101,7 +102,7 @@ export default function Hub() {
           <header className="flex flex-wrap items-center gap-4">
             <NinjaMark size={40} />
             <div className="min-w-[220px] flex-1">
-              <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">TestNinja</h1>
+              <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">{fixedProject ? `TestNinja in ${fixedProject}` : 'TestNinja'}</h1>
               <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
             <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }]} />
@@ -154,7 +155,7 @@ export default function Hub() {
                   <Row key={i.key}>
                     <IssueLink site={site} issueKey={i.key} />
                     <span className="min-w-0 flex-1 truncate text-fg-2">{i.failed[0]?.criterion || i.couldNotVerify[0]?.criterion || i.summary}</span>
-                    <span className="shrink-0 text-xs font-semibold text-danger-text">{i.failed.length ? `${i.failed.length} failed` : `${i.couldNotVerify.length} unverified`}</span>
+                    <span className="shrink-0 text-xs font-semibold text-danger-text">{i.failed.length ? `${i.failed.length} failed` : `${i.couldNotVerify.length} not verified`}</span>
                   </Row>
                 ))}
               </Section>

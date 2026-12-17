@@ -17,6 +17,7 @@ import {
   MonitorSmartphone, Smartphone, Square, SlidersHorizontal, Tablet, Target, User, Users,
 } from 'lucide-react';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo, SafariLogo } from '@/components/brands';
+import { Flag, PlacePicker, PlaceTag, placeIn, slotOf, splitSlot } from '@/components/places';
 import { cancelRun, getIssueState, getRun, githubSignIn, listBuilds, reviewPullRequest, startRun } from './api.js';
 import {
   AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone, onDevice,
@@ -27,12 +28,14 @@ import ApiEvidence from './panel/ApiEvidence.jsx';
 import Visual from './panel/Visual.jsx';
 import Design from './panel/Design.jsx';
 import Platforms from './panel/Platforms.jsx';
+import Review from './panel/Review.jsx';
+import AiChecks from './panel/AiChecks.jsx';
 import Impact from './panel/Impact.jsx';
 import RunCoverage from './panel/RunCoverage.jsx';
 import LiveRun from './panel/LiveRun.jsx';
 import Logs from './panel/Logs.jsx';
 import CriterionActions, { CriterionNotes } from './panel/CriterionActions.jsx';
-import { RunMenu, ShareCard } from './panel/RunActions.jsx';
+import { AddToPageCard, RunMenu, ShareCard } from './panel/RunActions.jsx';
 import { useUserNames } from '@/lib/users';
 import RichText, { shortUrl } from './RichText.jsx';
 import { ago, clock, cn, duration, openLink, plural, secondsBetween } from '@/lib/utils';
@@ -67,9 +70,26 @@ const screenInfo = (v) => SCREENS.find((s) => s.value === v) || SCREENS[0];
 // A screen's heading in a run's step list: Chrome screens say Chrome, by size when there are several.
 const stepScreens = (run) => {
   const chrome = runScreens(run).filter(isChrome).length;
-  return (v) => (isChrome(v)
-    ? { label: chrome > 1 ? `Chrome ${screenInfo(v).label.toLowerCase()}` : 'Chrome', Icon: ChromeLogo }
-    : screenInfo(v));
+  return (key) => {
+    const { screen: v, place } = splitSlot(key);
+    const info = isChrome(v)
+      ? { label: chrome > 1 ? `Chrome ${screenInfo(v).label.toLowerCase()}` : 'Chrome', Icon: ChromeLogo }
+      : screenInfo(v);
+    const p = place && placeIn(run.placeInfo, place);
+    return p ? { ...info, label: `${info.label} from ${p.name}` } : info;
+  };
+};
+// A screen and place of a run ("desktop@de") as a column or recording title.
+const slotInfo = (run) => {
+  const oneScreen = runScreens(run).length === 1;
+  return (key) => {
+    const { screen, place } = splitSlot(key);
+    const info = screenInfo(screen);
+    const p = place && placeIn(run.placeInfo, place);
+    if (!p) return info;
+    const Icon = ({ className }) => <Flag country={p.country} className={className} />;
+    return { ...info, label: oneScreen ? p.name : `${info.label} · ${p.name}`, title: `${info.title}, from ${p.label || p.name}`, Icon };
+  };
 };
 const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
 // A run on several screens checks each criterion once per screen, so a result's position counts
@@ -81,7 +101,13 @@ function withNumbers(run) {
     if (!numbers.has(r.criterion)) numbers.set(r.criterion, numbers.size + 1);
   });
   const first = runScreens(run)[0];
-  return { ...run, results: run.results.map((r) => ({ ...r, number: numbers.get(r.criterion), screen: r.screen || first })) };
+  return {
+    ...run,
+    results: run.results.map((r) => {
+      const screen = r.screen || first;
+      return { ...r, number: numbers.get(r.criterion), screen, slot: slotOf({ screen, place: r.place }), where: r.place ? placeIn(run.placeInfo, r.place) : null };
+    }),
+  };
 }
 // Runs that nobody started from this panel, and who or what asked for them.
 const STARTED_BY = {
@@ -188,10 +214,11 @@ export default function App() {
       )}
       {shown
         ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length}
-            ticket={data.ticket} accounts={data.accounts || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests}
+            ticket={data.ticket} accounts={data.accounts || []} places={data.places || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests}
             presets={data.presets || []} codingAgent={data.codingAgent} site={(data.site || '').replace(/\/$/, '')} me={data.accountId}
             prOpen={(data.pullRequests || []).some((pr) => pr.state === 'open')} onChanged={() => load(issueKey)} />
-        : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} busy={busy} onRun={start} /></>}
+        : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} places={data.places || []} busy={busy} onRun={start} /></>}
+      {issueKey && <AiChecks issueKey={issueKey} previewUrl={shown?.previewUrl || data.ticket?.previewUrl} />}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
     </Shell>
   );
@@ -227,7 +254,7 @@ function SectionTitle({ title, children }) {
 
 // ------------------------------------------------------------------ ready
 
-function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens, initialBuilds, initialDevices }) {
+function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens, initialBuilds, initialDevices, places = [], initialPlaces }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
@@ -270,6 +297,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
     setPicked((cur) => ({ ...cur, [b.platform]: b.id }));
   };
   const [notes, setNotes] = useState('');
+  const [from, setFrom] = useState(initialPlaces || []);
+  const placed = screens.filter((v) => v !== 'safari' && !isPhone(v));
   const fallback = (accounts.find((a) => a.isDefault) || accounts[0])?.id || 'none';
   const [account, setAccount] = useState(initialAccount !== undefined ? (initialAccount || 'none') : fallback);
 
@@ -383,6 +412,11 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
           )}
         </Field>
         )}
+        {placed.length > 0 && places.length > 0 && (
+          <Field label="Test from" hint={from.length > 1 ? `Each web check from ${from.length} places` : 'Country the app sees, with its language and time zone'}>
+            <PlacePicker places={places} value={from} onChange={setFrom} />
+          </Field>
+        )}
         {accounts.length > 0 && (
           <Field label="Sign in as">
             <Select value={account} onValueChange={setAccount} options={accountOptions} />
@@ -402,6 +436,7 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
           onClick={() => onRun({
             mode: 'run', previewUrl: web.length ? preview.trim() : undefined, viewport: screens[0], screens, steering: notes.trim() || undefined,
             criteria: editing ? criteria : undefined, testAccountId: accounts.length ? account : undefined,
+            places: placed.length ? from : undefined,
             builds: phones.length ? Object.fromEntries(phones.map((p) => [p, picked[p]])) : undefined,
             devices: phones.length ? Object.fromEntries(phones.map((p) => [p, devices[p]]).filter(([, d]) => d)) : undefined,
           })}>
@@ -433,9 +468,10 @@ function ToggleRow({ label, value, onChange, options }) {
 
 // ------------------------------------------------------------------ run
 
-export function Run({ run: given, runNumber, runCount, ticket, accounts, isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged, readOnly = false }) {
+export function Run({ run: given, runNumber, runCount, ticket, accounts, places = [], isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged, readOnly = false }) {
   const run = useMemo(() => withNumbers(given), [given]);
   const [sharing, setSharing] = useState(false);
+  const [addingPage, setAddingPage] = useState(false);
   const active = ACTIVE.includes(run.state);
   const ev = run.evidence || {};
   const total = run.results.length;
@@ -449,9 +485,18 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
   const browserPlayers = useRef({});
   const phoneRecordings = (ev.deviceRecordings || []).filter((rec) => rec.url);
   const browserRecordings = (ev.browserRecordings || []).filter((rec) => rec.url);
+  // With places, each browser from each place has its own recording; the main one is Chrome's
+  // from the run's first place.
+  const mainPlace = (run.places || []).find((p) => run.results.some((r) => isChrome(r.screen) && r.place === p)) || null;
+  const engineOf = (screen) => (isChrome(screen) ? 'chrome' : screen);
+  const recKey = (rec) => (rec.place ? `${rec.screen}@${rec.place}` : rec.screen);
+  const isMain = (screen, place) => isChrome(screen) && (place || null) === mainPlace;
+  const playerFor = (screen, place) => (isMain(screen, place) ? player.current
+    : browserPlayers.current[recKey({ screen: engineOf(screen), place })]);
   const onVideo = (r) => r.startedAt != null && (onDevice(r.screen)
     ? phoneRecordings.some((rec) => rec.screen === r.screen)
-    : isChrome(r.screen) ? Boolean(ev.recordingUrl) : browserRecordings.some((rec) => rec.screen === r.screen));
+    : isMain(r.screen, r.place) ? Boolean(ev.recordingUrl)
+      : browserRecordings.some((rec) => recKey(rec) === recKey({ screen: engineOf(r.screen), place: r.place })));
   const rows = useRef({});
   const current = active ? run.results.find((r) => r.status === 'pending')?.position : null;
 
@@ -466,34 +511,35 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       phonePlayer.current.seek(r);              // shows both phones at this criterion
       return;
     }
-    if (!fromPlayer && r.startedAt != null) {
-      if (isChrome(r.screen)) player.current?.seek(r.startedAt);
-      else browserPlayers.current[r.screen]?.seek(r.startedAt);
-    }
+    if (!fromPlayer && r.startedAt != null) playerFor(r.screen, r.place)?.seek(r.startedAt);
     rows.current[r.position]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   // A moment in a log or the step list: the recording of that screen, at that time.
-  const seek = ({ at, screen }) => {
+  const seek = ({ at, screen: key }) => {
     if (at == null) return;
+    const { screen, place } = splitSlot(key || '');
     if (onDevice(screen) && phonePlayer.current) {
       const r = run.results.find((x) => x.screen === screen && x.startedAt != null && at >= x.startedAt - 1 && at <= x.judgedAt + 1);
       if (r) phonePlayer.current.seek(r);
       return;
     }
-    const target = isChrome(screen) ? player.current : browserPlayers.current[screen];
+    const target = playerFor(screen, place);
     target?.seek(Math.max(0, at - 0.5));
     target?.reveal?.();
   };
   const firstProblem = ordered.find(isProblem);
+  const slots = useMemo(() => [...new Set([...run.results].sort((a, b) => a.position - b.position).map((r) => r.slot))]
+    .sort((a, b) => runScreens(run).indexOf(splitSlot(a).screen) - runScreens(run).indexOf(splitSlot(b).screen)), [run]);
 
   return (
     <section className="flex flex-col gap-4">
       <RunHero run={run} runNumber={runNumber} runCount={runCount} isLatest={isLatest} busy={busy} current={current}
         done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
         onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null}
-        presets={presets} onShare={() => setSharing(true)} readOnly={readOnly} />
+        presets={presets} onShare={() => setSharing(true)} onAddToPage={() => setAddingPage(true)} site={site} readOnly={readOnly} />
       {active && <LiveRun run={run} screenOf={stepScreens(run)} />}
       {sharing && <ShareCard run={run} issueKey={run.issueKey} onClose={() => setSharing(false)} />}
+      {addingPage && <AddToPageCard run={run} issueKey={run.issueKey} onClose={() => setAddingPage(false)} />}
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
       {run.steering && run.trigger !== 'baseline' && (
@@ -505,6 +551,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       {setup && isLatest && !active && (
         <Ready inline ticket={{ ...ticket, previewUrl: run.previewUrl }} accounts={accounts} initialAccount={run.testAccountId}
           initialScreens={runScreens(run)} initialDevices={run.devices || undefined}
+          places={places} initialPlaces={run.places || []}
           initialBuilds={run.builds ? Object.fromEntries(Object.entries(run.builds).map(([k, b]) => [k, b.id])) : undefined}
           busy={busy} onClose={() => setSetup(false)} onRun={(p) => { setSetup(false); onRun(p); }} />
       )}
@@ -515,16 +562,25 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
         <DevicePlayer ref={phonePlayer} recordings={phoneRecordings} results={run.results} devices={run.devices}
           playing={playing} onPlaying={setPlaying} onPick={jump} />
       )}
-      {ev.recordingUrl && <Recording ref={player} ev={ev} title={browserRecordings.length ? 'Chrome' : null} icon={ChromeLogo} results={run.results.filter((r) => isChrome(r.screen))} playing={playing} onPlaying={setPlaying} onPick={jump} />}
+      {(ev.places || []).filter((p) => p.problem).map((p) => (
+        <Message key={p.id} tone="warning" title={`${placeIn(run.placeInfo, p.id)?.name || p.label || p.id}: ${p.ok ? 'seen elsewhere' : 'not reached'}`}>{p.problem}</Message>
+      ))}
+      {ev.recordingUrl && <Recording ref={player} ev={ev} icon={ChromeLogo}
+        title={mainPlace ? `Chrome from ${placeIn(run.placeInfo, mainPlace)?.name}` : browserRecordings.length ? 'Chrome' : null}
+        results={run.results.filter((r) => isMain(r.screen, r.place))} playing={playing} onPlaying={setPlaying} onPick={jump} />}
       {browserRecordings.map((rec) => (
-        <Recording key={rec.screen} ref={(el) => { browserPlayers.current[rec.screen] = el; }} title={rec.device || screenInfo(rec.screen).label} icon={screenInfo(rec.screen).Icon}
-          ev={{ recordingUrl: rec.url, recordingSeconds: rec.seconds }} results={run.results.filter((r) => r.screen === rec.screen)}
+        <Recording key={recKey(rec)} ref={(el) => { browserPlayers.current[recKey(rec)] = el; }} title={rec.device || screenInfo(rec.screen).label}
+          icon={rec.screen === 'chrome' ? ChromeLogo : screenInfo(rec.screen).Icon}
+          ev={{ recordingUrl: rec.url, recordingSeconds: rec.seconds }}
+          results={run.results.filter((r) => engineOf(r.screen) === rec.screen && (r.place || null) === (rec.place || null))}
           playing={playing} onPlaying={setPlaying} onPick={jump} />
       ))}
-      {runScreens(run).length > 1 && run.results.length > 0 && (
+      {slots.length > 1 && run.results.length > 0 && (
         <>
-          <SectionTitle title="By screen and device">{runScreens(run).length} places, each criterion on every one</SectionTitle>
-          <ResultsMatrix results={run.results} screens={runScreens(run)} screenInfo={screenInfo} onPick={jump} />
+          <SectionTitle title={run.places?.length ? (runScreens(run).length > 1 ? 'By place and screen' : 'By place') : 'By screen and device'}>
+            {run.places?.length && runScreens(run).length === 1 ? `Each criterion from ${run.places.length} places` : `${slots.length} places, each criterion on every one`}
+          </SectionTitle>
+          <ResultsMatrix results={run.results} screens={slots} screenInfo={slotInfo(run)} onPick={jump} />
         </>
       )}
 
@@ -557,6 +613,8 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
           <Accessibility data={run.pageChecks} readOnly={readOnly} />
         </div>
       )}
+      {!active && run.reviews && <Review data={run.reviews} category="ui" placeInfo={run.placeInfo} issueKey={run.issueKey} readOnly={readOnly} onChange={onChanged} />}
+      {!active && run.reviews && <Review data={run.reviews} category="l10n" placeInfo={run.placeInfo} issueKey={run.issueKey} readOnly={readOnly} onChange={onChanged} />}
       {!active && run.designChecks?.length > 0 && <Design checks={run.designChecks} me={me} readOnly={readOnly} onChange={onChanged} />}
       {!active && run.platformChecks?.length > 0 && <Platforms checks={run.platformChecks} readOnly={readOnly} />}
       {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} screenOf={stepScreens(run)} />}
@@ -585,7 +643,7 @@ function PageCheckNote({ summary }) {
   );
 }
 
-function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare, readOnly }) {
+function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare, onAddToPage, site, readOnly }) {
   const active = ACTIVE.includes(run.state);
   const verdict = verdictOf(run);
   const problems = run.counts.failed + run.counts.could_not_verify;
@@ -674,6 +732,18 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
                 <GitCommitHorizontal className="size-3.5 text-muted" aria-hidden="true" />{run.commit.slice(0, 7)}
               </span>
             )}
+            {(run.placeInfo || []).map((p) => {
+              const seen = (run.evidence?.places || []).find((x) => x.id === p.id);
+              const tip = seen?.seen?.country ? `Websites saw this browser in ${seen.seen.country}${seen.seen.colo ? ` (Cloudflare ${seen.seen.colo})` : ''}, time zone ${p.timezone || 'unchanged'}, language ${p.locale || 'unchanged'}`
+                : seen?.problem || `Tested from ${p.label || p.name}`;
+              return (
+                <Tooltip key={p.id} content={tip}>
+                  <span className={cn('inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[13px]', seen?.problem ? 'border-warning text-warning-text' : 'border-line text-fg')}>
+                    <Flag country={p.country} />{p.name}
+                  </span>
+                </Tooltip>
+              );
+            })}
             {run.preset?.name && (
               <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-fg-2">
                 <Palette className="size-3.5 text-muted" aria-hidden="true" />{run.preset.name}
@@ -687,12 +757,12 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
             <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
           </div>
           {!isLatest && !active && !readOnly && (
-            <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} />
+            <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} />
           )}
           {readOnly && active && onCancel && <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>}
           {isLatest && !readOnly && (
             <div className="flex items-center gap-2">
-              {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} />}
+              {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} />}
               {active ? (
                 <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>
               ) : (
@@ -800,6 +870,15 @@ function PullRequestCard({ pr, me, onReviewed }) {
         </div>
       )}
 
+      {pr.state === 'open' && !pr.approval && pr.staleApproval && (
+        <div className="flex items-start gap-2.5 border-t border-line px-[18px] py-3 text-[13px] leading-5 text-fg-2">
+          <HistoryIcon className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+          <span>
+            <strong className="font-semibold text-fg">Earlier approval no longer counts.</strong>{' '}
+            Commit <span className="font-mono text-xs">{pr.staleApproval.commit.slice(0, 7)}</span> was approved{pr.staleApproval.accountId === me ? ' by you' : ''} {ago(pr.staleApproval.at)}; new commits were pushed since, so the current one needs its own approval.
+          </span>
+        </div>
+      )}
       {!mode && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-[18px] py-3">
           <span className="text-[13px] leading-5 text-fg-2">{blockedAsAuthor && canReview ? 'You opened this pull request, so someone else needs to review it.' : gate.text}</span>
@@ -1006,7 +1085,8 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
         {/* Tags sit under the text on a narrow panel, so the criterion keeps its width. */}
         <span className="col-start-2 flex flex-wrap items-center gap-1.5 empty:hidden @md:col-start-3 @md:row-start-1 @md:flex-nowrap @md:pt-0.5">
           {showScreen && r.screen && <ScreenTag screen={r.screen} />}
-          {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this PR</Badge>}
+          {r.where && <PlaceTag place={r.where} />}
+          {r.status === 'failed' && (r.mainStatus === 'passed' || r.mainStatus === 'absent') && <Badge tone="warning" size="sm">New in this pull request</Badge>}
           {r.status === 'failed' && r.mainStatus === 'failed' && <Badge tone="outline" size="sm">Also on {branch || 'target'}</Badge>}
           {r.status === 'overridden' && <Badge tone="discovery" size="sm">Accepted</Badge>}
           {r.standing && <Badge tone="outline" size="sm" title="Checked on every run in this project"><Pin aria-hidden="true" />Standing check</Badge>}

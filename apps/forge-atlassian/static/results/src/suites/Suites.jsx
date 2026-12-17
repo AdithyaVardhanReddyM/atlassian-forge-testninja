@@ -8,7 +8,7 @@
 // reach them (the blast radius picks them).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, BookOpen, Check, ChevronRight, FileCode2, FileText, Globe, Layers, Link2, Pencil, Play, Plus, RotateCw, Search, Smartphone, Trash2, X,
+  ArrowLeft, BookOpen, Check, ChevronRight, CornerDownRight, FileCode2, FileText, Globe, Layers, Link2, Pencil, Play, Plus, RotateCw, Search, Smartphone, Trash2, X,
 } from 'lucide-react';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, SafariLogo } from '@/components/brands';
 import {
@@ -397,11 +397,11 @@ function SuiteDetail({ id, site, onBack }) {
 
       {proposed.length > 0 && (
         <TestGroups title="Proposed tests" sub={`${plural(proposed.length, 'test')} waiting for review. Keep what is right, edit what is close, drop the rest.`}
-          tests={proposed} suiteId={id} onChanged={setData} review
+          tests={proposed} all={kept} suiteId={id} onChanged={setData} review
           action={<Button size="sm" variant="primary" onClick={() => act(async () => setData(await reviewSuiteTests(id, proposed.map((t) => t.id), 'active')))}><Check aria-hidden="true" />Keep all</Button>} />
       )}
-      <TestGroups title="Kept tests" sub={kept.length ? 'Run on every suite run. The mark is the latest result.' : 'None yet.'} tests={kept} suiteId={id} onChanged={setData}
-        action={<AddTest suiteId={id} onChanged={setData} />} />
+      <TestGroups title="Kept tests" sub={kept.length ? 'Run on every suite run. The mark is the latest result.' : 'None yet.'} tests={kept} all={kept} suiteId={id} onChanged={setData}
+        action={<AddTest suiteId={id} all={kept} onChanged={setData} />} />
 
       {(mismatches.length > 0 || unreachable.length > 0) && (
         <Card className="flex flex-col gap-2 p-5">
@@ -494,7 +494,7 @@ function Chip({ on, onClick, icon, children }) {
   );
 }
 
-function TestGroups({ title, sub, tests, suiteId, onChanged, review, action }) {
+function TestGroups({ title, sub, tests, all = [], suiteId, onChanged, review, action }) {
   const groups = useMemo(() => {
     const by = new Map();
     for (const t of tests) { if (!by.has(t.group)) by.set(t.group, []); by.get(t.group).push(t); }
@@ -513,7 +513,7 @@ function TestGroups({ title, sub, tests, suiteId, onChanged, review, action }) {
             <span className="text-xs text-muted">{plural(list.length, 'test')}</span>
           </div>
           <ul className="m-0 list-none divide-y divide-line p-0">
-            {list.map((t) => <TestRow key={t.id} t={t} suiteId={suiteId} onChanged={onChanged} review={review} />)}
+            {list.map((t) => <TestRow key={t.id} t={t} all={all} suiteId={suiteId} onChanged={onChanged} review={review} />)}
           </ul>
         </Card>
       ))}
@@ -521,7 +521,7 @@ function TestGroups({ title, sub, tests, suiteId, onChanged, review, action }) {
   );
 }
 
-function TestRow({ t, suiteId, onChanged, review }) {
+function TestRow({ t, all = [], suiteId, onChanged, review }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -529,8 +529,9 @@ function TestRow({ t, suiteId, onChanged, review }) {
     setBusy(true);
     try { onChanged(await reviewSuiteTests(suiteId, [t.id], decision)); } finally { setBusy(false); }
   };
-  if (editing) return <li className="p-4"><TestForm suiteId={suiteId} test={t} onDone={(d) => { setEditing(false); if (d) onChanged(d); }} /></li>;
+  if (editing) return <li className="p-4"><TestForm suiteId={suiteId} test={t} all={all} onDone={(d) => { setEditing(false); if (d) onChanged(d); }} /></li>;
   const last = t.lastStatus ? STATUS[t.lastStatus] : null;
+  const after = t.afterTestId ? all.find((x) => x.id === t.afterTestId) : null;
   return (
     <li className="px-4 py-3">
       <div className="flex items-start gap-3">
@@ -538,6 +539,7 @@ function TestRow({ t, suiteId, onChanged, review }) {
         <button type="button" onClick={() => setOpen(!open)} className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left">
           <span className="block text-[14px] font-semibold leading-5 text-fg">{t.title}</span>
           <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
+            {after && <span className="inline-flex items-center gap-1 font-semibold text-fg-2"><CornerDownRight className="size-3" aria-hidden="true" />After “{after.title}”</span>}
             {t.kind === 'api' && <span className="font-semibold text-fg-2">API</span>}
             {t.priority === 'high' && <span className="font-semibold text-fg-2">Core flow</span>}
             <span>{plural(t.steps.length, 'step')}</span>
@@ -570,21 +572,24 @@ function TestRow({ t, suiteId, onChanged, review }) {
   );
 }
 
-function AddTest({ suiteId, onChanged }) {
+function AddTest({ suiteId, all = [], onChanged }) {
   const [open, setOpen] = useState(false);
   if (!open) return <Button size="sm" onClick={() => setOpen(true)}><Plus aria-hidden="true" />Add a test</Button>;
-  return <div className="w-full"><TestForm suiteId={suiteId} onDone={(d) => { setOpen(false); if (d) onChanged(d); }} /></div>;
+  return <div className="w-full"><TestForm suiteId={suiteId} all={all} onDone={(d) => { setOpen(false); if (d) onChanged(d); }} /></div>;
 }
 
-function TestForm({ suiteId, test, onDone }) {
-  const [t, setT] = useState({ group: test?.group || '', title: test?.title || '', kind: test?.kind || 'web', steps: (test?.steps || []).join('\n'), expected: test?.expected || '' });
+function TestForm({ suiteId, test, all = [], onDone }) {
+  const [t, setT] = useState({ group: test?.group || '', title: test?.title || '', kind: test?.kind || 'web', steps: (test?.steps || []).join('\n'), expected: test?.expected || '', after: test?.afterTestId || 'none' });
+  // A test can start where another kept test ends (sign in, then check out, then return).
+  const firsts = all.filter((x) => x.id !== test?.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const save = async () => {
     setBusy(true);
     try {
       onDone(await saveSuiteTest({ suiteId, id: test?.id, group: t.group.trim() || 'General', title: t.title.trim(), kind: t.kind,
-        steps: t.steps.split('\n').map((x) => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), expected: t.expected.trim(), status: 'active' }));
+        steps: t.steps.split('\n').map((x) => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), expected: t.expected.trim(), status: 'active',
+        afterTestId: t.after === 'none' ? null : t.after }));
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   return (
@@ -599,6 +604,12 @@ function TestForm({ suiteId, test, onDone }) {
         <Field label="Steps, one per line"><Textarea rows={4} value={t.steps} onChange={(e) => setT({ ...t, steps: e.target.value })} placeholder={t.kind === 'api' ? 'POST https://api.example.com/v1/cart with {"code": "AUTUMN10"}' : 'Open the cart\nEnter AUTUMN10\nPress Apply'} /></Field>
         <Field label="Passes when"><Textarea rows={4} value={t.expected} onChange={(e) => setT({ ...t, expected: e.target.value })} placeholder={t.kind === 'api' ? 'Status 200 and body.total is 351' : 'The total drops by 10%'} /></Field>
       </div>
+      {firsts.length > 0 && (
+        <Field label="Starts after" optional hint={t.after === 'none' ? 'Starts from the app’s first page, on its own.' : 'Runs right after that test, in the same browser, from where it ended. Not tested when that test fails.'}>
+          <Select value={t.after} onValueChange={(v) => setT({ ...t, after: v })} aria-label="Starts after"
+            options={[{ value: 'none', label: 'Nothing: starts on its own' }, ...firsts.map((x) => ({ value: x.id, label: x.title, hint: x.group }))]} />
+        </Field>
+      )}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="subtle" onClick={() => onDone(null)}>Cancel</Button>
         <Button size="sm" variant="primary" loading={busy} disabled={!t.title.trim() || !t.steps.trim() || !t.expected.trim()} onClick={save}>{test ? 'Save and keep' : 'Add test'}</Button>

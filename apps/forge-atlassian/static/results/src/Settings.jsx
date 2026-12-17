@@ -3,12 +3,13 @@
 // Header: the app, a "Check my setup" shortcut and the last 14 days on this site.
 // Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Mobile apps
 //         (phones, the build step, builds), Page checks (visual changes, accessibility), Rules
-//         (approvals, standing checks), Presets, Agent, Confluence, Sample project.
+//         (approvals, standing checks), Presets, Agent, Confluence, Notifications (Slack, Teams,
+//         Google Chat), Sample project. Also Places, AI checks and Design.
 // Each tab loads its own data, so a slow call on one tab never holds up another.
 import React, { useEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-  BookOpen, Bot, FlaskConical, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
+  Bell, BookOpen, Bot, Earth, FlaskConical, MessagesSquare, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
 } from 'lucide-react';
 import { getGitHub, listAccounts, listWorkspaces } from './api.js';
 import { cn } from '@/lib/utils';
@@ -27,6 +28,9 @@ import Confluence from './settings/Confluence.jsx';
 import Mobile from './settings/Mobile.jsx';
 import Checks from './settings/Checks.jsx';
 import DesignSettings from './settings/Design.jsx';
+import Places from './settings/Places.jsx';
+import AiLimits from './settings/AiLimits.jsx';
+import Notifications from './settings/Notifications.jsx';
 
 export default function Settings() {
   const [tab, setTab] = useState('accounts');
@@ -54,12 +58,15 @@ export default function Settings() {
     { value: 'previews', label: 'Previews', Icon: Globe,
       extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
     { value: 'mobile', label: 'Mobile', Icon: Smartphone },
+    { value: 'places', label: 'Places', Icon: Earth },
     { value: 'checks', label: 'Page checks', Icon: ScanEye },
+    { value: 'ai', label: 'AI checks', Icon: MessagesSquare },
     { value: 'design', label: 'Design', Icon: PenTool },
     { value: 'rules', label: 'Rules', Icon: Scale },
     { value: 'presets', label: 'Presets', Icon: Palette },
     { value: 'agent', label: 'Agent', Icon: Bot },
     { value: 'confluence', label: 'Confluence', Icon: BookOpen },
+    { value: 'notifications', label: 'Notifications', Icon: Bell },
     { value: 'sample', label: 'Sample', Icon: FlaskConical },
   ];
   // When the sections don't all fit, the row fades at its edge, so the cut is plainly "more".
@@ -111,12 +118,15 @@ export default function Settings() {
               <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
             </Tabs.Content>
             <Tabs.Content value="mobile" className="outline-none"><Mobile onOpenPreviews={() => setTab('previews')} /></Tabs.Content>
+            <Tabs.Content value="places" className="outline-none"><Places /></Tabs.Content>
             <Tabs.Content value="checks" className="outline-none"><Checks /></Tabs.Content>
+            <Tabs.Content value="ai" className="outline-none"><AiLimits /></Tabs.Content>
             <Tabs.Content value="design" className="outline-none"><DesignSettings /></Tabs.Content>
             <Tabs.Content value="rules" className="outline-none"><Rules /></Tabs.Content>
             <Tabs.Content value="presets" className="outline-none"><Presets /></Tabs.Content>
             <Tabs.Content value="agent" className="outline-none"><Agent /></Tabs.Content>
             <Tabs.Content value="confluence" className="outline-none"><Confluence /></Tabs.Content>
+            <Tabs.Content value="notifications" className="outline-none"><Notifications /></Tabs.Content>
             <Tabs.Content value="sample" className="outline-none"><Sample onLoaded={setAccounts} /></Tabs.Content>
           </div>
         </main>

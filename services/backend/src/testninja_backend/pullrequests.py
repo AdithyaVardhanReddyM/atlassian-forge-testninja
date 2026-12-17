@@ -162,20 +162,25 @@ def parse_command(text: str) -> dict | None:
     if word in RERUN_WORDS:
         rest = after.strip()
     low = rest.lower()
+    from .places import from_text as places_in, strip_words as strip_places
     from .screens import from_text
     screens = from_text(low) or ["desktop"]
-    # "on a phone" alone only sets the screen size; it is not an instruction for the tester.
-    if not SCREEN_ONLY.sub("", re.sub(r"\b(and|desktop|laptop)\b", "", low)).strip(" ,.;:!-"):
+    places = places_in(low)
+    # "on a phone" or "from Germany" alone only set the screen or the place; they are not an
+    # instruction for the tester.
+    if not SCREEN_ONLY.sub("", re.sub(r"\b(and|desktop|laptop)\b", "", strip_places(low))
+                           ).strip(" ,.;:!-"):
         rest = ""
     return {"action": "rerun", "steering": rest[:2000] or None, "viewport": screens[0],
-            "screens": screens}
+            "screens": screens, "places": places}
 
 
 HELP = ("**TestNinja commands**\n\n"
         "Comment `/testninja re-run` to test the current commit again. Anything after it is "
         "passed to the tester as instructions, for example "
         "`/testninja re-run check the search box with a very long title`. Mention a phone or a "
-        "tablet to test on that screen size, as in `/testninja re-run on a phone`.")
+        "tablet to test on that screen size, as in `/testninja re-run on a phone`. Name a "
+        "country to test from there, as in `/testninja re-run from Germany and Japan`.")
 
 
 def merge_status(pr: dict, run: dict | None, approval: dict | None,
@@ -739,7 +744,8 @@ async def find_preview_for(conn, pr: dict, host, description: str | None) -> str
 
 async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | None = None,
                         steering: str | None = None, viewport: str = "desktop",
-                        screens: list[str] | None = None) -> tuple[str | None, str | None]:
+                        screens: list[str] | None = None,
+                        places: list[str] | None = None) -> tuple[str | None, str | None]:
     """Read the work item and start a run on the PR's head commit and preview.
     Returns (run id, None), or (None, why it could not start)."""
     from .runs import insert_and_launch, read_ticket_with
@@ -786,6 +792,14 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
            order by is_default desc, created_at limit 1""",
         (pr["jira_installation"],))).fetchone()
     criteria, picked, impact = await with_impact(conn, pr, ticket, web=bool(web))
+    # Places: those the comment named, else the site's default places for automatic runs.
+    if places is None:
+        row = await (await conn.execute(
+            "select agent_places from installations where installation_id = %s",
+            (pr["jira_installation"],))).fetchone()
+        places = list(row[0]) if row and row[0] else None
+    from .places import normalise as known_places
+    places = await known_places(conn, pr["jira_installation"], places) if web else []
     run_id = await insert_and_launch(
         conn, installation_id=pr["jira_installation"], issue_key=pr["issue_key"],
         ticket=ticket, preview=pr["preview_url"] if web else None,
@@ -796,7 +810,7 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         preview_trusted=pr.get("preview_trusted", True) is not False,
         pr={"id": str(pr["id"]), "host": pr["host"], "repo": pr["repo_full_name"],
             "number": pr["pr_number"], "commit": pr["head_commit"]},
-        impact_id=impact)
+        impact_id=impact, places=places)
     await link_suite_tests(conn, run_id, picked)
     return run_id, None
 
@@ -908,7 +922,8 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
     run_id, problem = await launch_for_pr(conn, pr, trigger="comment", triggered_by=actor,
                                           steering=cmd.get("steering"),
                                           viewport=cmd.get("viewport", "desktop"),
-                                          screens=cmd.get("screens"))
+                                          screens=cmd.get("screens"),
+                                          places=cmd.get("places") or None)
     if not run_id:
         return f"TestNinja could not start a run: {problem}."
     from .screens import describe
@@ -930,7 +945,7 @@ async def pr_state(conn, pr: dict) -> dict:
     from .runs import main_check
     cur = await conn.execute(
         """select id, state, summary, commit_sha, created_at, trigger, steering, viewport,
-                  baseline_note, screens from runs
+                  baseline_note, screens, places from runs
            where pull_request_id = %s and purpose = 'test' order by created_at desc""",
         (pr["id"],))
     runs = [dict(zip([c.name for c in cur.description], r)) for r in await cur.fetchall()]
@@ -939,17 +954,28 @@ async def pr_state(conn, pr: dict) -> dict:
     baseline = None
     if current:
         results = [dict(zip(("position", "criterion", "status", "main_status", "blocker",
-                             "screen", "test_id"), r))
+                             "screen", "test_id", "place"), r))
                    for r in await (await conn.execute(
-            """select position, criterion, status, main_status, blocker, screen, test_id
+            """select position, criterion, status, main_status, blocker, screen, test_id, place
                from criterion_results where run_id = %s order by position""",
             (current["id"],))).fetchall()]
         baseline = await main_check(conn, current)
     approval, approvers, required = await commit_decision(conn, pr)
     status, passes = merge_status(pr, current, approval, approvers, required)
+    # An approval of an earlier commit no longer counts once new commits arrive; say so
+    # rather than show a plain "Awaiting approval".
+    stale = None
+    if not approval and not approvers:
+        row = await (await conn.execute(
+            """select account_id, created_at, commit_sha from approvals
+               where pull_request_id = %s and commit_sha <> %s and decision = 'approved'
+               order by created_at desc limit 1""",
+            (pr["id"], pr["head_commit"] or ""))).fetchone()
+        if row:
+            stale = {"accountId": row[0], "at": row[1].isoformat(), "commit": row[2]}
     return {"current": current, "results": results, "approval": approval, "status": status,
             "passes": passes, "baseline": baseline, "approvers": approvers,
-            "approvalsRequired": required,
+            "approvalsRequired": required, "staleApproval": stale,
             "earlier": [r for r in runs if r is not current][:5]}
 
 
@@ -1246,6 +1272,7 @@ async def prs_for_issue(conn, installation_id: str, issue_key: str) -> list[dict
             "approvers": [{"accountId": a["account_id"], "reason": a["reason"],
                            "at": a["created_at"].isoformat()} for a in st["approvers"]],
             "approvalsRequired": st["approvalsRequired"],
+            "staleApproval": st["staleApproval"],
             "url": pr_url(pr),
         })
     return out
@@ -1261,15 +1288,18 @@ def pr_url(pr: dict) -> str | None:
     return f"https://bitbucket.org/{pr['repo_full_name']}/pull-requests/{pr['pr_number']}"
 
 
-async def check_not_author(conn, pr: dict, ctx: ForgeContext) -> None:
+async def check_not_author(conn, pr: dict, ctx: ForgeContext,
+                           installation_id: str | None = None) -> None:
     """The author of a pull request may not approve it, unless the site allows it. Bitbucket
     authors are Atlassian accounts; a GitHub author is matched through the approver's linked
-    GitHub account, which they link once by signing in with GitHub."""
-    if await self_approval_allowed(conn, ctx.installation_id):
+    GitHub account, which they link once by signing in with GitHub. installation_id: the Jira
+    site's, when the decision comes from another product (the Bitbucket pull request card)."""
+    inst = installation_id or ctx.installation_id
+    if await self_approval_allowed(conn, inst):
         return
     if pr["host"] == "github":
         from .github import github_user_id
-        mine = await github_user_id(conn, ctx.installation_id, ctx.account_id)
+        mine = await github_user_id(conn, inst, ctx.account_id)
         if not mine:
             raise HTTPException(403, {
                 "error": "Sign in with GitHub once before approving GitHub pull requests, so "
@@ -1300,12 +1330,13 @@ async def in_group(installation_id: str, account_id: str | None, group_id: str) 
     return any(g.get("groupId") == group_id for g in groups or [])
 
 
-async def check_approver_group(conn, ctx: ForgeContext) -> None:
+async def check_approver_group(conn, ctx: ForgeContext,
+                               installation_id: str | None = None) -> None:
     """Only members of the approver group (when the site set one) may approve or request
     changes."""
-    rules = await approval_rules(conn, ctx.installation_id)
-    if rules["groupId"] and not await in_group(ctx.installation_id, ctx.account_id,
-                                               rules["groupId"]):
+    inst = installation_id or ctx.installation_id
+    rules = await approval_rules(conn, inst)
+    if rules["groupId"] and not await in_group(inst, ctx.account_id, rules["groupId"]):
         raise HTTPException(403, {"error": f"Only members of {rules['groupName'] or 'the '
                                            'approver group'} can review TestNinja results. "
                                            "A Jira admin sets this in TestNinja settings."})
@@ -1324,11 +1355,22 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
         pr = await load_pr(conn, body.pullRequestId)
         if not pr or pr["jira_installation"] != ctx.installation_id:
             raise HTTPException(404, {"error": "Pull request not found"})
+        await decide(conn, pr, ctx, body.decision, body.reason)
+        return {"pullRequests": await prs_for_issue(conn, ctx.installation_id, pr["issue_key"])}
+
+
+async def decide(conn, pr: dict, ctx: ForgeContext, decision: str, reason: str | None) -> None:
+    """Record an approval or a change request for the pull request's current commit, by the
+    person calling, after the site's rules: not the author, the approver group, a reason when
+    something did not pass. Used from the work item and from the Bitbucket pull request card;
+    the rules are always the linked Jira site's."""
+    inst = pr["jira_installation"]
+    if True:
         if pr["state"] != "open":
             raise HTTPException(409, {"error": f"This pull request is already {pr['state']}."})
-        if body.decision == "approved":
-            await check_not_author(conn, pr, ctx)
-        await check_approver_group(conn, ctx)
+        if decision == "approved":
+            await check_not_author(conn, pr, ctx, inst)
+        await check_approver_group(conn, ctx, inst)
         st = await pr_state(conn, pr)
         run = st["current"]
         if not run or run["state"] in ("queued", "running"):
@@ -1337,14 +1379,14 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
         # Failures that also happen on the target branch were not caused by this pull
         # request, so approving over them needs no reason.
         c = counts(st["results"])
-        if (body.decision == "approved" and (new_failures(st["results"]) or c["could_not_verify"])
-                and not (body.reason or "").strip()):
+        if (decision == "approved" and (new_failures(st["results"]) or c["could_not_verify"])
+                and not (reason or "").strip()):
             raise HTTPException(400, {"error": "Some criteria did not pass. Say why you are "
                                                "approving anyway."})
-        if body.decision == "changes_requested" and not (body.reason or "").strip():
+        if decision == "changes_requested" and not (reason or "").strip():
             raise HTTPException(400, {"error": "Say what needs to change."})
         # With the "new serious accessibility issues need a reason" rule (settings).
-        if body.decision == "approved" and not (body.reason or "").strip():
+        if decision == "approved" and not (reason or "").strip():
             from .design import gate_reason as design_gate
             from .pagechecks import gate_reason
             why = await gate_reason(conn, str(run["id"])) or await design_gate(conn, str(run["id"]))
@@ -1355,11 +1397,10 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
             """insert into approvals (pull_request_id, commit_sha, run_id, decision, reason,
                                       account_id)
                values (%s, %s, %s, %s, %s, %s)""",
-            (pr["id"], pr["head_commit"], run["id"], body.decision,
-             (body.reason or "").strip() or None, ctx.account_id))
+            (pr["id"], pr["head_commit"], run["id"], decision,
+             (reason or "").strip() or None, ctx.account_id))
         pr["blocked_reason"] = None
         await update_comment(conn, pr)
-        return {"pullRequests": await prs_for_issue(conn, ctx.installation_id, pr["issue_key"])}
 
 
 @router.post("/forge/settings/bitbucket/list")

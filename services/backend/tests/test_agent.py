@@ -284,7 +284,8 @@ def test_coding_agent_tests_reads_failures_and_retests(env):
                     headers={"Authorization": f"Bearer {key}"}).status_code == 202
     names = [t["name"] for t in mcp(env, key, "tools/list").json()["result"]["tools"]]
     assert names == ["list_criteria", "run_tests", "get_results", "get_failures", "list_suites",
-                     "run_suite", "get_suite_results", "get_coverage"]
+                     "run_suite", "get_suite_results", "get_coverage", "explore_app",
+                     "get_app_problems"]
 
     issue = f"AG-{uuid.uuid4().hex[:5]}"
     listed = mcp(env, key, "tools/call", {"name": "list_criteria",

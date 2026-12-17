@@ -35,6 +35,7 @@ class Ask:
     intent: str = "run"                     # run, status or help
     numbers: list[int] = field(default_factory=list)
     screens: list[str] = field(default_factory=list)
+    places: list[str] = field(default_factory=list)
     failed_only: bool = False
     steering: str | None = None
 
@@ -57,13 +58,15 @@ def parse_ask(text: str | None) -> Ask:
     raw = _MENTION.sub(" ", text or "").strip()
     if _HELP.match(raw):
         return Ask(intent="help")
-    ask = Ask(numbers=numbers_in(raw), screens=screen_sizes.from_text(raw))
+    from .places import from_text as places_in, strip_words as strip_places
+    ask = Ask(numbers=numbers_in(raw), screens=screen_sizes.from_text(raw),
+              places=places_in(raw))
     ask.failed_only = bool(_FAILED.search(raw)) and bool(_RUN.search(raw))
     if _STATUS.search(raw) and not _RUN.search(_STATUS.sub(" ", raw)):
         ask.intent = "status"
         return ask
     rest = _NUMBERS.sub(" ", raw)
-    rest = screen_sizes.strip_words(rest.lower())
+    rest = screen_sizes.strip_words(strip_places(rest.lower()))
     rest = _FAILED.sub(" ", rest)
     left = [w for w in re.findall(r"[\w'’-]+", _FILLER.sub(" ", rest)) if not w.isdigit()]
     if len(left) >= 3:

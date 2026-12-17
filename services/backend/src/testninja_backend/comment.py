@@ -171,7 +171,20 @@ async def context(conn, pr: dict, st: dict) -> dict:
                              "areas": g.get("areas") or [], "picked": g.get("pickedSuite") or 0,
                              "files": g.get("files") or 0}
         ctx["screens"] = run.get("screens") or [run.get("viewport") or "desktop"]
-        from . import analysis, coverage, pagechecks
+        from . import analysis, coverage, pagechecks, reviews
+        if run.get("places"):
+            from .places import labels
+            ctx["places"] = await labels(conn, pr["jira_installation"], run["places"])
+        try:
+            from .aichecks import comment_line as ai_line
+            ctx["ai"] = await ai_line(conn, str(pr["id"]), pr.get("head_commit"))
+        except Exception as err:  # the comment goes out without it
+            log.info("AI checks for the comment: %s", err)
+        try:
+            ctx["reviews"] = reviews.comment_line(
+                await reviews.for_run(conn, str(run["id"]), with_links=False))
+        except Exception as err:  # the comment goes out without it
+            log.info("page review for the comment: %s", err)
         ctx["pages"] = await pagechecks.run_summary(conn, str(run["id"]))
         try:
             ctx["coverage"] = await coverage.run_summary(conn, str(run["id"]))
@@ -274,6 +287,8 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
                      f"{cell(build_name(b))}")
     if ctx.get("account") and not pr.get("from_fork"):
         facts.append(f"signed in as {cell(ctx['account'])}")
+    if ctx.get("places"):
+        facts.append("🌍 from " + ", ".join(cell(v.split(" (")[0]) for v in ctx["places"].values()))
     run_screens = (run or {}).get("screens") or [(run or {}).get("viewport") or "desktop"]
     web_screens = [s for s in run_screens if s in ("desktop", "tablet", "phone")]
     if web_screens and web_screens != ["desktop"]:
@@ -303,7 +318,8 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     if results:
         out += ["| | Criterion | Result |", "|:-:|:--|:--|"]
         for r in results:
-            out.append(f"| {ICON.get(r['status'], '')} | {cell(check_name(r, run_screens))} | "
+            out.append(f"| {ICON.get(r['status'], '')} | "
+                       f"{cell(check_name(r, run_screens, ctx.get('places')))} | "
                        f"{result_label(r, run, branch)} |")
         out.append("")
 
@@ -328,6 +344,11 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
         out += page_lines(ctx.get("pages"), branch)
         out += design_lines(ctx.get("designs"))
         out += platform_lines(ctx.get("platforms"))
+        if ctx.get("reviews"):
+            out += [f"🔎 **Page review:** {cell(ctx['reviews'])}. Each one is on the work item, "
+                    "ready to file as a bug.", ""]
+    if ctx.get("ai"):
+        out += [f"💬 **AI checks:** {cell(ctx['ai'])}", ""]
     # What an explorer found around the change (appmap.py), when the team turned it on.
     out += exploration_lines(ctx.get("exploration"), ctx.get("site"))
 
@@ -484,17 +505,21 @@ def callout(pr: dict, st: dict, ctx: dict, link: str, branch: str,
                          "merge.")]
 
 
-def check_name(r: dict, run_screens: list[str]) -> str:
-    """The criterion, with its screen when the run covered several or a non-desktop one. A
-    suite test picked by the blast radius shows its title and says it is from a suite."""
+def check_name(r: dict, run_screens: list[str], places: dict | None = None) -> str:
+    """The criterion, with its screen when the run covered several or a non-desktop one, and its
+    place when the run tested from places. A suite test picked by the blast radius shows its
+    title and says it is from a suite."""
     from .screens import label
     name = (r.get("criterion") or "").split("\n")[0]
     if r.get("test_id"):
         name = f"{name} (suite test)"
+    where = []
     screen = r.get("screen")
     if screen and (len(run_screens) > 1 or screen != "desktop"):
-        return f"{name} ({label(screen)})"
-    return name
+        where.append(label(screen))
+    if r.get("place") and places:
+        where.append("from " + (places.get(r["place"]) or r["place"]).split(" (")[0])
+    return f"{name} ({', '.join(where)})" if where else name
 
 
 def base_running(st: dict) -> bool:
@@ -528,7 +553,7 @@ def sections(results: list[dict], ctx: dict, branch: str, gh: bool, link: str) -
     for r in rest[:MAX_SECTIONS]:
         d = details.get(r["position"], {})
         out += [f"#### {ICON[r['status']]} {r['position']}. "
-                f"{cell(check_name(r, ctx.get('screens') or []))}", ""]
+                f"{cell(check_name(r, ctx.get('screens') or [], ctx.get('places')))}", ""]
         if r["status"] == "could_not_verify" and r.get("blocker"):
             out += [f"**Could not verify:** {clean(r['blocker'], 300)}", ""]
         if d.get("expected"):

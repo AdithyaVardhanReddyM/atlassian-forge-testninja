@@ -14,7 +14,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check, Compass, Eye, KeyRound, Loader2, Minus, Monitor, Plus, ShieldOff, Smartphone, Square, Tablet, Target, X,
 } from 'lucide-react';
-import { getMapOptions, startExploration, stopExploration } from '../api.js';
+import { getMapOptions, listPlaces, startExploration, stopExploration } from '../api.js';
+import { PlacePicker } from '@/components/places';
 import { ago, cn, plural } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Switch, Textarea } from '@/components/ui/controls';
@@ -26,6 +27,7 @@ const STRATEGY = [
   { value: 'balanced', label: 'Balanced', hint: 'Every area, a level deep' },
   { value: 'wide', label: 'Wide', hint: 'As many screens as possible' },
   { value: 'deep', label: 'Deep', hint: 'Flows end to end' },
+  { value: 'unpredictable', label: 'Unpredictable', hint: 'Back, reload, double clicks, odd input' },
 ];
 const SCREEN_OPTIONS = [
   { value: 'desktop', label: 'Desktop', icon: <Monitor aria-hidden="true" /> },
@@ -99,6 +101,10 @@ export function ExploreForm({ app, appLabel, last, onCancel, onLaunched }) {
   const [each, setEach] = useState(false);
   const [plan, setPlan] = useState([]);
   const [focus, setFocus] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [from, setFrom] = useState([]);
+  const [places, setPlaces] = useState([]);
+  useEffect(() => { listPlaces().then((r) => setPlaces(r.places)).catch(() => {}); }, []);
   const [avoid, setAvoid] = useState('');
   const [allowChanges, setAllowChanges] = useState(false);
   const [a11y, setA11y] = useState(true);
@@ -150,6 +156,7 @@ export function ExploreForm({ app, appLabel, last, onCancel, onLaunched }) {
         app: opts.app || app || null, address: web.length ? where : null, screens,
         builds: phones.length ? Object.fromEntries(phones.map((p) => [p, builds[p]])) : null,
         explorers, minutes: Number(minutes), strategy, focus: focus.trim() || null, avoid: avoid.trim() || null,
+        instructions: instructions.trim() || null, place: web.length ? from[0] || null : null,
         allowChanges, a11y, accountId: account,
         plan: each ? plan.map((p) => ({ focus: p.focus.trim() || null, accountId: p.accountId || null })) : null,
       });
@@ -228,6 +235,14 @@ export function ExploreForm({ app, appLabel, last, onCancel, onLaunched }) {
         {!each && (
           <Field label="Focus areas" optional hint="One per line. Each explorer takes its share; empty means the whole app.">
             <Textarea rows={2} value={focus} onChange={(e) => setFocus(e.target.value)} placeholder={'Checkout\nAccount settings'} />
+          </Field>
+        )}
+        <Field label="How to explore" optional hint="In your words, added to the strategy.">
+          <Textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="After each main button, go back before going forward twice" />
+        </Field>
+        {web.length > 0 && places.length > 0 && (
+          <Field label="Explore from" optional hint="The country the app sees, with its language and time zone.">
+            <PlacePicker places={places} value={from} onChange={(v) => setFrom(v.slice(-1))} max={1} aria-label="Explore from" />
           </Field>
         )}
         <Field label="Never touch" hint="Explorers skip these, whatever they find.">

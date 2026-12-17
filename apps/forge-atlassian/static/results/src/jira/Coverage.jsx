@@ -1,23 +1,22 @@
-// The coverage map on the TestNinja page in Jira (coverage.py in the backend).
+// Coverage pieces of the App map (AppMap.jsx) on the TestNinja page in Jira (coverage.py in the
+// backend): the Areas canvas, the inspector, tiles, and the coverage wording and rules.
 //
 // Where the team's tests go in the app, and where they never go, worked out from every run's own
 // steps: no extra browsing. The canvas reads left to right: the app, its areas (the first part
 // of the address), its screens. Each screen shows the share of its interactions the tests tried:
 // a button clicked, a field filled in and sent empty, a switch turned on and off, two values
 // picked in a dropdown. Screens a tested screen links to that no test opened hang beside it,
-// dashed. The panel on the right shows what is selected (the app, an area or a screen): its
-// controls, its gaps ranked, the tests that reach it. Gaps can be covered by TestNinja (it
-// explores and proposes tests into a suite), listed in a Jira work item, and the whole map
-// published to Confluence, where TestNinja keeps the page current after runs.
+// dashed. The inspector shows what is selected (the app, an area or a screen): its controls, its
+// gaps ranked, the tests that reach it.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-  AlertTriangle, AppWindow, ArrowDownRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleSlash, Contrast,
-  ExternalLink, Folder, GitPullRequest, Info, ListChecks, Map as MapIcon, Maximize2, Minus, MonitorSmartphone, Plus, Route, Sparkles, SquareCheck, Waypoints,
+  AlertTriangle, AppWindow, ArrowDownRight, ArrowUpRight, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleSlash, Contrast,
+  ExternalLink, Folder, GitPullRequest, Info, ListChecks, Maximize2, Minus, MonitorSmartphone, Plus, Route, Sparkles, SquareCheck,
 } from 'lucide-react';
-import { coverageTask, coverGaps, getCoverage, listSuites, publishCoverage } from '../api.js';
+import { coverageTask, coverGaps, listSuites } from '../api.js';
 import { Button } from '@/components/ui/button';
-import { Card, Field, Input, Segmented } from '@/components/ui/controls';
+import { Card, Field, Input } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { Tooltip } from '@/components/ui/overlays';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo } from '@/components/brands';
@@ -69,106 +68,7 @@ export const clause = (parts) => parts.map((x) => x.charAt(0).toLowerCase() + x.
 
 const STATE_WORD = { covered: 'Covered', partial: 'Partly covered', none: 'Not covered', not_measured: 'Not measured', unvisited: 'Not opened' };
 
-// ---------------------------------------------------------------- the view
-
-export default function Coverage({ project, site, onOpenSuite, filter }) {
-  const [days, setDays] = useState('30');
-  const [app, setApp] = useState(null);
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [selected, setSelected] = useState({ kind: 'app' });
-  const [tab, setTab] = useState('overview');
-  const [picked, setPicked] = useState(() => new Set());
-  const [published, setPublished] = useState(null);
-  const [publishing, setPublishing] = useState(false);
-
-  const load = useCallback(() => {
-    setError(null);
-    return getCoverage(app, Number(days), project).then((d) => { setData(d); if (d.app && d.app !== app) setApp(d.app); })
-      .catch((e) => setError(e.message));
-  }, [app, days, project]);
-  useEffect(() => { setData(null); load(); }, [load]);
-  useEffect(() => { setSelected({ kind: 'app' }); setPicked(new Set()); setPublished(null); }, [app, project]);
-
-  const byPath = useMemo(() => Object.fromEntries((data?.screens || []).map((s) => [s.path, s])), [data]);
-  const publish = async () => {
-    setPublishing(true);
-    try { setPublished(await publishCoverage(data.app, Number(days), project)); setError(null); } catch (e) { setError(e.message); } finally { setPublishing(false); }
-  };
-
-  if (error && !data) return <div className="flex flex-col gap-4">{filter && <div>{filter}</div>}<Message tone="danger" title="The coverage map could not load">{error}</Message></div>;
-  if (!data) {
-    return (
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-3">{filter}<Skeleton className="h-9 w-56" /></div>
-        <div className="grid grid-cols-2 gap-4 @4xl:grid-cols-4"><Skeleton className="h-24" /><Skeleton className="h-24" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
-        <div className="grid gap-4 @4xl:grid-cols-[minmax(0,1fr)_320px] @6xl:grid-cols-[minmax(0,1fr)_360px]"><Skeleton className="h-[440px]" /><Skeleton className="h-[440px]" /></div>
-      </div>
-    );
-  }
-  if (!data.app) return <div className="flex flex-col gap-4">{filter && <div>{filter}</div>}<EmptyMap project={project} /></div>;
-
-  const s = data.summary;
-  const appOptions = data.apps.map((a) => ({ value: a.id, label: a.label, hint: plural(a.screens, 'screen'), icon: a.host === 'web' ? <AppWindow className="size-4 text-muted" aria-hidden="true" /> : <HostLogo host={a.host} className="size-4" /> }));
-  const select = (sel) => { setSelected(sel); if (tab === 'tests' && sel.kind === 'screen' && byPath[sel.path]?.state === 'unvisited') setTab('overview'); };
-
-  return (
-    <section className="flex flex-col gap-4" aria-label="Coverage map">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {filter}
-          {data.apps.length > 1 ? (
-            <Select value={data.app} onValueChange={setApp} options={appOptions} aria-label="App" className="w-60" />
-          ) : (
-            <span className="flex h-9 items-center gap-2 rounded-[10px] border border-line px-3 text-sm font-semibold text-fg" title="The app this map is for">
-              {appOptions[0].icon}{data.appInfo.label}
-              {data.appInfo.repo && <span className="font-normal text-muted">{data.appInfo.repo}</span>}
-            </span>
-          )}
-          <Segmented label="Period" value={days} onChange={setDays}
-            options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
-        </div>
-        <span className="ml-auto flex items-center gap-2">
-          {published && <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>}
-          <Button loading={publishing} onClick={publish} title="Write this map to a Confluence page that TestNinja keeps current after runs">
-            {!publishing && <BookOpen aria-hidden="true" />}{published || data.published ? 'Update the Confluence page' : 'Publish to Confluence'}
-          </Button>
-        </span>
-      </div>
-      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
-
-      <div className="grid grid-cols-2 gap-4 @4xl:grid-cols-4">
-        <Tile icon={<Waypoints />} label="Interactions tested" info={RULES}
-          value={s.pct == null ? '–' : <><span className="mr-1 text-[15px] font-semibold text-muted">up to</span>{s.pct}%</>}
-          foot={<Delta value={s.pct} previous={s.previous} period={data.period.days} />} />
-        <Tile icon={<Route />} label="Screens reached" value={<>{s.reached}<span className="text-[17px] font-semibold text-muted"> of {s.known}</span></>}
-          foot={<span className="text-xs text-muted">{s.known - s.reached ? `${plural(s.known - s.reached, 'screen')} no test opened` : 'Every known screen'}</span>} />
-        <Tile icon={<CircleDashed />} label="Gaps" value={s.gaps}
-          foot={<span className="text-xs text-fg-2">{s.high ? <><strong className="font-semibold text-danger-text">{s.high}</strong> to cover first</> : 'None stand out'}</span>} />
-        <Tile icon={<ListChecks />} label="Reached, nothing checked" value={s.unchecked}
-          foot={<span className="text-xs text-muted">{plural(s.runs, 'run')} and {plural(s.tests, 'test')} read</span>} />
-      </div>
-
-      <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_320px] @6xl:grid-cols-[minmax(0,1fr)_360px]">
-        <Canvas data={data} selected={selected} onSelect={select} />
-        <Inspector data={data} byPath={byPath} selected={selected} onSelect={select} tab={tab} setTab={setTab}
-          picked={picked} setPicked={setPicked} project={project} site={site} onOpenSuite={onOpenSuite} days={Number(days)} />
-      </div>
-    </section>
-  );
-}
-
-function EmptyMap({ project }) {
-  return (
-    <Card className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-      <MapIcon className="size-8 text-muted" aria-hidden="true" />
-      <h2 className="m-0 text-[17px] font-semibold">No coverage map yet{project ? ` for ${project}` : ''}</h2>
-      <p className="m-0 max-w-[480px] text-[13px] leading-5 text-muted">
-        The map builds itself from TestNinja’s runs: every screen the tester opens and every button, field and switch it uses. Run TestNinja on a work item, a pull request or a test suite, and the map appears here.
-      </p>
-    </Card>
-  );
-}
+// ---------------------------------------------------------------- pieces the app map uses
 
 export function Tile({ icon, label, value, foot, info }) {
   return (

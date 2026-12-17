@@ -86,7 +86,8 @@ async def settings_view(installation_id: str) -> dict:
         out["error"] = str(err)
     except Exception as err:  # noqa: BLE001
         log.exception("confluence settings")
-        out["error"] = f"Confluence could not be read: {err}"[:300]
+        out["error"] = ("Confluence could not be read just now. Open any Confluence page once so "
+                        "TestNinja gets a fresh token, then try again.")
     return out
 
 
@@ -345,8 +346,35 @@ async def page_status(body: PageRef, ctx: Annotated[ForgeContext, Depends(forge_
 # ---------------------------------------------------------------- the results macro
 
 class MacroRequest(BaseModel):
-    mode: Literal["issue", "epic", "release", "jql"] = "issue"
+    # "link": a TestNinja link pasted into the page (the macro's autoConvert), turned into the
+    # work item it is about.
+    mode: Literal["issue", "epic", "release", "jql", "link"] = "issue"
     value: str = Field(default="", max_length=2000)
+
+
+SHARE_LINK = re.compile(r"/share/([A-Za-z0-9_-]{16,})")
+WATCH_LINK = re.compile(r"/watch/([0-9a-f-]{36})")
+
+
+async def item_of_link(installation_id: str, link: str) -> str | None:
+    """The work item a pasted TestNinja link is about: a share link or a recording link of a
+    run on this site. Links from other sites, or revoked and expired share links, give None."""
+    from .sharing import _hash
+    async with db.pool.connection() as conn:
+        m = SHARE_LINK.search(link)
+        if m:
+            row = await (await conn.execute(
+                """select issue_key from share_links where token_hash = %s
+                   and installation_id = %s and revoked_at is null and expires_at > now()""",
+                (_hash(m.group(1)), installation_id))).fetchone()
+            return row[0] if row else None
+        m = WATCH_LINK.search(link)
+        if m:
+            row = await (await conn.execute(
+                "select issue_key from runs where id = %s and installation_id = %s",
+                (m.group(1), installation_id))).fetchone()
+            return row[0] if row else None
+    return None
 
 
 @router.post("/forge/confluence/macro")
@@ -362,6 +390,14 @@ async def macro_data(body: MacroRequest, ctx: Annotated[ForgeContext, Depends(fo
     if not found:
         raise HTTPException(409, {"error": "TestNinja is not connected to Jira on this site yet."})
     jira, site = found
+    if body.mode == "link":
+        key = await item_of_link(ctx.installation_id, value)
+        if not key:
+            return {"items": [], "configured": True, "site": site, "run": None,
+                    "linkProblem": "This TestNinja link is from another site, or it expired or "
+                                   "was revoked. Edit the macro to pick work items instead."}
+        body = MacroRequest(mode="issue", value=key)
+        value = key
     if body.mode == "issue":
         keys = [k for k in re.split(r"[\s,]+", value.upper()) if BARE_KEY.fullmatch(k)][:20]
     else:

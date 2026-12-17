@@ -8,15 +8,28 @@ modules:
       # App icon, served from the 'icon' resource below (source: assets/icon/build_icon.py).
       icon: resource:icon;testninja-icon.svg
   jira:issueContext:
-    # On every work item, in the details column, collapsed by default: the one-line status
-    # opens into the full results view. No one has to add it to a ticket first.
+    # On every work item, in the details column, collapsed by default: a lozenge with the
+    # latest result ("Passed 4/4", "1 failed", "Approved") opens into the full results view.
+    # No one has to add it to a work item first. The lozenge comes from the issue property
+    # TestNinja writes (src/index.js); Jira asks again whenever the section is collapsed.
     - key: testninja-context
       resource: results
       resolver:
         endpoint: testninja-remote
       title: TestNinja
-      label: TestNinja
+      label: Latest run
       icon: resource:icon;testninja-icon.svg
+      dynamicProperties:
+        function: context-status
+  jira:issueActivity:
+    # A TestNinja tab in the work item's Activity section, next to Comments and History: runs,
+    # approvals and change requests with their reasons, notes on criteria, bugs filed and fixed,
+    # share links, grouped by commit (backend activity.py).
+    - key: testninja-activity
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      title: TestNinja
   jira:adminPage:
     # Site admins manage saved test accounts here (Jira settings > Apps > TestNinja).
     - key: testninja-settings
@@ -82,6 +95,16 @@ modules:
         - path: gate
           type: string
           searchAlias: testninjaGate
+        # testninjaLastRun >= -7d, testninjaRuns > 3, testninjaApprovedBy = currentUser()
+        - path: lastRun
+          type: date
+          searchAlias: testninjaLastRun
+        - path: runs
+          type: number
+          searchAlias: testninjaRuns
+        - path: approvedBy
+          type: user
+          searchAlias: testninjaApprovedBy
   jira:workflowValidator:
     # Add to the transition into Done. The reason comes from the issue property TestNinja keeps.
     - key: testninja-approved-done
@@ -449,9 +472,21 @@ modules:
       resource: results
       resolver:
         endpoint: testninja-remote
+  jira:projectPage:
+    # The TestNinja page as a tab in every project, fixed to that project: what waits for a
+    # reviewer, what fails, the quality report, the app map and test suites.
+    - key: testninja-project
+      title: TestNinja
+      icon: resource:icon;testninja-icon.svg
+      # The page has its own header ("TestNinja in KAN" and the view switcher).
+      layout: blank
+      resource: results
+      resolver:
+        endpoint: testninja-remote
   jira:command:
     - key: testninja-open-command
       title: Open TestNinja (waiting for review, failing, merged without approval)
+      shortcut: t n
       keywords: [testninja, test, approval, review, failing]
       target:
         page: testninja-page
@@ -469,6 +504,11 @@ modules:
         resource: results
         title: TestNinja results
         viewportSize: medium
+      # Paste a TestNinja share link or recording link into a page and it becomes live results.
+      autoConvert:
+        matchers:
+          - pattern: https://testninja-backend-958932356400.us-east4.run.app/share/*
+          - pattern: https://testninja-backend-958932356400.us-east4.run.app/watch/*
     # The quality report's charts (the Report view in Jira), for one project and a period.
     # TestNinja's own quality report page carries it above the figures it writes as tables.
     - key: testninja-cf-quality
@@ -510,6 +550,11 @@ modules:
       resolver:
         endpoint: testninja-remote
       viewportSize: large
+  function:
+    # The only Forge-hosted code: reads the work item's TestNinja property for the lozenge
+    # above. Everything else runs on the TestNinja service through Forge Remote.
+    - key: context-status
+      handler: index.contextStatus
   trigger:
     # Status changes (start a run on the statuses chosen in settings) and /testninja comments.
     - key: testninja-work-events
@@ -520,8 +565,9 @@ modules:
       filter:
         ignoreSelf: true
   scheduledTrigger:
-    # Keeps a fresh Jira app token on the backend, so pull request events from Bitbucket
-    # can read the linked work item.
+    # Every five minutes: keeps a fresh Jira app token on the backend (so pull request events
+    # from Bitbucket can read the linked work item), re-checks previews that were not ready yet,
+    # and starts test suites whose schedule is due.
     - key: testninja-token-refresh
       endpoint: testninja-token-remote
       interval: fiveMinute

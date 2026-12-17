@@ -176,17 +176,19 @@ async def start_for_work_item(installation_id: str, key: str, ask: Ask, *,
         ticket = await site_ticket(installation_id, key)
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
-            "select agent_screens from installations where installation_id = %s",
+            "select agent_screens, agent_places from installations where installation_id = %s",
             (installation_id,))).fetchone()
     report = {"comment": True, "askedBy": asked_by, "asked": asked}
     if task_id:
         report["task"] = task_id
     body = StartRunRequest(issueKey=key, mode="rerun_failed" if ask.failed_only else "run",
-                           steering=ask.steering, screens=ask.screens or None)
+                           steering=ask.steering, screens=ask.screens or None,
+                           places=ask.places or None)
     run, already = await begin_run(installation_id, ticket, body, triggered_by=asked_by,
                                    trigger=trigger, numbers=ask.numbers or None,
                                    report_to=report,
-                                   default_screens=list(row[0]) if row and row[0] else None)
+                                   default_screens=list(row[0]) if row and row[0] else None,
+                                   default_places=list(row[1]) if row and row[1] else None)
     if already:
         async with db.pool.connection() as conn:
             await conn.execute(

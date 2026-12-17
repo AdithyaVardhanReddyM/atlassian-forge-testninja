@@ -49,11 +49,17 @@ from .coverage import router as coverage_router
 from .appmap import router as appmap_router
 from .design import router as design_router
 from .platforms import router as platforms_router
+from .places import router as places_router
+from .aichecks import router as aichecks_router
+from .activity import router as activity_router
+from .bbcard import router as bbcard_router
+from .pageadd import router as pageadd_router
+from .notify import router as notify_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.14.0"
+VERSION = "0.17.0"
 
 
 @asynccontextmanager
@@ -102,6 +108,12 @@ app.include_router(coverage_router)
 app.include_router(appmap_router)
 app.include_router(design_router)
 app.include_router(platforms_router)
+app.include_router(places_router)
+app.include_router(aichecks_router)
+app.include_router(activity_router)
+app.include_router(bbcard_router)
+app.include_router(pageadd_router)
+app.include_router(notify_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

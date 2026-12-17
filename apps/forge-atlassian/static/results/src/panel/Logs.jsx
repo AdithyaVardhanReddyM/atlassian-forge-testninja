@@ -150,7 +150,7 @@ function NetworkLog({ run, rows, full, onSeek }) {
               <tr className="border-b border-line">
                 <th className="w-[72px] px-4 py-2 font-semibold">Time</th><th className="py-2 font-semibold">Request</th>
                 <th className="w-[64px] px-2 py-2 font-semibold">Status</th><th className="hidden w-[78px] px-2 py-2 font-semibold @xl:table-cell">Type</th>
-                <th className="w-[72px] px-2 py-2 text-right font-semibold">Took</th><th className="hidden w-[80px] px-4 py-2 text-right font-semibold @xl:table-cell">Size</th>
+                <th className="w-[72px] px-2 py-2 text-right font-semibold">Duration</th><th className="hidden w-[80px] px-4 py-2 text-right font-semibold @xl:table-cell">Size</th>
               </tr>
             </thead>
             <tbody>

@@ -1,17 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { view } from '@forge/bridge';
-import App from './App.jsx';
-import Settings from './Settings.jsx';
-import Gadget from './jira/Gadget.jsx';
-import Bulk from './jira/Bulk.jsx';
-import Hub from './jira/Hub.jsx';
-import AutomationForm from './jira/AutomationForm.jsx';
-import Macro from './confluence/Macro.jsx';
-import Byline from './confluence/Byline.jsx';
-import Check from './confluence/Check.jsx';
-import SuiteFromPage from './confluence/SuiteFromPage.jsx';
-import QualityMacro from './confluence/QualityMacro.jsx';
 import { TooltipProvider } from '@/components/ui/overlays';
 import './styles.css';
 
@@ -32,22 +21,41 @@ window.addEventListener('pointerdown', () => { html.dataset.input = 'pointer'; }
 //   testninja-gadget-*                         dashboard gadgets (view and edit)
 //   testninja-bulk-*                           test many work items (search, sprint, backlog)
 //   testninja-page                             the TestNinja page in Jira
-//   testninja-run-action, -result-action       Jira Automation action forms
+//   testninja-project                          the same page as a tab in each project
+//   testninja-activity                         the TestNinja tab in a work item's Activity
+//   testninja-*-action                         Jira Automation action forms (work items and suites)
 //   testninja-cf-macro, -cf-byline, -cf-check  Confluence: results macro, byline, text check
 //   testninja-cf-suite                          Confluence: create a test suite from a page
 //   testninja-cf-quality                        Confluence: the quality report's charts
+//   testninja-bb-card                           Bitbucket: the card on a pull request (Bitbucket app)
+// Each view is its own chunk, so a byline or a gadget does not load the app map's code.
+const App = lazy(() => import('./App.jsx'));
+const Settings = lazy(() => import('./Settings.jsx'));
+const Gadget = lazy(() => import('./jira/Gadget.jsx'));
+const Bulk = lazy(() => import('./jira/Bulk.jsx'));
+const Hub = lazy(() => import('./jira/Hub.jsx'));
+const Activity = lazy(() => import('./jira/Activity.jsx'));
+const AutomationForm = lazy(() => import('./jira/AutomationForm.jsx'));
+const Macro = lazy(() => import('./confluence/Macro.jsx'));
+const Byline = lazy(() => import('./confluence/Byline.jsx'));
+const Check = lazy(() => import('./confluence/Check.jsx'));
+const SuiteFromPage = lazy(() => import('./confluence/SuiteFromPage.jsx'));
+const QualityMacro = lazy(() => import('./confluence/QualityMacro.jsx'));
+const PullRequestCard = lazy(() => import('./bitbucket/PullRequestCard.jsx'));
 const VIEWS = [
-  ['testninja-settings', () => Settings],
-  ['testninja-gadget-', () => Gadget],
-  ['testninja-bulk-', () => Bulk],
-  ['testninja-page', () => Hub],
-  ['testninja-run-action', () => AutomationForm],
-  ['testninja-result-action', () => AutomationForm],
-  ['testninja-cf-macro', () => Macro],
-  ['testninja-cf-byline', () => Byline],
-  ['testninja-cf-check', () => Check],
-  ['testninja-cf-suite', () => SuiteFromPage],
-  ['testninja-cf-quality', () => QualityMacro],
+  ['testninja-settings', Settings],
+  ['testninja-gadget-', Gadget],
+  ['testninja-bulk-', Bulk],
+  ['testninja-page', Hub],
+  ['testninja-activity', Activity],
+  ['run-action', AutomationForm],
+  ['result-action', AutomationForm],
+  ['testninja-cf-macro', Macro],
+  ['testninja-cf-byline', Byline],
+  ['testninja-cf-check', Check],
+  ['testninja-cf-suite', SuiteFromPage],
+  ['testninja-cf-quality', QualityMacro],
+  ['testninja-bb-card', PullRequestCard],
 ];
 
 function Root() {
@@ -57,9 +65,17 @@ function Root() {
   }, []);
   if (ctx === null) return null;
   const moduleKey = ctx.moduleKey || '';
-  const View = (VIEWS.find(([key]) => moduleKey.includes(key)) || [null, () => App])[1]();
-  if (View === App || View === Settings || View === Hub) return <View />;
-  return <TooltipProvider><View moduleKey={moduleKey} context={ctx} /></TooltipProvider>;
+  // A project's TestNinja tab is the TestNinja page, fixed to that project.
+  if (moduleKey.includes('testninja-project')) {
+    return <Suspense fallback={null}><Hub fixedProject={ctx.extension?.project?.key || null} /></Suspense>;
+  }
+  const View = (VIEWS.find(([key]) => moduleKey.includes(key)) || [null, App])[1];
+  const own = View === App || View === Settings || View === Hub;
+  return (
+    <Suspense fallback={null}>
+      {own ? <View /> : <TooltipProvider><View moduleKey={moduleKey} context={ctx} /></TooltipProvider>}
+    </Suspense>
+  );
 }
 
 createRoot(document.getElementById('root')).render(<Root />);

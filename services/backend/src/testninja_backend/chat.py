@@ -1,8 +1,9 @@
 """TestNinja in Rovo chat: answers questions about test results across work items.
 
-A small ADK agent on Gemini (the same model settings as the runner) with four tools: what
-failed (in the open sprint or a recent period), which pull requests wait for approval, one work
-item's latest results, and starting a test. The tools read only what the person asking can see
+A small ADK agent (the same model settings as the runner) with ten tools: what failed (in the
+open sprint or a recent period), which pull requests wait for approval, one work item's latest
+results, starting a test, creating, running and reading test suites, coverage gaps, the app
+map's open problems, and exploring the app. The tools read only what the person asking can see
 in Jira. The agent writes nothing but its answer; numbers and keys come from the tools.
 """
 

@@ -31,7 +31,7 @@ from .screens import ORDER
 log = logging.getLogger("testninja.mcp")
 router = APIRouter()
 
-SERVER = {"name": "testninja", "title": "TestNinja", "version": "0.9.0"}
+SERVER = {"name": "testninja", "title": "TestNinja", "version": "0.17.0"}
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_WAIT_S = 50
 KEY_PREFIX = "tnk_"
@@ -74,6 +74,10 @@ TOOLS = [
                          "description": "Re-test only what failed or could not be verified "
                                         "in the latest run."},
          "screens": SCREEN_SCHEMA,
+         "places": {"type": "array", "items": {"type": "string"}, "maxItems": 6,
+                    "description": "Test the web screens from these countries (each with its "
+                                   "language and time zone), e.g. [\"Germany\", \"Japan\"] "
+                                   "or ids such as \"de\"."},
          "instructions": {"type": "string",
                           "description": "Extra instructions for the tester, e.g. what you "
                                          "changed and what to look at closely."},
@@ -180,6 +184,19 @@ def new_key() -> str:
     return KEY_PREFIX + secrets.token_urlsafe(30)
 
 
+
+def mcp_places(values) -> list[str] | None:
+    """Places an agent named: ids ("de") or countries and cities ("Germany", "Doha")."""
+    from .places import BUILTIN, from_text
+    out = []
+    for v in values or []:
+        v = str(v).strip()
+        if v.lower() in BUILTIN or v.startswith("c:"):
+            out.append(v.lower() if v.lower() in BUILTIN else v)
+        else:
+            out += from_text(f"from {v}")
+    return list(dict.fromkeys(out))[:6] or None
+
 async def key_installation(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
     scheme, _, key = auth.partition(" ")
@@ -246,7 +263,8 @@ async def handle(installation: str, msg: dict) -> dict | None:
     except Exception as err:
         log.exception("mcp %s failed", method)
         return {"jsonrpc": "2.0", "id": rpc_id,
-                "error": {"code": -32603, "message": f"{type(err).__name__}: {err}"}}
+                "error": {"code": -32603, "message": "TestNinja could not do that just now. "
+                                                     "Try again in a moment."}}
     return {"jsonrpc": "2.0", "id": rpc_id, "result": result}
 
 
@@ -472,7 +490,7 @@ async def run_tests(installation: str, args: dict) -> dict:
         issueKey=key, mode="rerun_failed" if args.get("only_failed") else "run",
         previewUrl=(args.get("preview_url") or None),
         steering=(str(args.get("instructions") or "").strip()[:2000] or None),
-        screens=screens or None)
+        screens=screens or None, places=mcp_places(args.get("places")))
     run, already = await begin_run(installation, ticket, body, triggered_by=None,
                                    trigger="mcp", numbers=ask.numbers or None)
     wait = min(int(args.get("wait_seconds") or 0), MAX_WAIT_S)

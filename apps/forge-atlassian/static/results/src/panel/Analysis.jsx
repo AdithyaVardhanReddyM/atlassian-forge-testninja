@@ -91,7 +91,7 @@ export default function Analysis({ r, runId, pending, canAct, onSeek }) {
           <span className="flex flex-wrap items-center gap-1.5">
             <Badge tone={cat.tone} size="sm">{cat.label}</Badge>
             {a.errorType && <><ChevronRight className="size-3 text-faint" aria-hidden="true" /><Badge tone="outline" size="sm">{a.errorType}</Badge></>}
-            {a.newInPr && <Badge tone="warning" size="sm">New in this PR</Badge>}
+            {a.newInPr && <Badge tone="warning" size="sm">New in this pull request</Badge>}
           </span>
           {trend.runs > 1 && (
             <span className="flex items-center gap-2 text-xs text-muted" title="This check in its recent runs, oldest first; the tall bar is this run">

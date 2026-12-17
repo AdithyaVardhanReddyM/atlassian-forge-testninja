@@ -9,8 +9,10 @@ import { Card, Field, Input, Segmented, Textarea } from '@/components/ui/control
 import { Select } from '@/components/ui/select';
 import { Message, Skeleton } from '@/components/kit';
 import { CardHead, InlineConfirm, ScreenPicker, SectionHead, screenLabel } from './parts.jsx';
+import { Flag, PlacePicker, placeIn } from '@/components/places';
+import { listPlaces } from '../api.js';
 
-const BLANK = { name: '', colorScheme: null, locale: null, testAccountId: null, screens: [], steering: '' };
+const BLANK = { name: '', colorScheme: null, locale: null, testAccountId: null, screens: [], steering: '', places: [] };
 
 export default function Presets() {
   const [data, setData] = useState(null);
@@ -19,7 +21,9 @@ export default function Presets() {
   const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [places, setPlaces] = useState([]);
   useEffect(() => {
+    listPlaces().then((r) => setPlaces(r.places)).catch(() => {});
     listPresets().then(setData).catch((e) => setError(e.message));
     listAccounts().then((r) => setAccounts(r.accounts)).catch(() => {});
   }, []);
@@ -49,7 +53,7 @@ export default function Presets() {
         Ready-made run settings, such as dark mode, another language or signing in as an admin. Anyone can pick one in the panel with “Re-run with a preset”.
       </SectionHead>
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
-      {editing && <PresetForm initial={editing} accounts={accounts} languages={data?.languages || []} busy={busy} onSave={save} onCancel={() => setEditing(null)} />}
+      {editing && <PresetForm initial={editing} accounts={accounts} places={places} languages={data?.languages || []} busy={busy} onSave={save} onCancel={() => setEditing(null)} />}
       {!data ? <Skeleton className="h-[160px] rounded-[18px]" /> : data.presets.length === 0 && !editing ? (
         <Card className="flex flex-col items-start gap-2 rounded-[18px] p-5">
           <Palette className="size-5 text-muted" aria-hidden="true" />
@@ -72,6 +76,10 @@ export default function Presets() {
                   {p.locale && <li className="inline-flex items-center gap-1.5"><Languages className="size-3.5 text-muted" aria-hidden="true" />{langName(p.locale)}</li>}
                   {p.testAccountId && <li className="inline-flex items-center gap-1.5"><User className="size-3.5 text-muted" aria-hidden="true" />Signs in as {accountName(p.testAccountId) || 'a saved account'}</li>}
                   {p.screens.length > 0 && <li>{p.screens.map(screenLabel).join(', ')}</li>}
+                  {(p.places || []).map((id) => {
+                    const pl = placeIn(places, id);
+                    return <li key={id} className="inline-flex items-center gap-1.5"><Flag country={pl?.country} />From {pl?.name || 'a removed place'}</li>;
+                  })}
                 </ul>
                 {p.steering && <p className="m-0 text-[13px] text-muted">{p.steering}</p>}
                 {confirm === p.id && <InlineConfirm busy={busy} onConfirm={() => remove(p.id)} onCancel={() => setConfirm(null)}>Delete the preset {p.name}?</InlineConfirm>}
@@ -84,7 +92,7 @@ export default function Presets() {
   );
 }
 
-function PresetForm({ initial, accounts, languages, busy, onSave, onCancel }) {
+function PresetForm({ initial, accounts, places, languages, busy, onSave, onCancel }) {
   const [p, setP] = useState({ ...BLANK, ...initial, steering: initial.steering || '' });
   const set = (k) => (v) => setP((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
   return (
@@ -106,6 +114,9 @@ function PresetForm({ initial, accounts, languages, busy, onSave, onCancel }) {
         </Field>
         <Field label="Screens and browsers" wide optional hint="Leave all off to keep the run’s screens.">
           <ScreenPicker value={p.screens} onChange={set('screens')} />
+        </Field>
+        <Field label="Test from" optional hint="Countries the app sees; each brings its language and time zone unless the preset sets a language.">
+          <PlacePicker places={places} value={p.places || []} onChange={set('places')} />
         </Field>
         <Field label="Instructions for the tester" optional>
           <Textarea rows={2} value={p.steering} onChange={set('steering')} placeholder="For example: check that prices show in euros" />

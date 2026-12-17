@@ -393,6 +393,13 @@ def browser_tools(state: RunState) -> list:
                     "Stay on the app's own pages; follow links by clicking them.")
         return await _run("open", url)
 
+    async def history(action: str) -> str:
+        """Use the browser itself the way people do: action "back" or "forward" (the browser's
+        history buttons) or "reload" (refresh the page, for example in the middle of a form)."""
+        if action not in ("back", "forward", "reload"):
+            return 'ERROR: action must be "back", "forward" or "reload"'
+        return await _run(action)
+
     async def read_text(selector: str) -> str:
         """Return the visible text of an element. `selector` is a reference such as "@e5"
         or a CSS selector such as ".todo-count"."""
@@ -463,7 +470,7 @@ def browser_tools(state: RunState) -> list:
     apis = api_tools(state, sandbox=state.browser, run_shell=shell, api_hosts=state.api_hosts,
                      password_hosts=state.password_hosts, access_for=access_for,
                      secrets=state.secrets, browser=state.browser)
-    return [snapshot, click, double_click, fill, press, hover, drag, scroll, select_option,
+    return [snapshot, click, double_click, fill, press, hover, drag, scroll, select_option, history,
             open_url, read_text, computed_style, type_password, *apis]
 
 

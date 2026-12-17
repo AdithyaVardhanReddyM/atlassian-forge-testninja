@@ -5,7 +5,7 @@
 // turns into the recording once the run is over.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeftRight, Bookmark, CircleCheck, CircleX, FilePlus2, FileText, Flag, Maximize2, MessageSquare, Monitor, MousePointerClick,
+  AlertTriangle, ArrowLeftRight, Bookmark, CircleCheck, CircleX, Earth, FilePlus2, FileText, Flag, Maximize2, MessageSquare, Monitor, MousePointerClick,
 } from 'lucide-react';
 import { getLive } from '../api.js';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,7 @@ import { clock, cn, openLink } from '@/lib/utils';
 
 export const STEP_ICON = {
   action: MousePointerClick, say: MessageSquare, api: ArrowLeftRight, value: Bookmark, result: Flag,
-  screen: Monitor, page: FileText, proposal: FilePlus2, mismatch: AlertTriangle,
+  screen: Monitor, page: FileText, proposal: FilePlus2, mismatch: AlertTriangle, place: Earth,
 };
 
 export function StepIcon({ step, className }) {
@@ -44,13 +44,15 @@ export function StepList({ steps, results, current, onSeek, className, follow = 
     if (follow && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [steps.length, follow]);
   const title = (r) => r.title || (r.criterion || '').split('\n')[0];
-  const several = !!screenOf && new Set(results.map((r) => r.screen)).size > 1;
+  // A run on several screens or from several places heads each one's criteria ("desktop@de").
+  const slot = (r) => r.slot || r.screen;
+  const several = !!screenOf && new Set(results.map(slot)).size > 1;
   const opening = groups.get(0)?.length > 0;
   const heading = (r, i) => {
-    if (!several || (i > 0 && results[i - 1].screen === r.screen)) return null;
-    const { label, Icon } = screenOf(r.screen);
+    if (!several || (i > 0 && slot(results[i - 1]) === slot(r))) return null;
+    const { label, Icon } = screenOf(slot(r));
     return (
-      <div key={`screen-${r.screen}`} className={cn('flex items-center gap-2 px-1 pb-1 text-xs font-semibold text-muted', i > 0 || opening ? 'border-t border-line pt-3' : 'pt-1')}>
+      <div key={`screen-${slot(r)}`} className={cn('flex items-center gap-2 px-1 pb-1 text-xs font-semibold text-muted', i > 0 || opening ? 'border-t border-line pt-3' : 'pt-1')}>
         {Icon && <Icon className="size-3.5 shrink-0" />}{label}
       </div>
     );

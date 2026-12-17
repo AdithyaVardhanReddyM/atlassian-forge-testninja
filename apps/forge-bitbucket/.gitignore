@@ -1,2 +1,4 @@
 node_modules/
 /.forge/
+# The pull request card's bundle, copied from apps/forge-atlassian/static/results by its build.
+static/

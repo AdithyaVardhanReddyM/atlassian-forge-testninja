@@ -28,6 +28,20 @@ export const getIssueState = async (issueKey) => (DEV ? (await mock).mockState()
 export const startRun = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/jira/runs', payload));
 export const getRun = async (runId) => (DEV ? (await mock).mockRun(runId) : call('/forge/jira/runs/get', { runId }));
 export const cancelRun = async (runId) => (DEV ? {} : call('/forge/jira/runs/cancel', { runId }));
+// The TestNinja tab in the work item's Activity section: runs, reviews, notes, bugs and shares.
+export const getActivity = async (issueKey) => (DEV ? (await mock).mockActivity() : call('/forge/jira/activity', { issueKey }));
+// The TestNinja card on a Bitbucket pull request (the Bitbucket app): state, review, test again.
+// Add a work item's results to a Confluence page (the run menu in the panel).
+export const findPages = async (issueKey, query) => (DEV ? { suggested: [{ id: '98305', title: 'KAN: test report', why: 'TestNinja report page' }, { id: '98306', title: 'Task priorities: product spec', why: 'Linked from the work item' }], found: query ? [{ id: '98307', title: `Release 2.4 checklist`, space: 'Software development' }] : [] } : call('/forge/jira/confluence/pages', { issueKey, query }));
+export const addToPage = async (issueKey, pageId, runId) => (DEV ? { url: 'https://example.atlassian.net/wiki/spaces/SD/pages/98307', title: 'Release 2.4 checklist' } : call('/forge/jira/confluence/add', { issueKey, pageId, runId }));
+// Chat notifications (settings): Slack, Microsoft Teams and Google Chat incoming webhooks.
+export const getChatHooks = async () => (DEV ? (await mock).mockChatHooks() : call('/forge/settings/notifications', {}));
+export const saveChatHook = async (hook) => (DEV ? (await mock).mockChatHooks(hook) : call('/forge/settings/notifications/save', hook));
+export const deleteChatHook = async (id) => (DEV ? (await mock).mockChatHooks(null, id) : call('/forge/settings/notifications/delete', { id }));
+export const testChatHook = async (id) => (DEV ? { ...(await mock).mockChatHooks(), sent: true } : call('/forge/settings/notifications/test', { id }));
+export const getPullRequestCard = async (target) => (DEV ? (await mock).mockPrCard() : call('/forge/bitbucket/card', target));
+export const cardReview = async (body) => (DEV ? (await mock).mockPrCard(body.decision) : call('/forge/bitbucket/card/review', body));
+export const cardRerun = async (body) => (DEV ? { ...(await mock).mockPrCard('rerun'), reply: 'Testing commit 9f2c1ab again on a phone.' } : call('/forge/bitbucket/card/rerun', body));
 
 // Test accounts (settings page). Passwords are write-only: they go in, never come back.
 export const listAccounts = async () => (DEV ? (await mock).mockAccounts() : call('/forge/settings/accounts/list', {}));
@@ -109,6 +123,18 @@ export const getDashboard = async (kind, opts = {}) => (DEV ? (await mock).mockD
 export const getRules = async () => (DEV ? (await mock).mockRules() : call('/forge/settings/rules', {}));
 export const saveRules = async (rules) => (DEV ? { ...(await mock).mockRules(), ...rules } : call('/forge/settings/rules/save', rules));
 export const searchGroups = async (query) => (DEV ? { groups: [{ id: 'g1', name: 'qa-team' }, { id: 'g2', name: 'product' }] } : call('/forge/settings/groups', { query }));
+// AI checks (aichecks.py): plans, runs and the message limits.
+export const aiState = async (issueKey) => (DEV ? (await mock).mockAiState() : call('/forge/jira/ai/state', { issueKey }));
+export const aiPlan = async (body) => (DEV ? (await mock).mockAiPlan(body) : call('/forge/jira/ai/plan', body));
+export const aiSave = async (plan) => (DEV ? (await mock).mockAiSave(plan) : call('/forge/jira/ai/save', plan));
+export const aiDelete = async (id) => (DEV ? { plans: [] } : call('/forge/jira/ai/delete', { id }));
+export const aiRun = async (id, messages, places) => (DEV ? (await mock).mockAiRun() : call('/forge/jira/ai/run', { id, messages, places: places || null }));
+export const aiRunGet = async (runId) => (DEV ? (await mock).mockAiRun() : call('/forge/jira/ai/run/get', { runId }));
+export const getAiSettings = async () => (DEV ? (await mock).mockAiLimits() : call('/forge/settings/ai', {}));
+export const saveAiSettings = async (s) => (DEV ? (await mock).mockAiLimits(s) : call('/forge/settings/ai/save', s));
+export const listPlaces = async () => (DEV ? (await mock).mockPlaces() : call('/forge/jira/places', {}));
+export const savePlace = async (place) => (DEV ? (await mock).mockPlaces(place) : call('/forge/jira/places/save', place));
+export const deletePlace = async (id) => (DEV ? (await mock).mockPlaces(null, id) : call('/forge/jira/places/delete', { id }));
 export const listPresets = async () => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/list', {}));
 export const savePreset = async (preset) => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/save', preset));
 export const deletePreset = async (id) => (DEV ? (await mock).mockPresets() : call('/forge/settings/presets/delete', { id }));

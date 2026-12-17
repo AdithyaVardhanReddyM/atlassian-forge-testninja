@@ -1,16 +1,42 @@
 // The run's "more" menu in the panel: re-run with a preset, share the results with someone
-// outside Jira, download them as a PDF or a spreadsheet (CSV).
+// outside Jira, add them to a Confluence page, copy them as Markdown (for Slack, a pull request
+// or a document), download them as a PDF or a spreadsheet (CSV).
 import React, { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, Link2, MoreHorizontal, Palette, X } from 'lucide-react';
-import { createShare, exportRun, listShares, revokeShare } from '../api.js';
+import { BookOpen, ClipboardCopy, Download, FileSpreadsheet, Link2, MoreHorizontal, Palette, Search, X } from 'lucide-react';
+import { addToPage, createShare, exportRun, findPages, listShares, revokeShare } from '../api.js';
 import { ago, cn, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Card, Field, Segmented } from '@/components/ui/controls';
+import { Card, Field, Input, Segmented } from '@/components/ui/controls';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/overlays';
-import { CopyButton, Message } from '@/components/kit';
+import { CopyButton, Message, copyText } from '@/components/kit';
 
-export function RunMenu({ run, presets = [], busy, onRun, onShare }) {
+const MARK = { passed: '✅', failed: '❌', could_not_verify: '⚠️', not_tested: '⏭️', overridden: '☑️', pending: '⏳' };
+const WORD = { passed: 'Passed', failed: 'Failed', could_not_verify: 'Could not verify', not_tested: 'Not tested', overridden: 'Accepted', pending: 'Waiting' };
+
+// The results as Markdown, for a Slack message, a pull request or a document.
+export function resultsMarkdown(run, site) {
+  const key = run.issueKey;
+  const link = site ? `[${key}](${site.replace(/\/$/, '')}/browse/${key})` : key;
+  const lines = [`**${link}: ${run.summary || ''}**`.trim()];
+  const meta = [run.commit && `commit \`${run.commit.slice(0, 7)}\``, run.previewUrl && run.previewUrl].filter(Boolean);
+  if (meta.length) lines.push(`Tested ${new Date(run.createdAt).toLocaleString()} on ${meta.join(', ')}`);
+  lines.push('');
+  const several = new Set(run.results.map((r) => r.screen)).size > 1;
+  [...run.results].sort((a, b) => a.position - b.position).forEach((r) => {
+    const where = several && r.screen ? ` _(${r.screen})_` : '';
+    lines.push(`- ${MARK[r.status] || ''} ${WORD[r.status] || r.status}: ${r.criterion}${where}`);
+    if (r.status === 'failed' && r.observed) lines.push(`  - Saw: ${r.observed}`);
+  });
+  if (run.watchUrl) lines.push('', `[Watch the recording](${run.watchUrl})`);
+  return lines.join('\n');
+}
+
+export function RunMenu({ run, presets = [], busy, onRun, onShare, onAddToPage, site }) {
   const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const copyMarkdown = async () => {
+    try { await copyText(resultsMarkdown(run, site)); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch (e) { setError(e.message); }
+  };
   const download = async (format) => {
     try {
       openLink(null, (await exportRun(run.id, format)).url);
@@ -35,11 +61,15 @@ export function RunMenu({ run, presets = [], busy, onRun, onShare }) {
             </>
           )}
           <MenuItem icon={<Link2 />} onSelect={onShare}>Share with a link</MenuItem>
+          {onAddToPage && run.state === 'finished' && <MenuItem icon={<BookOpen />} onSelect={onAddToPage}>Add to a Confluence page</MenuItem>}
+          <MenuItem icon={<ClipboardCopy />} onSelect={copyMarkdown}>Copy as Markdown</MenuItem>
           <MenuItem icon={<Download />} onSelect={() => download('pdf')}>Download PDF report</MenuItem>
           <MenuItem icon={<FileSpreadsheet />} onSelect={() => download('csv')}>Download as CSV</MenuItem>
         </MenuContent>
       </Menu>
       {error && <span className="sr-only" role="alert">{error}</span>}
+      {copied && <span className="sr-only" role="status">Copied the results as Markdown</span>}
+      {copied && <span aria-hidden="true" className="text-xs text-muted">Copied</span>}
     </>
   );
 }
@@ -118,6 +148,71 @@ export function ShareCard({ run, issueKey, onClose }) {
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+// Add the run's results to a Confluence page: the work item's own pages first, or any page by
+// title. TestNinja appends a section (a snapshot) at the end of the page.
+export function AddToPageCard({ run, issueKey, onClose }) {
+  const [query, setQuery] = useState('');
+  const [list, setList] = useState(null);
+  const [picked, setPicked] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      findPages(issueKey, query.trim()).then((r) => { setList(r); setError(r.unavailable || null); }).catch((e) => setError(e.message));
+    }, query ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [issueKey, query]);
+  const add = async () => {
+    setBusy(true);
+    try { setDone(await addToPage(issueKey, picked.id, run.id)); setError(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const pages = [...(list?.suggested || []), ...(list?.found || []).filter((f) => !(list?.suggested || []).some((s) => s.id === f.id))];
+  return (
+    <Card className="flex flex-col gap-4 p-[18px]">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="m-0 text-[15px] font-semibold">Add to a Confluence page</h3>
+          <p className="m-0 mt-0.5 text-[13px] text-fg-2">TestNinja adds a section at the end of the page: the summary, every criterion with its result, screenshots of failures and a link to the recording. It stays as it is now; the TestNinja results macro is the live version.</p>
+        </div>
+        <Button size="icon-sm" variant="subtle" aria-label="Close" onClick={onClose}><X /></Button>
+      </div>
+      {done ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[13px] text-fg">Added to <strong>{done.title}</strong>.</span>
+          <Button size="sm" onClick={(e) => openLink(e, done.url)}><BookOpen aria-hidden="true" />Open the page</Button>
+        </div>
+      ) : (
+        <>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a page by title" aria-label="Find a page by title" className="pl-8" autoFocus />
+          </div>
+          {pages.length > 0 && (
+            <ul className="m-0 flex max-h-[220px] list-none flex-col overflow-auto rounded-[12px] border border-line p-1" role="listbox" aria-label="Pages">
+              {pages.map((pg) => (
+                <li key={pg.id}>
+                  <button type="button" role="option" aria-selected={picked?.id === pg.id} onClick={() => setPicked(pg)}
+                    className={cn('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-muted-bg', picked?.id === pg.id && 'bg-muted-bg font-semibold')}>
+                    <BookOpen className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{pg.title}</span>
+                    <span className="shrink-0 truncate text-xs font-normal text-muted">{pg.why || pg.space}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {list && pages.length === 0 && !error && <p className="m-0 text-[13px] text-muted">{query ? 'No pages with that title.' : 'Type part of a page title.'}</p>}
+          <div className="flex justify-end">
+            <Button variant="primary" disabled={!picked} loading={busy} onClick={add}>{picked ? `Add to ${picked.title.length > 32 ? `${picked.title.slice(0, 32)}…` : picked.title}` : 'Pick a page'}</Button>
+          </div>
+        </>
+      )}
+      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
     </Card>
   );
 }

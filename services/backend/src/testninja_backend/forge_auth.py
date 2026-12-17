@@ -36,10 +36,6 @@ def app_aris() -> dict[str, str]:
     return aris
 
 
-def app_ari() -> str:
-    return _ari(os.environ["FORGE_APP_ID"].strip())
-
-
 @lru_cache(maxsize=1)
 def _jwks_client() -> jwt.PyJWKClient:
     return jwt.PyJWKClient(JWKS_URL, cache_keys=True, lifespan=3600)

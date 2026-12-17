@@ -12,6 +12,9 @@ ORDER = ("desktop", "tablet", "phone", "firefox", "edge", "safari", "android", "
 # The preview in a browser: Chrome at three sizes, desktop Firefox and Edge, and Safari on a
 # cloud iPhone.
 WEB = ("desktop", "tablet", "phone", "firefox", "edge", "safari")
+# Web screens that can test from another country (places.py): the browsers in sandboxes.
+# Safari runs on a cloud iPhone, from the United States.
+PLACED = ("desktop", "tablet", "phone", "firefox", "edge")
 BROWSERS = ("firefox", "edge", "safari")
 APPS = ("android", "ios")          # the app build on a cloud device, not a browser
 _WORDS = {

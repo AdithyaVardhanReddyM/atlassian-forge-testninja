@@ -1,5 +1,6 @@
 // "TestNinja results" macro for Confluence pages: live results of work items, an epic, a release
-// or a JQL search. In its configuration view (opened when inserting or editing the macro) the
+// or a JQL search. Pasting a TestNinja share link or recording link into a page inserts it too,
+// showing that link's work item. In its configuration view (opened when inserting or editing the macro) the
 // author picks what it shows; the choice is saved with view.submit.
 import React, { useEffect, useState } from 'react';
 import { view } from '@forge/bridge';
@@ -22,7 +23,11 @@ export default function Macro({ context }) {
   const ext = context?.extension || {};
   const configuring = ext.macro && 'isConfiguring' in ext.macro;
   if (configuring || ext.entryPoint === 'config') return <MacroConfig config={ext.config || {}} />;
-  return <MacroView config={ext.config || {}} />;
+  // A TestNinja link pasted into the page becomes this macro (autoConvert): until someone edits
+  // it, it shows the work item the link is about.
+  const pasted = ext.autoConvertLink || ext.config?.autoConvertLink;
+  const config = ext.config?.mode ? ext.config : pasted ? { mode: 'link', value: pasted } : (ext.config || {});
+  return <MacroView config={config} />;
 }
 
 function MacroConfig({ config }) {
@@ -55,6 +60,7 @@ function MacroView({ config }) {
   if (error) return <Message tone="danger" title="TestNinja could not load these results">{error}</Message>;
   if (!data) return <div className="flex flex-col gap-2 p-1"><Skeleton className="h-9" /><Skeleton className="h-9" /></div>;
   if (!data.configured) return <Empty>Edit this macro to choose which work items it shows.</Empty>;
+  if (data.linkProblem) return <Empty>{data.linkProblem}</Empty>;
   const site = (data.site || '').replace(/\/$/, '');
   const passed = data.items.filter((i) => i.status === 'Passed').length;
   const tested = data.items.filter((i) => i.status !== 'Not tested').length;

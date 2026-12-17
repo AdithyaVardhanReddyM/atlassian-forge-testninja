@@ -71,6 +71,8 @@ class BrowserSandbox:
     # Environment for agent-browser (the browser's launch flags, colour scheme): it applies when
     # the browser starts, on the first command.
     env: dict = field(default_factory=dict)
+    # The place's proxy (exits.py), for the sandbox's own requests (curl) beside the browser's.
+    proxy: str | None = None
 
     async def sh(self, command: str, timeout: float = 120, check: bool = True,
                  log_as: str | None = None) -> str:

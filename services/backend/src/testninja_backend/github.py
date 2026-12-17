@@ -397,7 +397,7 @@ async def webhook(request: Request) -> dict:
     elif event == "installation_repositories":
         await save_installation(p.get("installation") or {})
     elif not inst:
-        pass
+        pass  # events from outside an installation (a ping when the app is created): nothing to do
     elif event == "pull_request" and action in PR_ACTIONS:
         in_background(on_pull_request(inst, p["pull_request"], p["repository"]))
     elif event == "issue_comment" and action == "created" and \

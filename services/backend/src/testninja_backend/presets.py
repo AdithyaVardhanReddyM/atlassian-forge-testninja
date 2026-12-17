@@ -32,7 +32,8 @@ def present(row: dict) -> dict:
     return {"id": str(row["id"]), "name": row["name"], "colorScheme": row["color_scheme"],
             "locale": row["locale"],
             "testAccountId": str(row["test_account_id"]) if row["test_account_id"] else None,
-            "screens": row["screens"] or [], "steering": row["steering"]}
+            "screens": row["screens"] or [], "steering": row["steering"],
+            "places": row.get("places") or []}
 
 
 async def list_presets(conn, installation_id: str) -> list[dict]:
@@ -98,6 +99,7 @@ class SavePreset(BaseModel):
         default_factory=list,
                                                                   max_length=6)
     steering: str | None = Field(default=None, max_length=1000)
+    places: list[str] = Field(default_factory=list, max_length=6)
 
 
 @router.post("/forge/settings/presets/save")
@@ -121,20 +123,24 @@ async def presets_save(body: SavePreset,
             (ctx.installation_id, body.name.strip(), body.id))).fetchone()
         if clash:
             raise HTTPException(400, {"error": f"A preset called {body.name.strip()} exists."})
+        from .places import normalise as known_places
         values = (body.name.strip(), body.colorScheme, locale, account,
                   list(dict.fromkeys(body.screens)) or None,
-                  (body.steering or "").strip() or None)
+                  (body.steering or "").strip() or None,
+                  await known_places(conn, ctx.installation_id, body.places) or None)
         if body.id:
             await conn.execute(
                 """update run_presets set name = %s, color_scheme = %s, locale = %s,
-                          test_account_id = %s, screens = %s, steering = %s, updated_at = now()
+                          test_account_id = %s, screens = %s, steering = %s, places = %s,
+                          updated_at = now()
                    where id = %s and installation_id = %s""",
                 (*values, body.id, ctx.installation_id))
         else:
             await conn.execute(
                 """insert into run_presets (name, color_scheme, locale, test_account_id,
-                                            screens, steering, installation_id, created_by)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                                            screens, steering, places, installation_id,
+                                            created_by)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (*values, ctx.installation_id, ctx.account_id))
     return await presets_list(ctx)
 

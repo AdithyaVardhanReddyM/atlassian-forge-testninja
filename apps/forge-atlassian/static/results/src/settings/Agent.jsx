@@ -15,6 +15,8 @@ import { Card, Input, Segmented } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { CopyButton, Message, Skeleton } from '@/components/kit';
 import { CardHead, InlineConfirm, ScreenPicker, SectionHead } from './parts.jsx';
+import { PlacePicker } from '@/components/places';
+import { listPlaces } from '../api.js';
 
 export default function Agent() {
   const [data, setData] = useState(null);
@@ -60,8 +62,12 @@ export default function Agent() {
 function InJira({ data, busy, act }) {
   const [statuses, setStatuses] = useState(data.startStatuses);
   const [screens, setScreens] = useState(data.screens);
-  useEffect(() => { setStatuses(data.startStatuses); setScreens(data.screens); }, [data]);
-  const changed = JSON.stringify(statuses) !== JSON.stringify(data.startStatuses) || JSON.stringify(screens) !== JSON.stringify(data.screens);
+  const [places, setPlaces] = useState(data.places || []);
+  const [catalog, setCatalog] = useState([]);
+  useEffect(() => { listPlaces().then((r) => setCatalog(r.places)).catch(() => {}); }, []);
+  useEffect(() => { setStatuses(data.startStatuses); setScreens(data.screens); setPlaces(data.places || []); }, [data]);
+  const changed = JSON.stringify(statuses) !== JSON.stringify(data.startStatuses) || JSON.stringify(screens) !== JSON.stringify(data.screens)
+    || JSON.stringify(places) !== JSON.stringify(data.places || []);
   const free = data.statuses.filter((s) => !statuses.some((x) => x.id === s.id));
 
   const ways = [
@@ -115,10 +121,17 @@ function InJira({ data, busy, act }) {
             {screens.length > 1 ? 'Each criterion is checked on every screen. Other browsers run at the same time as Chrome, each with its own recording.' : 'A comment can still ask for another screen or browser, as in “re-test on a phone” or “check it in Firefox”.'}
           </p>
         </div>
+        <div className="flex flex-col gap-2 @3xl:col-start-2">
+          <span className="text-[13px] font-semibold">Test from</span>
+          <PlacePicker places={catalog} value={places} onChange={setPlaces} />
+          <p className="m-0 text-xs leading-[18px] text-muted">
+            {places.length ? 'These runs and pull request runs check every web screen from each place, with its language and time zone.' : 'Pull request and agent runs reach the app from the United States. A comment can ask for a place, as in “re-test from Germany”.'}
+          </p>
+        </div>
       </div>
       <div className="mt-4 flex justify-end gap-2">
-        {changed && <Button variant="subtle" disabled={busy} onClick={() => { setStatuses(data.startStatuses); setScreens(data.screens); }}>Undo</Button>}
-        <Button variant="primary" disabled={!changed} loading={busy} onClick={() => act(() => saveAgentSettings({ startStatuses: statuses, screens }))}>Save</Button>
+        {changed && <Button variant="subtle" disabled={busy} onClick={() => { setStatuses(data.startStatuses); setScreens(data.screens); setPlaces(data.places || []); }}>Undo</Button>}
+        <Button variant="primary" disabled={!changed} loading={busy} onClick={() => act(() => saveAgentSettings({ startStatuses: statuses, screens, places }))}>Save</Button>
       </div>
     </Card>
   );

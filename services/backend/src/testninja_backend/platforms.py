@@ -79,6 +79,8 @@ async def save_captures(conn, run_id: str, items: list[dict]) -> None:
     for c in items[:40]:
         if not isinstance(c, dict) or not c.get("imagePath") or not c.get("url"):
             continue
+        if c.get("place"):          # the map keeps the app's own look, not another country's
+            continue
         if host_of(c["url"]) != host:
             continue
         path = screen_path(c["url"])
@@ -125,7 +127,7 @@ async def save_checks(conn, run_id: str, items: list[dict]) -> None:
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                        %s, %s)""",
             (run_id, inst, app, path, (c.get("criterion") or None) and c["criterion"][:2000],
-             c.get("positionA"), c.get("positionB"), c["screenA"][:20], c["screenB"][:20],
+             c.get("positionA"), c.get("positionB"), c["screenA"][:60], c["screenB"][:60],
              (c.get("labelA") or None), (c.get("labelB") or None), c.get("imageA"),
              c.get("imageB"), c.get("widthA"), c.get("heightA"), c.get("widthB"),
              c.get("heightB"), state, json.dumps(diffs[:30]),

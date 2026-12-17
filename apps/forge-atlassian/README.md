@@ -1,39 +1,31 @@
-# Forge Hello World
+# TestNinja for Jira and Confluence (Forge app)
 
-This project contains a Forge app written in Javascript that displays `Hello World!` in a Jira issue panel. 
+One installation covers Jira (required) and Confluence (optional). Everything TestNinja does runs
+on the TestNinja service (`services/backend`, Cloud Run) through Forge Remote: every module's
+resolver is the `testninja-remote` endpoint, and the backend checks the Forge invocation token on
+each call.
 
-See [developer.atlassian.com/platform/forge/](https://developer.atlassian.com/platform/forge) for documentation and tutorials explaining Forge.
+- `manifest.yml`: the modules. Jira: work item panel and collapsed section (with a lozenge), the
+  TestNinja tab in Activity, the TestNinja page and a tab in every project, custom fields and
+  JQL fields, workflow validators, the development panel, dashboard gadgets, bulk actions,
+  Automation actions, the command palette, the Rovo agent, skill and actions. Confluence: the
+  results and quality macros (a pasted TestNinja link becomes live results), the byline, "Create
+  a test suite" and "Check on the app".
+- `static/results`: one Custom UI bundle (React, Vite, Tailwind) for every module; `main.jsx`
+  picks the view by module key and loads each view as its own chunk. The build also copies the
+  bundle into `../forge-bitbucket` for its pull request card.
+- `src/index.js`: the only Forge-hosted function, which reads the work item's TestNinja issue
+  property for the lozenge in the collapsed section.
 
-## Requirements
+## Build and deploy
 
-See [Set up Forge](https://developer.atlassian.com/platform/forge/set-up-forge/) for instructions to get set up.
-
-## Quick start
-
-- Modify your app frontend by editing the `src/frontend/index.jsx` file.
-
-- Modify your app backend by editing the `src/resolvers/index.js` file to define resolver functions. See [Forge resolvers](https://developer.atlassian.com/platform/forge/runtime-reference/custom-ui-resolver/) for documentation on resolver functions.
-
-- Build and deploy your app by running:
-```
-forge deploy
-```
-
-- Install your app in an Atlassian site by running:
-```
-forge install
-```
-
-- Develop your app by running `forge tunnel` to proxy invocations locally:
-```
-forge tunnel
+```bash
+npm install && npm --prefix static/results install
+npm run build                 # the Custom UI bundle (also copied into ../forge-bitbucket)
+npm test                      # the lozenge's wording
+forge deploy -e development
 ```
 
-### Notes
-- Use the `forge deploy` command when you want to persist code changes.
-- Use the `forge install` command when you want to install the app on a new site.
-- Once the app is installed on a site, the site picks up the new app changes you deploy without needing to rerun the install command.
-
-## Support
-
-See [Get help](https://developer.atlassian.com/platform/forge/get-help/) for how to get help and provide feedback.
+`npm --prefix static/results run dev` serves every view with fixture data (`src/mock.js`):
+`?mock=settings`, `?module=<module key>`, `?mock=rich` and the other cases listed in
+`src/dev-bridge.js` and `src/mock.js`.

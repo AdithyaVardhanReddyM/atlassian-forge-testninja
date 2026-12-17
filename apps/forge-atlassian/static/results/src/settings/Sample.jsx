@@ -1,4 +1,4 @@
-// Sample project: one click adds the Ninja Tasks demo app's test account and three tickets, each
+// Sample project: one click adds the Ninja Tasks demo app's test account and four work items, each
 // built to show a different result, so a new site can see TestNinja work end to end.
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, Plus } from 'lucide-react';
@@ -42,7 +42,7 @@ export default function Sample({ onLoaded }) {
           <NinjaMark size={64} />
           <div className="min-w-[260px] flex-1">
             <h3 className="m-0 text-[17px] font-bold leading-6">Ninja Tasks demo app</h3>
-            <p className="m-0 mt-0.5 text-fg-2">Adds the demo app’s test account and three tickets, each built to show a different result. Open one and press Run test.</p>
+            <p className="m-0 mt-0.5 text-fg-2">Adds the demo app’s test account and four work items, each built to show a different result: one passes, one has a seeded bug, one is held back by a feature flag, and an AI help assistant has two. Open one and press Run test.</p>
           </div>
         </div>
         <div className="grid gap-3 @2xl:grid-cols-3">
@@ -54,7 +54,7 @@ export default function Sample({ onLoaded }) {
           ))}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-5">
-          <span className="mr-auto text-[13px] text-muted">Pick the Jira project the tickets go in.</span>
+          <span className="mr-auto text-[13px] text-muted">Pick the Jira project the work items go in.</span>
           {projects.length > 0 && (
             <Select className="w-[220px]" aria-label="Project" value={project} onValueChange={setProject}
               options={projects.map((p) => ({ value: p.key, label: p.name, hint: p.key }))} />

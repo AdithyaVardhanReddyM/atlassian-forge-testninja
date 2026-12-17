@@ -394,14 +394,19 @@ def test_commands_parse():
     assert comment_text(html).splitlines()[1].startswith("/testninja re-run")
     assert parse_command(comment_text(html)) == {
         "action": "rerun", "steering": "on a phone, check the empty state & the header",
-        "viewport": "phone", "screens": ["phone"]}
+        "viewport": "phone", "screens": ["phone"], "places": []}
     assert parse_command("/testninja") == {"action": "rerun", "steering": None,
-                                           "viewport": "desktop", "screens": ["desktop"]}
+                                           "viewport": "desktop", "screens": ["desktop"],
+                                           "places": []}
     assert parse_command("/TestNinja help")["action"] == "help"
     assert parse_command("/testninja try the iPad layout")["viewport"] == "tablet"
     assert parse_command("/testninja re-run on a phone") == {"action": "rerun", "steering": None,
                                                              "viewport": "phone",
-                                                             "screens": ["phone"]}
+                                                             "screens": ["phone"], "places": []}
+    # A country alone picks the places; it is not an instruction for the tester.
+    assert parse_command("/testninja re-run from Germany and Japan") == {
+        "action": "rerun", "steering": None, "viewport": "desktop", "screens": ["desktop"],
+        "places": ["de", "jp"]}
     assert parse_command("/testninja on a tablet-sized screen.")["steering"] is None
     # Only at the start of a line: mentioning the command in a sentence does nothing.
     assert parse_command("Comment /testninja re-run to test again") is None

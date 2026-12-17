@@ -58,9 +58,6 @@ from .agent import model_id, model_prices  # noqa: E402
 PRICE_IN, PRICE_OUT = model_prices()
 MAX_COST_USD = float(os.environ.get("TESTNINJA_MAX_COST_USD", "1.50"))
 RUN_DEADLINE_S = float(os.environ.get("TESTNINJA_RUN_DEADLINE_S", str(20 * 60)))
-NETWORK_LINE = re.compile(r"^\[[^\]]+\]\s+(\w+)\s+(\S+)\s+\((\w+)\)\s*(\S+)?\s*$")
-IGNORED_REQUESTS = re.compile(r"/favicon\.ico($|\?)|google-analytics|googletagmanager|"
-                              r"/_vercel/insights|sentry\.io", re.I)
 
 
 class Backend:
@@ -180,34 +177,6 @@ async def run_agent_pass(state: RunState, message: str, max_calls: int, usage: d
                     state.step("say", part.text.strip()[:400])
 
 
-def parse_failed_requests(text: str) -> list[dict]:
-    out = []
-    for line in text.splitlines():
-        m = NETWORK_LINE.match(line.strip())
-        if not m:
-            continue
-        method, url, kind, status = m.groups()
-        if IGNORED_REQUESTS.search(url):
-            continue
-        if status is None or not status.isdigit() or int(status) >= 400:
-            out.append({"method": method, "url": url[:500], "type": kind,
-                        "status": status or "no response"})
-    return out[:50]
-
-
-def parse_console_errors(console: str, errors: str) -> list[dict]:
-    out = [{"kind": "console.error", "text": line[len("[error] "):][:500]}
-           for line in console.splitlines() if line.startswith("[error]")]
-    out += [{"kind": "uncaught", "text": line.strip()[:500]}
-            for line in errors.splitlines() if line.strip()]
-    seen, unique = set(), []
-    for e in out:
-        if e["text"] not in seen:
-            seen.add(e["text"])
-            unique.append(e)
-    return unique[:50]
-
-
 async def use_screen(browser: BrowserSandbox, screen: str) -> None:
     """Size the browser for a screen. Phones and tablets take the device's user agent and size,
     at pixel ratio 1: agent-browser's recording loses clicks at any higher ratio, which also
@@ -292,9 +261,15 @@ async def test_run(backend: Backend) -> None:
     if inputs.get("purpose") == "design":
         await design_run(backend, inputs)
         return
+    if inputs.get("purpose") == "ai":
+        from .aichat import ai_run
+        await ai_run(backend, inputs)
+        return
     viewport = inputs.get("viewport") or "desktop"
     screen_of = lambda c: c.get("screen") or viewport  # noqa: E731
-    by_engine: dict[str, list[dict]] = {}
+    # One browser per engine and place: Chrome from Germany is its own sandbox, beside Chrome
+    # from Japan (exits.py).
+    by_engine: dict[tuple[str, str | None], list[dict]] = {}
     app, safari = [], []
     for c in inputs["criteria"]:
         sc = screen_of(c)
@@ -303,7 +278,12 @@ async def test_run(backend: Backend) -> None:
         elif sc == SAFARI:
             safari.append(c)
         else:
-            by_engine.setdefault(ENGINE_OF.get(sc, "chrome"), []).append(c)
+            by_engine.setdefault((ENGINE_OF.get(sc, "chrome"), c.get("place")), []).append(c)
+    places = {p["id"]: p for p in inputs.get("places") or []}
+    # The main recording is Chrome's from the run's first place (or its only Chrome).
+    chrome_places = [pl for eng, pl in by_engine if eng == "chrome"]
+    main_place = next((p for p in [*places, None] if p in chrome_places), None) \
+        if chrome_places else None
     account = inputs.get("account")
     password = await backend.password() if account and account.get("hasPassword") else None
     evidence = Evidence(inputs["evidencePrefix"])
@@ -317,7 +297,9 @@ async def test_run(backend: Backend) -> None:
 
     # Every browser and every phone runs at the same time, each in its own sandbox.
     jobs = [test_web(backend, inputs, items, usage, evidence, password, t0, engine=engine,
-                     steps=steps) for engine, items in by_engine.items()]
+                     steps=steps, place=places.get(pl) if pl else None,
+                     main=engine == "chrome" and pl == main_place)
+            for (engine, pl), items in by_engine.items()]
     if app:
         from .mobile import test_apps
         jobs.append(test_apps(backend, inputs, app, usage, evidence, password, t0, steps=steps))
@@ -331,7 +313,7 @@ async def test_run(backend: Backend) -> None:
         await steps.close()
     lists = ("notTested", "actions", "nextNotes", "network", "console", "vitals",
              "browserRecordings", "deviceRecordings", "appProblems", "pages", "coverage",
-             "_captures", "designs")
+             "_captures", "designs", "places", "reviews")
     ev: dict = {k: [] for k in lists}
     for part in parts:
         if isinstance(part, BaseException):
@@ -355,7 +337,7 @@ async def test_run(backend: Backend) -> None:
     # platforms compared side by side.
     captures = ev.pop("_captures", [])
     ev["captures"] = [{k: c.get(k) for k in ("url", "screen", "imagePath", "width", "height",
-                                             "title", "elements")}
+                                             "title", "elements", "place")}
                       for c in captures if c.get("url") and c.get("imagePath")]
     if inputs.get("platformChecks") and captures and not backend.cancelled:
         from .platforms import compare_pairs
@@ -363,8 +345,9 @@ async def test_run(backend: Backend) -> None:
             ev["platforms"] = await compare_pairs(captures, usage)
         except Exception as err:  # the results stand without the comparison
             log.warning("platform comparison failed: %s", err)
-    if not ev["designs"]:
-        ev.pop("designs")
+    for key in ("designs", "places", "reviews"):
+        if not ev[key]:
+            ev.pop(key)
     if usage.get("limitHit"):
         ev["agentNotes"] = f"Stopped early: {usage['limitHit']}."
     usage["browserActions"] = len(ev["actions"])
@@ -400,10 +383,16 @@ def network_segments(rows: list[dict], segments: list[dict]) -> list[dict]:
 
 async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: dict,
                    evidence: Evidence, password: str | None, t0: float, *,
-                   engine: str = "chrome", steps: StepLog | None = None) -> dict:
+                   engine: str = "chrome", steps: StepLog | None = None,
+                   place: dict | None = None, main: bool | None = None) -> dict:
     """Test the criteria on web screens in one browser (Chrome, Edge or Firefox) in its own
-    Daytona sandbox; returns the evidence. Chrome's recording is the run's main recording; the
-    other browsers each add one to `browserRecordings`."""
+    Daytona sandbox; returns the evidence. The main Chrome's recording is the run's main
+    recording; the other browsers each add one to `browserRecordings`. With `place`, the
+    browser reaches the app from that country (exits.py) and takes its language and time zone;
+    everything it logs is marked with the place (screen "desktop@de")."""
+    main = (engine == "chrome") if main is None else main
+    pid = (place or {}).get("id")
+    slot = (lambda sc: f"{sc}@{pid}") if pid else (lambda sc: sc)  # noqa: E731
     preview, viewport = inputs["previewUrl"], inputs.get("viewport") or "desktop"
     groups = screen_groups(criteria, viewport)
     account = inputs.get("account")
@@ -412,14 +401,39 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
     api_hosts = inputs.get("apiHosts")
     secrets = secret_values(headers, password)
     mask = masker(secrets)
-    browser: BrowserSandbox = await open_browser_sandbox(run_id=f"{backend.run_id[:8]}-{engine}")
+    browser: BrowserSandbox = await open_browser_sandbox(
+        run_id=f"{backend.run_id[:8]}-{engine}" + (f"-{pid.replace(':', '')[:10]}" if pid else ""))
     browser.env.update(ENGINES.get(engine, {}))
     browser.env["AGENT_BROWSER_STREAM_PORT"] = "9223"
     workdir = Path(tempfile.mkdtemp(prefix="testninja-"))
     frames_dir = "/tmp/frames" if engine == "firefox" else None
     # A preset's language and colour scheme: Chromium starts with the language (navigator
-    # language and Accept-Language), and the page is asked for dark or light colours.
-    locale, scheme = inputs.get("locale"), inputs.get("colorScheme")
+    # language and Accept-Language), and the page is asked for dark or light colours. A place
+    # brings its own language when the preset sets none.
+    locale, scheme = inputs.get("locale") or (place or {}).get("locale"), inputs.get("colorScheme")
+    reached = None
+    if place:
+        from .exits import use_place
+        if steps:
+            steps.add("place", f"Reaching the app from {place.get('label') or place['name']}",
+                      screen=slot(groups[0][0]))
+        reached = await use_place(browser, place, engine)
+        if not reached.get("ok"):
+            for c in criteria:
+                await backend.event(type="result", position=c["position"],
+                                    status="could_not_verify", expected=c["text"],
+                                    observed=reached["problem"], blocker=reached["problem"],
+                                    attempts=1)
+            try:
+                await browser.delete()
+            except Exception as err:  # noqa: BLE001
+                log.warning("sandbox delete failed: %s", err)
+            return {"places": [{**reached, "label": place.get("label")}]}
+        if steps:
+            seen = reached.get("seen") or {}
+            steps.add("place", f"Websites see this browser in {seen.get('country') or '?'}"
+                      f" (Cloudflare {seen.get('colo') or '?'}), time zone "
+                      f"{place.get('timezone') or 'unchanged'}", screen=slot(groups[0][0]))
     if locale:
         if engine != "firefox":          # Firefox takes no launch flags from agent-browser
             browser.env["AGENT_BROWSER_ARGS"] = f"--lang={locale}\n--accept-lang={locale}"
@@ -456,7 +470,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
             return {}
         live = await start_relay(browser, record_dir=frames_dir)
         if live:
-            await backend.event(type="live", screen=engine, url=live)
+            await backend.event(type="live", screen=slot(engine), url=live)
 
         console: list[dict] = []
         vitals: list[dict] = []
@@ -479,7 +493,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                 log.warning("screenshot failed: %s", err)
             if path and local:
                 await keep_capture(browser, captures, result, local, path,
-                                   current_screen["name"], engine)
+                                   current_screen["name"], engine, place=place)
             blocker = (result.blocker or result.observed) \
                 if result.status == "could_not_verify" else None
             await backend.event(type="result", position=result.position, status=result.status,
@@ -489,7 +503,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                                 screenshotPath=path, steps=result.steps, api=result.api)
             messages, vital, page_url = await after_criterion(
                 browser, engine=engine, position=result.position, at=result.at_seconds,
-                screen=current_screen["name"], mask=mask)
+                screen=slot(current_screen["name"]), mask=mask)
             if page_url:
                 visited.setdefault(current_screen["name"], []).append(page_url)
             console.extend(messages)
@@ -504,7 +518,17 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         parts: list[str] = []
         segments: list[dict] = []
         video_at = 0.0
-        common = {"steering": inputs.get("steering"), "out_of_scope": inputs.get("outOfScope"),
+        steering = inputs.get("steering")
+        if place:
+            where = place.get("label") or place["name"]
+            steering = "\n".join(x for x in (
+                f"You are testing from {where}: the app sees a visitor from {place['name']}, the "
+                f"browser's language is {locale or 'unchanged'} and its time zone "
+                f"{place.get('timezone') or 'unchanged'}. Expect what a visitor there gets "
+                "(language, currency, formats, what is offered there); a criterion that names "
+                "another country's prices or wording may not hold here, so judge it as written "
+                "and say what this place shows.", steering) if x)
+        common = {"steering": steering, "out_of_scope": inputs.get("outOfScope"),
                   "account": account, "ticket_summary": inputs.get("ticketSummary"),
                   "ticket_context": inputs.get("ticketContext"),
                   "guidance": inputs.get("guidance"), "api_hosts": api_hosts}
@@ -549,8 +573,9 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
             state = tester(criteria, positions, screen=screen, attempt=1,
                            started=time.monotonic() - video_at, judged=video_at)
             if steps:
-                steps.add("screen", f"Testing on {SCREEN_WORDS.get(screen, screen)}",
-                          screen=screen, at=video_at)
+                steps.add("screen", f"Testing on {SCREEN_WORDS.get(screen, screen)}"
+                          + (f" from {place['name']}" if place else ""),
+                          screen=slot(screen), at=video_at)
             completed = await within(run_agent_pass(state, task_message(
                 preview, criteria, viewport=screen, **common), 12 * len(criteria) + 8, usage),
                 remaining - 30, usage)
@@ -560,9 +585,12 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
             # it ended on its own. A pass that used up its model calls was stuck: repeating
             # what it never reached would only spend the same again.
             first = {r.position: r for r in state.results}
+            # A chained test is not retried alone from a fresh page: it needs its first test's
+            # state, so it is either judged in the pass or reported not tested below.
+            chained = {c["position"]: c.get("after") for c in items if c.get("after")}
             retry = [(p, c) for p, c in zip(positions, criteria)
-                     if (p not in first and completed)
-                     or (p in first and first[p].status == "failed")]
+                     if p not in chained and ((p not in first and completed)
+                                              or (p in first and first[p].status == "failed"))]
             remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
             if inputs.get("purpose") == "login_check":
                 retry = [(p, c) for p, c in retry if p in first]  # retry a failed sign-in once
@@ -576,13 +604,26 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                                 judged=state.offset())
                 if steps:
                     steps.add("screen", "Second attempt at what failed, from a fresh page",
-                              screen=screen, at=state.offset())
+                              screen=slot(screen), at=state.offset())
                 await within(run_agent_pass(state2, task_message(
                     preview, state2.criteria, retry_notes=notes, viewport=screen,
                     values=values, **common),
                     12 * len(retry) + 10, usage), remaining - 60, usage)
                 results += state2.results
 
+            # A chained test whose first test did not pass was not really tested.
+            final = {r.position: r.status for r in state.results}
+            if state2:
+                final.update({r.position: r.status for r in state2.results})
+            for c in items:
+                before = chained.get(c["position"])
+                if before and final.get(before) != "passed":
+                    final[c["position"]] = "not_tested"
+                    await backend.event(type="result", position=c["position"],
+                                        status="not_tested", expected=c["text"],
+                                        observed="Not tested: it starts where another test "
+                                                 "ends, and that test did not pass.",
+                                        attempts=1)
             if frames_dir:
                 await record_frames(browser, frames_dir, False)
                 seconds = await frames_to_video(browser, frames_dir, part)
@@ -598,7 +639,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
             length = (await video_seconds(browser, part) if parts_ok else None) \
                 or (state.offset() - video_at)
             mine = state.results + (state2.results if state2 else [])
-            segments.append({"epoch": epoch, "base": video_at, "screen": screen,
+            segments.append({"epoch": epoch, "base": video_at, "screen": slot(screen),
                              "windows": [(r.started_at, r.at_seconds, r.position)
                                          for r in mine]})
             video_at += length
@@ -609,8 +650,10 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                     "nextNotes": next_notes[:3], "network": network, "console": console,
                     "vitals": vitals, "_captures": captures,
                     "coverage": [{**p, "browser": engine} for p in pagelog.export()]}
+        if reached:
+            ev["places"] = [{**reached, "label": place.get("label")}]
         checks = inputs.get("pageChecks") or {}
-        if engine == "chrome" and (checks.get("visual") or checks.get("a11y")) \
+        if main and (checks.get("visual") or checks.get("a11y")) \
                 and not backend.cancelled and not usage.get("limitHit"):
             try:
                 ev["pages"] = await page_checks(
@@ -620,7 +663,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                 log.warning("page checks failed: %s", err)
         # Designs from Figma against the screens this run reached (design.py).
         designs = inputs.get("designs") or []
-        if engine == "chrome" and designs and not backend.cancelled and not usage.get("limitHit"):
+        if main and designs and not backend.cancelled and not usage.get("limitHit"):
             from .coverage import screen_path
             from .design import check_designs
             reached = {}
@@ -639,30 +682,53 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                     deadline=t0 + RUN_DEADLINE_S - 45)
             except Exception as err:  # the criteria's results stand without these checks
                 log.warning("design checks failed: %s", err)
-        out_video = f"/tmp/run-{engine}.webm"
+        # UI review (the main Chrome) and localization (every browser in another language or
+        # place) of the pages the tester visited (review.py).
+        ui_review = bool(main and checks.get("ui"))
+        l10n_mode = checks.get("l10n") or "off"
+        l10n = l10n_mode == "always" or (l10n_mode == "auto" and bool(place or locale))
+        remaining = RUN_DEADLINE_S - (time.monotonic() - t0)
+        if (ui_review or l10n) and remaining > 150 and not backend.cancelled \
+                and not usage.get("limitHit"):
+            from .pages import visited_pages
+            from .review import review_pages
+            pages = [(screen, u) for screen, _ in groups
+                     for u in visited_pages(visited.get(screen, []), preview)[:4]]
+            try:
+                ev["reviews"] = await review_pages(
+                    browser, pages=pages[:6], preview=preview, headers=headers, ui=ui_review,
+                    l10n=l10n, locale=locale, place=place, workdir=workdir,
+                    upload=evidence.upload, usage=usage, steps=steps, slot=slot,
+                    deadline=t0 + RUN_DEADLINE_S, use_screen=use_screen,
+                    screen_words=lambda sc: SCREEN_WORDS.get(sc, sc))
+            except Exception as err:  # the criteria's results stand without the review
+                log.warning("page review failed: %s", err)
+        tag = f"{engine}-{pid.replace(':', '')}" if pid else engine
+        out_video = f"/tmp/run-{tag}.webm"
         recorded = None
         try:
             if parts:
                 await join_recordings(browser, parts, out_video)
-                await browser.download(out_video, str(workdir / f"run-{engine}.webm"))
-                name = "recording.webm" if engine == "chrome" else f"recording-{engine}.webm"
-                recorded = await evidence.upload(str(workdir / f"run-{engine}.webm"), name,
+                await browser.download(out_video, str(workdir / f"run-{tag}.webm"))
+                name = "recording.webm" if main else f"recording-{tag}.webm"
+                recorded = await evidence.upload(str(workdir / f"run-{tag}.webm"), name,
                                                  "video/webm")
         except Exception as err:
             log.warning("recording upload failed: %s", err)
-        if recorded and engine == "chrome":
+        if recorded and main:
             ev["recordingPath"], ev["recordingSeconds"] = recorded, round(video_at, 1)
         elif recorded:
-            ev["browserRecordings"] = [{"screen": engine, "path": recorded,
+            ev["browserRecordings"] = [{"screen": engine, "path": recorded, "place": pid,
                                         "seconds": round(video_at, 1),
-                                        "device": BROWSER_NAMES.get(engine, engine)}]
+                                        "device": BROWSER_NAMES.get(engine, engine)
+                                        + (f" from {place['name']}" if place else "")}]
         if recorded:
             try:
                 ev["clips"] = await make_clips(browser, results, evidence.upload, workdir,
                                                video_at, recording=out_video)
             except Exception as err:
                 log.warning("clips failed: %s", err)
-        if engine == "chrome":
+        if main:
             sheet = (await browser.sh(
                 "ls /tmp/*contact*.png /tmp/screen-0*.png 2>/dev/null | head -1",
                 check=False)).strip()
@@ -736,7 +802,8 @@ async def page_checks(browser: BrowserSandbox, backend: Backend, inputs: dict, g
 
 
 async def keep_capture(browser: BrowserSandbox, captures: list[dict], result: CriterionResult,
-                       local: Path, path: str, screen: str, engine: str) -> None:
+                       local: Path, path: str, screen: str, engine: str,
+                       place: dict | None = None) -> None:
     """The page a check was judged on: its elements and address, with the screenshot already
     taken (a browser at pixel ratio 1, so the elements' boxes are the screenshot's pixels)."""
     from PIL import Image
@@ -755,7 +822,8 @@ async def keep_capture(browser: BrowserSandbox, captures: list[dict], result: Cr
                          "screen": name, "png": str(local), "snap": dom, "imagePath": path,
                          "width": width, "height": height, "url": url,
                          "title": (outs[2].strip().splitlines() or [""])[-1][:200],
-                         "elements": compact(dom)})
+                         "elements": compact(dom), "place": (place or {}).get("id"),
+                         "placeLabel": (place or {}).get("label")})
     except Exception as err:  # the result stands without it
         log.info("capture of criterion %s: %s", result.position, err)
 
@@ -831,8 +899,29 @@ async def main() -> None:
             "agentNotes": "Stopped at the run time limit."})
     except Exception as err:
         log.exception("run failed")
-        await backend.event(type="error", error=f"{type(err).__name__}: {err}"[:1000])
+        await backend.event(type="error", error=plain_error(err)[:1000])
         raise
+
+
+def plain_error(err: Exception) -> str:
+    """What the run's page says when the runner stops: the runner's own errors are written for
+    people (a device or an exit point that did not start), anything else gets one plain sentence
+    and the error's kind for whoever reads TestNinja's logs."""
+    from .devices import DeviceError
+    from .exits import ExitError
+    if isinstance(err, (DeviceError, ExitError)):
+        return str(err)
+    if isinstance(err, asyncio.TimeoutError):
+        return "A step took longer than TestNinja waits for. Re-run it."
+    name = type(err).__name__
+    if "Sandbox" in name or "Daytona" in name:
+        return ("The browser TestNinja tests in stopped working. Re-run it; if it keeps "
+                f"happening, TestNinja's logs have the details ({name}).")
+    if any(k in name for k in ("HTTP", "Connect", "Timeout", "Network")):
+        return ("TestNinja lost its connection to the browser or the model halfway. Re-run it "
+                f"({name}).")
+    return (f"The test runner stopped unexpectedly ({name}). Re-run it; if it keeps happening, "
+            "TestNinja's logs have the details.")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@
 // one row, seen once more.
 import React, { useState } from 'react';
 import {
-  Accessibility, AlertTriangle, Bot, Bug, CircleSlash, ExternalLink, FileWarning, Gauge, ImageOff, Link2Off, MousePointerClick, RotateCcw, ServerCrash, Type, Zap,
+  Accessibility, AlertTriangle, Bot, Bug, CircleSlash, ExternalLink, FileWarning, Gauge, ImageOff, Languages, LayoutPanelTop, Link2Off, MousePointerClick, RotateCcw, ServerCrash, SpellCheck, Type, Zap,
 } from 'lucide-react';
 import { problemBug, problemPrompt, updateProblem } from '../api.js';
 import { ago, cn, openLink, plural } from '@/lib/utils';
@@ -19,6 +19,7 @@ import { copyText, Message } from '@/components/kit';
 export const KIND_ICON = {
   crash: Zap, error: FileWarning, request: ServerCrash, broken_link: Link2Off, a11y: Accessibility,
   visual: ImageOff, slow: Gauge, behaviour: MousePointerClick, content: Type,
+  layout: LayoutPanelTop, wording: SpellCheck, translation: Languages,
 };
 const SEVERITY = {
   high: { label: 'High', tone: 'danger', text: 'text-danger-text' },
@@ -157,10 +158,3 @@ function Facts({ p }) {
   );
 }
 
-// How many problems, by severity, in a few words.
-export function problemWords(counts) {
-  const c = counts || {};
-  const total = (c.high || 0) + (c.medium || 0) + (c.low || 0);
-  if (!total) return 'No open problems';
-  return `${plural(total, 'open problem')}${c.high ? `, ${c.high} high` : ''}`;
-}

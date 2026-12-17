@@ -1,5 +1,6 @@
 // What a person can do with one criterion's result, at the foot of its card in the panel.
 //
+// Any result: copy a link that opens the recording at this criterion.
 // A failure (or an unverified check): create a bug (prefilled, with similar open bugs shown
 // first), copy a prompt for a coding agent, post it on the pull request for the team's coding
 // agent, accept it as a known issue. Any result: comment, say the result is wrong. A pass: keep it
@@ -8,7 +9,7 @@
 // Forms open in place under the card (no modals: Jira's tall iframe can put them out of view).
 import React, { useState } from 'react';
 import {
-  Bot, Bug, Check, ClipboardCopy, Flag, MessageSquare, MoreHorizontal, Pin, ShieldCheck, X,
+  Bot, Bug, Check, ClipboardCopy, Flag, Link2, MessageSquare, MoreHorizontal, Pin, ShieldCheck, X,
   ChevronRight,
 } from 'lucide-react';
 import {
@@ -119,6 +120,11 @@ export default function CriterionActions({ r, run, isLatest, codingAgent, site, 
               }, null)}>Keep as a standing check</MenuItem>
             )}
             {(problem || passed) && <MenuSeparator />}
+            {run.watchUrl && (
+              <MenuItem icon={<Link2 />} onSelect={() => act(async () => {
+                await copyText(`${run.watchUrl}&c=${r.position}`);
+              }, 'Link copied. It opens the recording at this criterion, for anyone who has it.')}>Copy link to this moment</MenuItem>
+            )}
             <MenuItem icon={<MessageSquare />} onSelect={() => setMode('comment')}>Comment</MenuItem>
             <MenuItem icon={<Flag />} onSelect={() => setMode('wrong')}>This result is wrong</MenuItem>
           </MenuContent>

@@ -4,7 +4,7 @@
 // runs without a pull request are compared with, and whether new serious accessibility issues
 // need a reason to approve (like a failure new in the pull request).
 import React, { useEffect, useState } from 'react';
-import { Eye, PersonStanding } from 'lucide-react';
+import { Eye, Languages, PersonStanding, ScanEye } from 'lucide-react';
 import { getChecks, saveChecks } from '../api.js';
 import { Button } from '@/components/ui/button';
 import { Card, Field, Input, Segmented, Switch } from '@/components/ui/controls';
@@ -29,18 +29,18 @@ export default function Checks() {
     );
   }
   const set = (k) => (v) => { setDraft((d) => ({ ...d, [k]: v })); setDone(false); };
-  const changed = ['visual', 'a11y', 'standard', 'compareAddress', 'gate'].some((k) => (draft[k] || null) !== (saved[k] || null));
+  const changed = ['visual', 'a11y', 'standard', 'compareAddress', 'gate', 'uiReview', 'l10n'].some((k) => (draft[k] ?? null) !== (saved[k] ?? null));
   const save = async () => {
     setBusy(true);
     try {
-      const s = await saveChecks({ visual: draft.visual, a11y: draft.a11y, standard: draft.standard, compareAddress: (draft.compareAddress || '').trim() || null, gate: draft.gate });
+      const s = await saveChecks({ visual: draft.visual, a11y: draft.a11y, standard: draft.standard, compareAddress: (draft.compareAddress || '').trim() || null, gate: draft.gate, uiReview: draft.uiReview !== false, l10n: draft.l10n || 'auto' });
       setSaved(s); setDraft(s); setError(null); setDone(true);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   return (
     <div className="flex flex-col gap-5">
       <SectionHead title="Page checks" action={<Button variant="primary" disabled={!changed} loading={busy} onClick={save}>{done && !changed ? 'Saved' : 'Save'}</Button>}>
-        After testing the criteria, TestNinja opens every page it visited again, on the preview and on the address it compares with, and checks how it looks and how accessible it is.
+        After testing the criteria, TestNinja opens every page it visited again and looks it over: how it changed, how accessible it is, what a careful tester would flag, and how it reads in another language or country.
       </SectionHead>
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
       <Card className="rounded-[18px] p-5">
@@ -76,6 +76,23 @@ export default function Checks() {
             </Field>
           </div>
         )}
+      </Card>
+      <Card className="rounded-[18px] p-5">
+        <CardHead title={<span className="flex items-center gap-2"><ScanEye className="size-4 text-muted" aria-hidden="true" />UI review</span>}
+          action={<Switch checked={draft.uiReview !== false} onCheckedChange={set('uiReview')} aria-label="Review pages like a tester" />}>
+          Each page looked over the way a careful tester would: typos and placeholder text, text cut off or sticking out, overlapping or misaligned elements, broken links and images, pages that scroll sideways on a phone, labels that mislead. Every problem goes on the app map, ready to file as a bug.
+        </CardHead>
+      </Card>
+      <Card className="rounded-[18px] p-5">
+        <CardHead title={<span className="flex items-center gap-2"><Languages className="size-4 text-muted" aria-hidden="true" />Localization</span>}>
+          For a run in another language or from another country: text left untranslated, several languages on one screen, prices in another country’s currency, numbers and dates in another format, translations cut off by longer words, and right-to-left languages laid out left to right.
+        </CardHead>
+        <div className="mt-5 grid gap-5 @3xl:grid-cols-2">
+          <Field label="Check" hint={draft.l10n === 'always' ? 'Every run, against the browser’s language (English when none is set).' : draft.l10n === 'off' ? 'Not checked.' : 'Runs with a language (a preset) or from a place (Places tab).'}>
+            <Segmented label="Localization" value={draft.l10n || 'auto'} onChange={set('l10n')}
+              options={[{ value: 'auto', label: 'Runs in another language or place' }, { value: 'always', label: 'Every run' }, { value: 'off', label: 'Off' }]} />
+          </Field>
+        </div>
       </Card>
     </div>
   );

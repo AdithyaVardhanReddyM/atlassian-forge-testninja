@@ -48,6 +48,7 @@ KINDS = {
     "crash": "Crash", "error": "Page error", "request": "Failed request",
     "broken_link": "Broken link", "a11y": "Accessibility", "visual": "Looks broken",
     "slow": "Slow screen", "behaviour": "Unexpected behaviour", "content": "Wrong content",
+    "layout": "Layout", "wording": "Wording", "translation": "Translation",
 }
 SEVERITIES = ("high", "medium", "low")
 STRATEGIES = {
@@ -57,6 +58,15 @@ STRATEGIES = {
             "move on; don't fill in forms beyond what you need to get somewhere.",
     "deep": "Take each flow end to end, the way a real user would: create something, find it, "
             "change it, and use the forms with good and bad input.",
+    "unpredictable": "Use the app the unpredictable way real people do, to find what scripted "
+                     "tests never try: after a main button, go back, then forward twice "
+                     "(history tool); reload in the middle of a form; press a send button twice "
+                     "quickly; leave a form half filled, go elsewhere and come back; open the "
+                     "same screen in two ways; type odd input (a very long text, emoji, only "
+                     "spaces, a negative number, text in another script, characters like "
+                     "<>'\"&). Take a new path each time rather than one you took before. "
+                     "Report anything that breaks, loses or doubles data, or ends in a confusing "
+                     "state.",
 }
 # Where each web explorer starts when the team gave no focus and the map knows too little to
 # hand out areas: different directions, so they don't walk the same path side by side.
@@ -150,7 +160,12 @@ class ExploreIn(BaseModel):
     builds: dict[str, str] | None = None        # platform -> app build id
     explorers: int = Field(default=3, ge=1, le=MAX_EXPLORERS)
     minutes: int = 10
-    strategy: Literal["balanced", "wide", "deep"] = "balanced"
+    strategy: Literal["balanced", "wide", "deep", "unpredictable"] = "balanced"
+    # The team's own way to explore, in their words ("after each button, go back before
+    # going forward twice"), added to the strategy.
+    instructions: str | None = Field(default=None, max_length=1000)
+    # Explore as a visitor from this place (places.py): its exit point, language and time zone.
+    place: str | None = Field(default=None, max_length=60)
     focus: str | None = Field(default=None, max_length=2000)
     avoid: str | None = Field(default=None, max_length=1000)
     allowChanges: bool = False
@@ -245,6 +260,9 @@ async def start_exploration(installation_id: str, body: ExploreIn, *, trigger: s
             if body.accountId else (await default_account_id(conn, installation_id))
         n = body.explorers if web else min(body.explorers, 2)    # phones cost device minutes
         foci = split_focus(body.focus, n)
+        from .places import normalise as known_places
+        place = (await known_places(conn, installation_id, [body.place]) or [None])[0] \
+            if getattr(body, "place", None) else None
         plan = []
         for i in range(n):
             given = (body.plan or [])[i] if body.plan and i < len(body.plan) else None
@@ -259,14 +277,18 @@ async def start_exploration(installation_id: str, body: ExploreIn, *, trigger: s
             """insert into explorations (installation_id, app, address, screens, app_builds,
                                          explorers, minutes, strategy, focus, avoid,
                                          allow_changes, a11y, account_id, plan, trigger,
-                                         pull_request_id, commit_sha, started_by)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                         pull_request_id, commit_sha, started_by, instructions,
+                                         place)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s)
                returning id""",
             (installation_id, app, address, web + phones,
              json.dumps({p: app_builds.summary(b) for p, b in builds.items()}) if builds else None,
              n, body.minutes, body.strategy, (body.focus or "").strip() or None,
              (body.avoid or "").strip() or None, body.allowChanges, body.a11y, account,
-             json.dumps(plan), trigger, pull_request_id, commit, started_by))).fetchone()
+             json.dumps(plan), trigger, pull_request_id, commit, started_by,
+             (getattr(body, "instructions", None) or "").strip() or None,
+             place))).fetchone()
         exploration_id = str(row[0])
         label = app_label(app)[0]
         for i in range(n):
@@ -284,7 +306,7 @@ async def start_exploration(installation_id: str, body: ExploreIn, *, trigger: s
                 screens=screens,
                 app_builds={p: app_builds.summary(b) for p, b in builds.items()} if not web else None,
                 devices=devices if not web else None, exploration_id=exploration_id,
-                explorer=i + 1, app=app)
+                explorer=i + 1, app=app, places=[place] if place and web else None)
         # A web exploration with app builds too: one more explorer on the phones.
         if web and phones:
             await conn.execute("update explorations set explorers = explorers + 1 where id = %s",
@@ -328,7 +350,10 @@ async def explorer_inputs(conn, run_id: str) -> dict | None:
     others = [o for o in others if o]
     return {"id": str(e["id"]), "explorer": me, "explorers": e["explorers"], "app": e["app"],
             "appLabel": app_label(e["app"])[0], "minutes": e["minutes"],
-            "strategy": e["strategy"], "strategyText": STRATEGIES.get(e["strategy"], ""),
+            "strategy": e["strategy"],
+            "strategyText": STRATEGIES.get(e["strategy"], "") + (
+                f"\nThe team asks you to explore this way too: {e['instructions']}"
+                if e.get("instructions") else ""),
             "focus": focus, "sharedFocus": e["focus"],
             "avoid": e["avoid"] or DEFAULT_AVOID, "allowChanges": e["allow_changes"],
             "a11y": e["a11y"], "trigger": e["trigger"], "othersFocus": others,
@@ -532,7 +557,7 @@ async def add_move(conn, inst: str, app: str, from_path: str, to_path: str, via:
 
 async def add_problem(conn, inst: str, app: str, path: str, item: dict, *,
                       run_id: str | None, exploration_id: str | None, platform: str,
-                      device: str | None) -> None:
+                      device: str | None) -> str | None:
     kind = item.get("problemKind") if item.get("problemKind") in KINDS else "behaviour"
     severity = item.get("severity") if item.get("severity") in SEVERITIES else "medium"
     title = " ".join(str(item.get("title") or KINDS[kind]).split())[:200]
@@ -552,7 +577,7 @@ async def add_problem(conn, inst: str, app: str, path: str, item: dict, *,
     evidence = {k: v for k, v in (item.get("evidence") or {}).items()
                 if k in ("imagePath", "width", "height", "url", "method", "status", "console",
                          "rule", "help", "elements", "seconds", "box", "steps", "helpUrl")}
-    await conn.execute(
+    cur = await conn.execute(
         """insert into map_problems (installation_id, app, path, fingerprint, kind, severity,
                                      title, detail, evidence, platform, device, exploration_id,
                                      run_id)
@@ -566,10 +591,13 @@ async def add_problem(conn, inst: str, app: str, path: str, item: dict, *,
                                                      excluded.severity)
                                       < array_position(array['high','medium','low'],
                                                        map_problems.severity)
-                                 then excluded.severity else map_problems.severity end""",
+                                 then excluded.severity else map_problems.severity end
+           returning id""",
         (inst, app, path, fp, kind, severity, title,
          (str(item.get("detail") or "")[:2000] or None), json.dumps(evidence), platform,
          (device or None), exploration_id, run_id))
+    row = await cur.fetchone()
+    return str(row[0]) if row else None
 
 
 async def on_map_event(conn, run_id: str, item: dict) -> None:

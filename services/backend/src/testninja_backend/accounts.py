@@ -173,7 +173,7 @@ async def accounts_check(body: AccountRef,
             log.exception("login check launch failed")
             await conn.execute(
                 "update runs set state = 'error', finished_at = now(), error = %s where id = %s",
-                (f"The test runner could not start: {err}", run_id))
+                ("TestNinja could not start a test runner just now. Try again in a minute.", run_id))
     return {"accounts": await list_accounts(ctx.installation_id), "runId": str(run_id)}
 
 

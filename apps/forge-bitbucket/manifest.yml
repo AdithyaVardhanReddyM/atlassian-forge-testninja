@@ -1,5 +1,7 @@
-# TestNinja for Bitbucket: forwards pull request events to the TestNinja backend and asks it
-# whether a pull request may merge. All logic lives in the backend (Forge Remote).
+# TestNinja for Bitbucket: forwards pull request events to the TestNinja backend, asks it
+# whether a pull request may merge, and shows TestNinja's card on the pull request page. All
+# logic lives in the backend (Forge Remote). The card is the Jira app's Custom UI bundle, copied
+# into static/ by `npm --prefix ../forge-atlassian/static/results run build`.
 modules:
   trigger:
     - key: testninja-pr-events
@@ -25,8 +27,22 @@ modules:
       triggers:
         - on-code-pushed
         - on-merge
+  bitbucket:repoPullRequestCard:
+    # In the pull request's sidebar: the merge check's reason, the work item, the run on the
+    # current commit with each criterion and the recording, and Approve, Request changes and
+    # Test again (backend bbcard.py).
+    - key: testninja-bb-card
+      title: TestNinja
+      resource: results
+      resolver:
+        endpoint: testninja-bb-ui
   endpoint:
     # Keys are limited to 23 characters.
+    - key: testninja-bb-ui
+      remote: testninja-backend
+      auth:
+        appSystemToken:
+          enabled: true
     - key: testninja-bb-events
       remote: testninja-backend
       route:
@@ -56,7 +72,13 @@ remotes:
       - storage
     storage:
       inScopeEUD: true
+resources:
+  - key: results
+    path: static/results/dist
 permissions:
+  content:
+    styles:
+      - unsafe-inline
   scopes:
     - read:pullrequest:bitbucket
     - write:pullrequest:bitbucket
