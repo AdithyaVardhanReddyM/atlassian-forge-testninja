@@ -171,8 +171,12 @@ async def context(conn, pr: dict, st: dict) -> dict:
                              "areas": g.get("areas") or [], "picked": g.get("pickedSuite") or 0,
                              "files": g.get("files") or 0}
         ctx["screens"] = run.get("screens") or [run.get("viewport") or "desktop"]
-        from . import analysis, pagechecks
+        from . import analysis, coverage, pagechecks
         ctx["pages"] = await pagechecks.run_summary(conn, str(run["id"]))
+        try:
+            ctx["coverage"] = await coverage.run_summary(conn, str(run["id"]))
+        except Exception as err:  # the comment goes out without it
+            log.info("coverage for the comment: %s", err)
         ctx["analyses"] = await analysis.for_run(conn, str(run["id"]))
         cur = await conn.execute(
             """select position, expected, observed, started_at_s, judged_at_s,
@@ -302,6 +306,10 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
         if ctx.get("media"):
             out += [f"![Blast radius]({imp['image']})", ""]
 
+    # Where the run went in the app, and what the change reaches that it never opened.
+    if finished:
+        out += coverage_lines(ctx.get("coverage"))
+
     # How the pages look against the target branch, and how accessible they are.
     if finished:
         out += page_lines(ctx.get("pages"), branch)
@@ -347,6 +355,26 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     while out and out[-1] == "":
         out.pop()
     return "\n".join(out)
+
+
+def coverage_lines(cov: dict | None) -> list[str]:
+    """One line: the screens the run reached, how much of them it tried, and the screens the
+    change reaches that it never opened."""
+    if not cov or not cov.get("screens"):
+        return []
+    n = len(cov["screens"])
+    line = f"🧭 **Coverage:** reached {_n(n, 'screen')}"
+    if cov.get("pct") is not None:
+        line += f" and tried {cov['pct']}% of what can be done on {'it' if n == 1 else 'them'}"
+    line += "."
+    missed = cov.get("notReached") or []
+    if missed:
+        names = ", ".join(f"`{m['path']}`" + (f" ({cell(m['title'])})" if m.get("title") else "")
+                          for m in missed[:3])
+        more = f" and {len(missed) - 3} more" if len(missed) > 3 else ""
+        line += (f" Not opened, though this change reaches {'it' if len(missed) == 1 else 'them'}:"
+                 f" {names}{more}.")
+    return [line, ""]
 
 
 def result_label(r: dict, run: dict | None, branch: str) -> str:

@@ -26,8 +26,8 @@ import RichText, { shortUrl } from '../RichText.jsx';
 const SOURCE_ICON = { confluence: BookOpen, jira: Layers, link: Link2, openapi: FileCode2, text: FileText };
 const SOURCE_WORD = { confluence: 'Confluence page', jira: 'Work item', link: 'Link', openapi: 'API description', text: 'Notes' };
 
-export default function Suites({ site }) {
-  const [view, setView] = useState({ name: 'list' });
+export default function Suites({ site, openId }) {
+  const [view, setView] = useState(openId ? { name: 'suite', id: openId } : { name: 'list' });
   if (view.name === 'new') return <SuiteEditor onCancel={() => setView({ name: 'list' })} onSaved={(id) => setView({ name: 'suite', id })} />;
   if (view.name === 'suite') return <SuiteDetail id={view.id} site={site} onBack={() => setView({ name: 'list' })} />;
   return <SuiteList onNew={() => setView({ name: 'new' })} onOpen={(id) => setView({ name: 'suite', id })} />;

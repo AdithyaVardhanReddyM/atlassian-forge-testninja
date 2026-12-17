@@ -3,22 +3,52 @@
 //                without a run or approval, and the latest runs
 //   Report       the quality report: every run of a period in charts (Report.jsx), which can be
 //                published to Confluence as a page with the same charts
+//   Coverage     where the team's tests go in the app and where they never go (Coverage.jsx)
 //   Test suites  lasting tests proposed from documents and the app
-// One project or all.
-import React, { useEffect, useState } from 'react';
-import { BookOpen, ExternalLink, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
+// One project or all. The view is in the address (…/coverage), so a link can open it.
+import React, { useEffect, useRef, useState } from 'react';
+import { view } from '@forge/bridge';
+import { BookOpen, ExternalLink, FolderKanban, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
 import { getDashboard, getQuality, publishQuality } from '../api.js';
 import { ago, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Field, Input, Segmented } from '@/components/ui/controls';
+import { Input, Segmented } from '@/components/ui/controls';
 import Suites from '../suites/Suites.jsx';
+import Coverage from './Coverage.jsx';
 import Report from './Report.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
 
+const TABS = ['overview', 'report', 'coverage', 'suites'];
+
 export default function Hub() {
-  const [tab, setTab] = useState('overview');
+  const [tab, setTabState] = useState('overview');
+  const [suiteOpen, setSuiteOpen] = useState(null);
+  const history = useRef(null);
+  useEffect(() => {
+    // The page's own address: /coverage, /suites… opens that view (links from work items, pull
+    // request comments and Confluence pages land on the coverage map this way).
+    let off = null;
+    try {
+      view.createHistory?.().then((h) => {
+        history.current = h;
+        const first = (h.location?.pathname || '').split('/').filter(Boolean)[0];
+        if (TABS.includes(first)) setTabState(first);
+        off = h.listen?.((loc) => {
+          const next = ((loc?.pathname || loc?.location?.pathname || '')).split('/').filter(Boolean)[0];
+          if (TABS.includes(next)) setTabState(next);
+        });
+      }).catch(() => {});
+    } catch { /* outside Jira */ }
+    return () => { try { off?.(); } catch { /* ignore */ } };
+  }, []);
+  const setTab = (next) => {
+    setTabState(next);
+    if (next !== 'suites') setSuiteOpen(null);
+    try { history.current?.push(`/${next}`); } catch { /* ignore */ }
+  };
+  const openSuite = (id) => { setSuiteOpen(id || null); setTab('suites'); };
   const [project, setProject] = useState('');
   const [applied, setApplied] = useState('');
   const [data, setData] = useState(null);
@@ -42,43 +72,60 @@ export default function Hub() {
     try { setPublished(await publishQuality(applied || null, Number(days))); setError(null); } catch (e) { setError(e.message); } finally { setPublishing(false); }
   };
   const site = data?.site;
+  const projectFilter = (
+    <form role="search" className="relative w-44" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
+      <FolderKanban className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+      <Input value={project} onChange={(e) => setProject(e.target.value)} onBlur={() => setApplied(project.trim().toUpperCase())}
+        placeholder="All projects" aria-label="Project key, or empty for every project" title="A project key, such as KAN. Empty shows every project." className="pl-8" />
+    </form>
+  );
   const SUBTITLE = {
     overview: 'What needs a reviewer, what is failing, and what slipped through',
     report: 'Every run rolled up: pass rate, why checks fail, accessibility and visual changes',
     suites: 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app',
+    coverage: 'Where your tests go in the app, and where they never go',
   };
   return (
     <TooltipProvider>
       <div className="@container min-h-screen bg-bg px-6 py-7 text-fg">
-        <div className="mx-auto flex max-w-[1040px] flex-col gap-6">
-          <header className="flex flex-wrap items-end gap-4">
+        {/* One width for every view (the coverage map needs the room), so switching views never
+            moves the title or the switcher. */}
+        <div className="mx-auto flex max-w-[1320px] flex-col gap-6">
+          {/* The header holds only the title and the view switcher, so the switcher stays in one
+              place on every view; filters live in the toolbar under it. */}
+          <header className="flex flex-wrap items-center gap-4">
             <NinjaMark size={40} />
             <div className="min-w-[220px] flex-1">
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">TestNinja</h1>
               <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'suites', label: 'Test suites' }]} />
-            {tab !== 'suites' && <form className="w-48" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
-              <Field label="Project" optional>
-                <Input value={project} onChange={(e) => setProject(e.target.value)} onBlur={() => setApplied(project.trim().toUpperCase())} placeholder="All projects" />
-              </Field>
-            </form>}
+            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'coverage', label: 'Coverage' }, { value: 'suites', label: 'Test suites' }]} />
           </header>
-          {tab === 'suites' && <Suites site={site} />}
-          {tab === 'report' && (
+          {tab !== 'suites' && tab !== 'coverage' && (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <Segmented label="Period" value={days} onChange={setDays}
-                options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
-              <span className="flex items-center gap-2">
-                {published && (
-                  <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>
+              <div className="flex flex-wrap items-center gap-3">
+                {projectFilter}
+                {tab === 'report' && (
+                  <Segmented label="Period" value={days} onChange={setDays}
+                    options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
                 )}
-                <Button loading={publishing} disabled={!quality?.hasData} onClick={publish} title="Write this report to a Confluence page, with the same charts">
-                  {!publishing && <BookOpen aria-hidden="true" />}{published ? 'Published, update again' : 'Publish to Confluence'}
-                </Button>
-              </span>
+              </div>
+              {tab === 'report' && (
+                <span className="flex items-center gap-2">
+                  {published && (
+                    <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>
+                  )}
+                  <Button loading={publishing} disabled={!quality?.hasData} onClick={publish} title="Write this report to a Confluence page, with the same charts">
+                    {!publishing && <BookOpen aria-hidden="true" />}{published ? 'Published, update again' : 'Publish to Confluence'}
+                  </Button>
+                </span>
+              )}
             </div>
           )}
+          {tab === 'suites' && <Suites key={suiteOpen || 'list'} site={site} openId={suiteOpen} />}
+          {/* The coverage map puts the project filter in its own toolbar, beside the app and the
+              period, so the view has one row of controls like the others. */}
+          {tab === 'coverage' && <Coverage project={applied || null} site={site} onOpenSuite={openSuite} filter={projectFilter} />}
           {tab === 'report' && error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
           {tab === 'report' && (quality ? <Report data={quality} /> : (
             <div className="grid gap-4 @3xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-56 @3xl:col-span-2" /><Skeleton className="h-56" /></div>

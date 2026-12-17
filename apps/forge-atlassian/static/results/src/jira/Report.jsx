@@ -13,7 +13,7 @@
 // in the Confluence macro. Charts follow components/charts.jsx; text stays in text colours.
 import React from 'react';
 import {
-  AlertTriangle, ArrowDownRight, ArrowUpRight, Repeat, Eye, Gauge, PersonStanding, ShieldAlert, Timer, TrendingUp,
+  AlertTriangle, ArrowDownRight, ArrowUpRight, Repeat, Eye, Gauge, PersonStanding, Route, ShieldAlert, Timer, TrendingUp, Waypoints,
 } from 'lucide-react';
 import { cn, openLink, plural } from '@/lib/utils';
 import { Badge, Card } from '@/components/ui/controls';
@@ -176,8 +176,21 @@ function Tiles({ t, days, period, compact }) {
     <Tile key="visual" icon={<Eye />} label="Pages changed visually" value={t.visual.value}
       delta={<span className="text-xs text-fg-2">{t.visual.unexplained ? <><strong className="font-semibold text-danger-text">{t.visual.unexplained}</strong> not explained or accepted yet</> : 'All explained or accepted'}</span>} />,
   ];
+  // Coverage map figures (coverage.py), when TestNinja has mapped an app in this period.
+  const cov = t.coverage;
+  const withCoverage = !compact && cov && cov.value != null;
+  if (withCoverage) {
+    tiles.push(
+      <Tile key="coverage" icon={<Waypoints />} label="Interactions tested" value={cov.value} unit="%"
+        delta={<Delta value={cov.value} previous={cov.previous} upIsGood unit=" pts" period={period} />}
+        foot={<span className="text-xs text-muted">On the screens tests reach, from the coverage map</span>} />,
+      <Tile key="screens" icon={<Route />} label="Screens reached" value={cov.reached}
+        delta={<Delta value={cov.reached} previous={cov.reachedBefore} upIsGood period={period} />}
+        foot={<span className="text-xs text-muted">{cov.known - cov.reached > 0 ? `${cov.known - cov.reached} known screens no test opened` : 'Every known screen'}</span>} />,
+    );
+  }
   const shown = compact ? [tiles[0], tiles[1], tiles[4], tiles[5]] : tiles;
-  return <div className={cn('grid grid-cols-2 gap-4', compact ? '@xl:grid-cols-4' : '@2xl:grid-cols-3 @7xl:grid-cols-6')}>{shown}</div>;
+  return <div className={cn('grid grid-cols-2 gap-4', compact ? '@xl:grid-cols-4' : withCoverage ? '@2xl:grid-cols-4' : '@2xl:grid-cols-3 @7xl:grid-cols-6')}>{shown}</div>;
 }
 
 // ---------------------------------------------------------------- why checks failed

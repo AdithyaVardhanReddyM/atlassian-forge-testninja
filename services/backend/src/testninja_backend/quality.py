@@ -384,6 +384,20 @@ async def report_for(installation_id: str, project: str | None, days: int,
         data = only_keys(data, visible)
     out = compute(data, days)
     out["project"] = project
+    # Interactions tested on the screens tests reach (coverage.py), against the period before.
+    from . import coverage
+    now = datetime.now(UTC)
+    since = now - timedelta(days=days)
+    try:
+        cur = await coverage.overall(installation_id, project, since, now)
+        before = await coverage.overall(installation_id, project, since - timedelta(days=days),
+                                        since)
+        out["tiles"]["coverage"] = {"value": cur["pct"], "previous": before["pct"],
+                                    "reached": cur["reached"], "known": cur["known"],
+                                    "reachedBefore": before["reached"] if before["known"] else None}
+    except Exception as err:  # the report shows without it
+        log.warning("coverage tile: %s", err)
+        out["tiles"]["coverage"] = {"value": None, "previous": None}
     return out
 
 
@@ -472,6 +486,10 @@ def page_adf(report: dict, site: str, macro: dict | None) -> dict:
         ["Pages changed visually", str(tiles["visual"]["value"]),
          f"{tiles['visual']['unexplained']} not explained or accepted yet"],
     ]
+    cov = tiles.get("coverage") or {}
+    if cov.get("value") is not None:
+        rows.append(["Interactions tested (coverage map)", f"{cov['value']}%",
+                     delta(cov["value"], cov.get("previous"), True)])
     content = [
         panel("info", p(t(f"TestNinja's quality report for "
                           f"{report.get('project') or 'every project'}, the last {days} days. "

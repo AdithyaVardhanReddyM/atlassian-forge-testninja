@@ -33,6 +33,7 @@ from .agent import CriterionResult, RunState, build_agent, task_message  # noqa:
 from .apitools import secret_values  # noqa: E402
 from .capture import after_criterion, masker, start_network, stop_network, summarise_failures  # noqa: E402
 from .clips import make_clips  # noqa: E402
+from .coverage import PageLog  # noqa: E402
 from .live import StepLog, frames_to_video, record_frames, start_relay  # noqa: E402
 from .sandbox import ENGINES, BrowserSandbox, SandboxCommandError, open_browser_sandbox  # noqa: E402
 
@@ -322,7 +323,7 @@ async def test_run(backend: Backend) -> None:
     finally:
         await steps.close()
     lists = ("notTested", "actions", "nextNotes", "network", "console", "vitals",
-             "browserRecordings", "deviceRecordings", "appProblems", "pages")
+             "browserRecordings", "deviceRecordings", "appProblems", "pages", "coverage")
     ev: dict = {k: [] for k in lists}
     for part in parts:
         if isinstance(part, BaseException):
@@ -483,6 +484,8 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                   "guidance": inputs.get("guidance"), "api_hosts": api_hosts}
         next_notes: list[str] = []
         values: dict = {}
+        # One page log for every screen and attempt in this browser: the coverage map's input.
+        pagelog = PageLog()
 
         def tester(crit: list[str], pos: list[int], *, screen: str, attempt: int,
                    started: float, judged: float) -> RunState:
@@ -492,7 +495,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                           last_judged_at=judged, actions=actions, not_tested=not_tested,
                           on_result=report, next_notes=next_notes, steps=steps,
                           screen=screen, api_hosts=api_hosts, access_for=backend.access_for,
-                          secrets=secrets)
+                          secrets=secrets, pagelog=pagelog)
             st.api.values = values           # saved values carry across screens and retries
             return st
 
@@ -575,7 +578,8 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         network = network_segments(rows, segments)
         ev: dict = {"notTested": not_tested, "actions": actions[-400:],
                     "nextNotes": next_notes[:3], "network": network, "console": console,
-                    "vitals": vitals}
+                    "vitals": vitals,
+                    "coverage": [{**p, "browser": engine} for p in pagelog.export()]}
         checks = inputs.get("pageChecks") or {}
         if engine == "chrome" and (checks.get("visual") or checks.get("a11y")) \
                 and not backend.cancelled and not usage.get("limitHit"):

@@ -41,6 +41,10 @@ Rules:
   Never ask for passwords: the site's saved test account is used, and accounts are managed in
   TestNinja's settings.
 - To run a suite, call run_test_suite; for its results, suite_results.
+- Questions about what the tests cover, miss or never touch ("which screens are untested",
+  "what do our tests never do on checkout"): call coverage_gaps, with screen paths when the
+  person names screens. Say the figure is "up to" a share of interactions, list the gaps that
+  matter most first, and link the coverage map.
 - If you are asked something unrelated to testing, say what you can help with.
 """
 
@@ -216,9 +220,22 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
             return f"No test suite called {suite}."
         return (await suites.results_text(installation, found))[0]
 
+    async def coverage_gaps(repository: str = "", screens: list[str] | None = None) -> str:
+        """Where the team's tests go in the app and where they never go: each screen's share of
+        interactions tested and the gaps to cover first. repository: workspace/repo or
+        owner/repo (default: the most recently tested app). screens: paths such as
+        "/checkout" to look at only those."""
+        from . import mcp_server, suites
+        res = await mcp_server.coverage_tool(installation, {"repository": repository,
+                                                           "paths": screens or []})
+        hub = suites.hub_url(site)
+        text = res["content"][0]["text"]
+        return text + (f"\n\nCoverage map: {hub}/coverage" if hub else "")
+
     agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
-                            test_work_item, create_test_suite, run_test_suite, suite_results])
+                            test_work_item, create_test_suite, run_test_suite, suite_results,
+                            coverage_gaps])
     runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
     session = await runner.session_service.create_session(app_name="testninja-chat",
                                                           user_id="rovo")

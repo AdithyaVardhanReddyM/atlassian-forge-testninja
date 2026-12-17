@@ -45,11 +45,12 @@ from .pagechecks import router as pagechecks_router
 from .quality import router as quality_router
 from .live import router as live_router
 from .suites import router as suites_router
+from .coverage import router as coverage_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.12.1"
+VERSION = "0.13.0"
 
 
 @asynccontextmanager
@@ -94,6 +95,7 @@ app.include_router(impact_router)
 app.include_router(analysis_router)
 app.include_router(pagechecks_router)
 app.include_router(quality_router)
+app.include_router(coverage_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

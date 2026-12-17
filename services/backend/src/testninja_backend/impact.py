@@ -46,7 +46,7 @@ Changed files (path, lines added/removed, start of the patch when known):
 Acceptance criteria of the work item (always tested):
 {criteria}
 
-Pages of the app the team's suites found:
+Screens of the app (path, and title when known) that TestNinja's runs and suites found:
 {pages}
 
 Tests in the team's suites (pick from these):
@@ -55,6 +55,8 @@ Tests in the team's suites (pick from these):
 Return:
 {{"areas": [{{"name": "a user-facing area or flow, 1-3 words, e.g. Checkout",
              "files": ["changed file paths in this area"],
+             "pages": ["screen paths this area shows on, from the list above, or routes the
+                        file paths name (app/settings/billing/page.tsx is /settings/billing)"],
              "why": "under 12 words"}}],
  "criteria": [{{"n": 1, "areas": ["area names this criterion checks"]}}],
  "tests": [{{"ref": "T3", "areas": ["area names"], "why": "under 12 words"}}],
@@ -62,7 +64,8 @@ Return:
  "summary": "one plain sentence: what the change reaches"}}
 
 Rules:
-- 1 to 6 areas, named as a user would name them, not as code folders. Shared code (styles,
+- 1 to 6 areas, named as a user would name them, not as code folders. Give each area the
+  screens a person would open to see the change (at most 4); none when you cannot tell. Shared code (styles,
   utilities, API clients, auth) reaches every area that uses it.
 - Pick a test only when a changed area is what it checks, or the change could plausibly break
   it. Pick at most {max_picked}. Picking none is fine when nothing in the suites is reached.
@@ -164,7 +167,11 @@ async def analyze(conn, pr: dict, ticket: dict) -> dict | None:
     if not files:
         return None
     refs = {f"T{i}": t for i, t in enumerate(tests[:100], 1)}
-    pages = [p for s in suites for p in (s.get("pages") or [])][:40]
+    from .coverage import known_screens
+    app = f"{pr.get('host')}:{(pr.get('repo_full_name') or '').lower()}"
+    screens = await known_screens(conn, installation, app, 50)
+    pages = [{"title": s["title"] or "", "url": s["path"]} for s in screens]
+    pages += [p for s in suites for p in (s.get("pages") or [])][:max(0, 60 - len(pages))]
     prompt = PROMPT.format(
         title=pr.get("title") or f"#{pr.get('pr_number')}",
         ticket=f"{pr.get('issue_key')} {ticket.get('summary') or ''}",
@@ -173,7 +180,8 @@ async def analyze(conn, pr: dict, ticket: dict) -> dict | None:
                            else "") for f in files[:150]),
         criteria="\n".join(f"{i}. {c}" for i, c in enumerate(ticket.get("criteria") or [], 1))
         or "(none)",
-        pages="\n".join(f"- {p.get('title')}: {p.get('url')}" for p in pages) or "(none yet)",
+        pages="\n".join(f"- {p.get('url')}" + (f" ({p['title']})" if p.get("title") else "")
+                        for p in pages) or "(none yet)",
         tests="\n".join(f"{ref}: [{t['suite_name']} / {t['group_name']}] {t['title']}"
                         for ref, t in refs.items()) or "(no suites yet)",
         max_picked=MAX_PICKED)
@@ -213,7 +221,9 @@ def build_graph(pr: dict, files: list[dict], ticket: dict, answer: dict,
         aid = f"a{i}"
         area_ids[a["name"].strip().lower()] = aid
         nodes.append({"id": aid, "kind": "area", "label": a["name"].strip()[:30],
-                      "why": (a.get("why") or "")[:120], "hit": True})
+                      "why": (a.get("why") or "")[:120], "hit": True,
+                      "pages": [str(x)[:200] for x in (a.get("pages") or [])
+                                if isinstance(x, str) and x.strip()][:4]})
     shown_files = []
     for f in files[:40]:
         fid = f"f{len(shown_files)}"

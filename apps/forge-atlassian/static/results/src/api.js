@@ -186,3 +186,10 @@ export const publishQuality = async (project, days) => (DEV ? { url: '#', title:
 // Settings: visual and accessibility checks.
 export const getChecks = async () => (DEV ? (await mock).mockChecks() : call('/forge/settings/checks', {}));
 export const saveChecks = async (s) => (DEV ? (await mock).mockChecks(s) : call('/forge/settings/checks/save', s));
+
+// The coverage map (TestNinja page): screens, controls and gaps per app, worked out from every
+// run's own steps; covering gaps (exploring into a suite), a Jira work item, a Confluence page.
+export const getCoverage = async (app, days, project) => (DEV ? (await mock).mockCoverage(app, days) : call('/forge/coverage/map', { app: app || null, days, project: project || null }));
+export const coverGaps = async (payload) => (DEV ? { suiteId: 's1', runId: 'run-explore', gaps: payload.gaps.length } : call('/forge/coverage/cover', payload));
+export const coverageTask = async (payload) => (DEV ? { key: 'KAN-12', url: '#' } : call('/forge/coverage/task', payload));
+export const publishCoverage = async (app, days, project) => (DEV ? { url: '#', title: 'Test coverage: shop' } : call('/forge/coverage/publish', { app, days, project: project || null }));

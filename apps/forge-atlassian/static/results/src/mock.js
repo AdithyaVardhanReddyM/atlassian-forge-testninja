@@ -228,7 +228,14 @@ const consoleLog = [
 ];
 const vitals = [{ url: 'https://demo.playwright.dev/todomvc/#/', lcp: 920, fcp: 410, cls: 0.02, inp: 180, ttfb: 88, position: 1, screen: 'desktop' },
   { url: 'https://demo.playwright.dev/todomvc/#/cart', lcp: 3100, fcp: 900, cls: 0.18, inp: 260, ttfb: 620, position: 3, screen: 'desktop' }];
-const rich = { ...finished, pullRequest: '482', commit: 'abc1234def', trigger: 'pr', screens: ['desktop', 'firefox'],
+const RUN_COVERAGE = { app: 'github:acme/shop', appLabel: 'shop', host: 'github', pct: 38, done: 11, need: 29, mapUrl: '#',
+  screens: [
+    { path: '/cart', title: 'Your cart', pct: 64, done: 7, need: 11, checks: 3, missing: [{ name: 'Promo code', role: 'textbox', missing: ['Never sent empty'] }, { name: 'Remove …', role: 'button', missing: ['Never clicked'] }] },
+    { path: '/checkout', title: 'Checkout', pct: 30, done: 3, need: 10, checks: 1, missing: [{ name: 'Express delivery', role: 'radio', missing: ['Never clicked'] }, { name: 'Postcode', role: 'textbox', missing: ['Never sent empty'] }, { name: 'Country', role: 'combobox', missing: ['Only “United Kingdom” picked'] }] },
+    { path: '/products/:id', title: 'Product', pct: 13, done: 1, need: 8, checks: 0, missing: [{ name: 'Size', role: 'combobox', missing: ['No value picked'] }] },
+  ],
+  notReached: [{ path: '/checkout/payment', title: 'Payment', area: 'Payments' }] };
+const rich = { ...finished, pullRequest: '482', commit: 'abc1234def', trigger: 'pr', screens: ['desktop', 'firefox'], coverage: RUN_COVERAGE,
   results: [...results.map((r) => ({ ...r, screen: 'desktop' })), { ...apiResult, screen: 'desktop' }, { ...suiteResult, screen: 'desktop' }, firefoxResult], impact: IMPACT,
   counts: { passed: 4, failed: 2, could_not_verify: 0, not_tested: 0, overridden: 0, pending: 0 },
   evidence: { ...finished.evidence, network, console: consoleLog, vitals,
@@ -489,7 +496,8 @@ export function mockQuality(days = 30) {
     period: { days, from: day(0), to: day(days) }, project: 'KAN', hasData: true, site: 'https://opensoftware.atlassian.net',
     tiles: { passRate: { value: 78, previous: 71 }, runs: { value: 64, previous: 41 }, checks: { value: 386, previous: 240 },
       flaky: { value: 3, previous: 5 }, alwaysFailing: { value: 2, previous: 2 }, newFailures: { value: 4, previous: 6 },
-      a11y: { value: 23, previous: 31, new: 3, score: 91 }, visual: { value: 7, unexplained: 2, previous: 4 } },
+      a11y: { value: 23, previous: 31, new: 3, score: 91 }, visual: { value: 7, unexplained: 2, previous: 4 },
+      coverage: { value: 49, previous: 41, reached: 9, known: 15, reachedBefore: 7 } },
     days: series, runHistory,
     categories: [{ category: 'app_bug', count: 21, previous: 26 }, { category: 'api_error', count: 6, previous: 4 }, { category: 'test_issue', count: 4, previous: 3 },
       { category: 'environment', count: 5, previous: 9 }, { category: 'intended_change', count: 2, previous: 0 }, { category: 'flaky', count: 3, previous: 5 }],
@@ -513,4 +521,14 @@ export function mockQuality(days = 30) {
       { key: 'KAN-2', path: '/settings', screen: 'phone', what: 'The Save button wraps onto two lines.', runId: 'r2', at: new Date().toISOString() }] },
     slowPages: [{ url: 'https://ninja-tasks.vercel.app/reports', lcp: 4100, key: 'KAN-7' }, { url: 'https://ninja-tasks.vercel.app/', lcp: 2900, key: 'KAN-2' }],
   };
+}
+
+// The coverage map, made by the backend's own compute() from a sample shop (see
+// services/backend coverage.py). ?coverage=none shows the empty state.
+export async function mockCoverage(app) {
+  const data = (await import('./mock-coverage.json')).default;
+  if (new URLSearchParams(window.location.search).get('coverage') === 'none') {
+    return { apps: [], app: null, period: { days: 30 }, summary: null, areas: [], screens: [], gaps: [], tests: {} };
+  }
+  return { ...data, app: data.app, appInfo: data.apps.find((a) => a.id === (app || data.app)) || data.appInfo };
 }

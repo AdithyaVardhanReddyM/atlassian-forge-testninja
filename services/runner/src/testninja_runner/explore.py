@@ -25,6 +25,7 @@ from .access import wait_until_ready
 from .agent import RunState, browser_tools, build_model, fixed
 from .apitools import secret_values
 from .capture import start_network, stop_network
+from .coverage import PageLog
 from .live import StepLog, start_relay
 from .sandbox import open_browser_sandbox
 
@@ -264,7 +265,7 @@ async def explore_run(backend, inputs: dict) -> None:
                          password=password, password_hosts=inputs.get("passwordHosts"),
                          preview_url=preview, steps=steps, screen="desktop",
                          api_hosts=inputs.get("apiHosts"), access_for=backend.access_for,
-                         secrets=secrets)
+                         secrets=secrets, pagelog=PageLog())
         steps.add("screen", "Reading the documents", screen="desktop", at=0.0)
         extra = await read_sources(browser, suite, backend.access_for)
         max_tests = max(5, min(60, int(suite.get("maxTests") or 25)))
@@ -289,6 +290,9 @@ async def explore_run(backend, inputs: dict) -> None:
         ev["network"] = [{**r, "at": None, "position": None, "screen": "desktop"}
                          for r in rows][-600:]
         ev["actions"] = state.actions[-400:]
+        # The screens and controls exploring found: the map learns the app's pages from them
+        # (what exploring clicks is not counted as tested).
+        ev["coverage"] = [{**p, "browser": "chrome"} for p in state.pagelog.export()]
         summary = next((n["text"] for n in notes if n["kind"] == "summary"), None)
         ev["agentNotes"] = summary or (f"Proposed {len(proposals)} tests from {len(pages)} pages."
                                        if proposals else "The explorer proposed no tests.")

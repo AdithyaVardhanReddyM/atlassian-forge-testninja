@@ -20,6 +20,7 @@ from google.adk.models.lite_llm import LiteLlm
 
 from .access import host_allowed
 from .apitools import ApiState
+from .coverage import PageLog
 from .live import StepLog, describe, element_names
 from .sandbox import BrowserSandbox, SandboxCommandError
 
@@ -163,6 +164,8 @@ class Checklist:
     steps: StepLog | None = None
     screen: str | None = None
     api: ApiState = field(default_factory=ApiState)
+    # The pages the tester saw and the controls it used, for the coverage map (coverage.py).
+    pagelog: PageLog | None = None
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
@@ -246,6 +249,8 @@ def reporting_tools(state: Checklist) -> list:
             state.api.since_last_result())
         state.last_judged_at = now
         state.results.append(result)
+        if state.pagelog is not None:
+            state.pagelog.on_result(result.position)
         word = {"passed": "Passed", "failed": "Failed",
                 "could_not_verify": "Could not verify"}[status]
         if state.steps is not None:
@@ -307,6 +312,8 @@ def browser_tools(state: RunState) -> list:
             out = await state.browser.browser(*args, log_as=shown)
         except SandboxCommandError as err:
             out = f"ERROR: {err.output[-800:] or err}"
+        if state.pagelog is not None and not out.startswith("ERROR"):
+            state.pagelog.on_action(list(args), state.current_position())
         if words:
             state.step("action", words, ok=False if out.startswith("ERROR") else None)
         if args and args[0] not in ("snapshot", "get"):
@@ -316,9 +323,12 @@ def browser_tools(state: RunState) -> list:
     async def snapshot() -> str:
         """Return the current page as an accessibility tree of interactive elements with
         references such as @e3, plus the page title and URL."""
-        tree = await _run("snapshot", "-i")
+        tree = await _run("snapshot", "-i", "-u")
         state.names = element_names(tree)
         url = await _run("get", "url")
+        if state.pagelog is not None and not tree.startswith("ERROR"):
+            state.pagelog.on_snapshot(url, tree, position=state.current_position(),
+                                      screen=state.screen)
         return f"URL: {url}\n{tree}"
 
     async def click(ref: str) -> str:
@@ -420,6 +430,8 @@ def browser_tools(state: RunState) -> list:
             try:
                 await state.browser.browser_locked("fill", ref, state.password,
                                                    log_as=["fill", ref, "***"])
+                if state.pagelog is not None:
+                    state.pagelog.on_action(["fill", ref, "***"], state.current_position())
                 state.step("action", "Type the test account's password into "
                            + state.names.get(ref, "the password field"))
                 return "Password typed."

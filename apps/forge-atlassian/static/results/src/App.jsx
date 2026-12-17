@@ -26,6 +26,7 @@ import Analysis from './panel/Analysis.jsx';
 import ApiEvidence from './panel/ApiEvidence.jsx';
 import Visual from './panel/Visual.jsx';
 import Impact from './panel/Impact.jsx';
+import RunCoverage from './panel/RunCoverage.jsx';
 import LiveRun from './panel/LiveRun.jsx';
 import Logs from './panel/Logs.jsx';
 import CriterionActions, { CriterionNotes } from './panel/CriterionActions.jsx';
@@ -547,6 +548,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       </ol>
 
       {run.impact && <Impact impact={run.impact} results={run.results} />}
+      {!active && run.coverage && <RunCoverage coverage={run.coverage} />}
       {!active && run.pageChecks && (
         <div id="tn-page-checks" className="flex scroll-mt-4 flex-col gap-4">
           <Visual data={run.pageChecks} me={me} readOnly={readOnly} onChange={onChanged} />

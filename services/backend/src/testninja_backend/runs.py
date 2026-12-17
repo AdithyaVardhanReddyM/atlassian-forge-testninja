@@ -99,8 +99,12 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
         from .impact import for_run
         out["impact"] = await for_run(conn, str(run["impact_id"]))
     if with_links:
-        from . import analysis, pagechecks
+        from . import analysis, coverage, pagechecks
         out["pageChecks"] = await pagechecks.for_run(conn, run_id)
+        try:
+            out["coverage"] = await coverage.run_view(conn, run)
+        except Exception as err:  # the results show without it
+            log.warning("coverage of run %s: %s", run_id, err)
         found = await analysis.for_run(conn, run_id)
         for r in out["results"]:
             if r["position"] in found:
@@ -864,6 +868,13 @@ async def runner_event(event: RunnerEvent,
                     if ev.get("pages"):
                         from .pagechecks import save_pages
                         await save_pages(conn, run_id, ev["pages"])
+                    if ev.get("coverage"):
+                        from .coverage import save_run_pages
+                        try:
+                            async with conn.transaction():
+                                await save_run_pages(conn, run_id, ev["coverage"])
+                        except Exception as err:  # the run's results stand without its map
+                            log.warning("coverage of %s not kept: %s", run_id, err)
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s
@@ -903,6 +914,8 @@ async def runner_event(event: RunnerEvent,
         in_background(reports.on_run_finished(run_id))
         in_background(analyse_then_follow_up(run_id))
         in_background(suites.on_run_finished(run_id))
+        from . import coverage
+        in_background(coverage.on_run_finished(run_id))
     return {"ok": True}
 
 

@@ -35,7 +35,7 @@ modules:
       conversationStarters:
         - What failed in this sprint?
         - Which work items are waiting for approval?
-        - What can you do?
+        - What do our tests never cover?
       productContexts:
         - jira
       protocols:

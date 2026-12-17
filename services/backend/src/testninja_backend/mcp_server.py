@@ -31,7 +31,7 @@ from .screens import ORDER
 log = logging.getLogger("testninja.mcp")
 router = APIRouter()
 
-SERVER = {"name": "testninja", "title": "TestNinja", "version": "0.8.0"}
+SERVER = {"name": "testninja", "title": "TestNinja", "version": "0.9.0"}
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_WAIT_S = 50
 KEY_PREFIX = "tnk_"
@@ -128,6 +128,19 @@ TOOLS = [
      "description": "A suite's latest run: summary and each failed test with what was seen.",
      "inputSchema": {"type": "object", "required": ["suite"], "properties": {
          "suite": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "get_coverage", "title": "Get test coverage gaps",
+     "description": "Where the team's tests go in the app and where they never go (TestNinja's "
+                    "coverage map, from every run's own steps): each screen's share of "
+                    "interactions tested, and the gaps worth covering first (controls never "
+                    "used, fields never sent empty, boxes never turned off, screens no test "
+                    "opens). Give `paths` (screens your change touches, e.g. /settings/billing) "
+                    "to see only those screens and their gaps.",
+     "inputSchema": {"type": "object", "properties": {
+         "repository": {"type": "string", "description": "workspace/repo or owner/repo; "
+                                                         "default: the most recently tested."},
+         "paths": {"type": "array", "items": {"type": "string"}},
+         "days": {"type": "integer", "minimum": 1, "maximum": 365}}},
      "annotations": {"readOnlyHint": True}},
 ]
 
@@ -231,6 +244,8 @@ async def call_tool(installation: str, name: str | None, args: dict) -> dict:
             return await get_failures(installation, args)
         if name in ("list_suites", "run_suite", "get_suite_results"):
             return await suite_tool(installation, name, args)
+        if name == "get_coverage":
+            return await coverage_tool(installation, args)
     except CannotStart as err:
         return tool_result(str(err), error=True)
     return tool_result(f"Unknown tool {name}", error=True)
@@ -265,6 +280,41 @@ async def suite_tool(installation: str, name: str, args: dict) -> dict:
                            {"run_id": run_id})
     text, data = await suites.results_text(installation, suite)
     return tool_result(text, data)
+
+
+async def coverage_tool(installation: str, args: dict) -> dict:
+    from . import coverage
+    days = max(1, min(365, int(args.get("days") or 30)))
+    repo = str(args.get("repository") or "").strip().lower()
+    async with db.pool.connection() as conn:
+        apps = await coverage.list_apps(conn, installation)
+    app = next((a["id"] for a in apps if repo and a["id"].endswith(f":{repo}")), None)
+    data = await coverage.build_map(installation, app, days)
+    if not data["app"]:
+        return tool_result("No coverage map yet: TestNinja has not tested this app.")
+    wanted = {coverage.screen_path(p) or p for p in args.get("paths") or []}
+    screens = [s for s in data["screens"] if not wanted or s["path"] in wanted]
+    gaps = [g for g in data["gaps"] if not wanted or g["path"] in wanted][:25]
+    sm = data["summary"]
+    label, _ = coverage.app_label(data["app"])
+    lines = [f"{label}, last {days} days: up to {sm['pct']}% of interactions tested on "
+             f"{sm['reached']} of {sm['known']} screens; {sm['gaps']} gaps."
+             if sm["pct"] is not None else f"{label}: no tested screens in the last {days} days."]
+    for s in screens[:40]:
+        figure = "not opened by any test" if s["state"] == "unvisited" else f"{s['pct']}%"
+        lines.append(f"- {s['path']}{' (' + s['title'] + ')' if s.get('title') else ''}: {figure}")
+    if gaps:
+        lines += ["", "Gaps, most important first:"]
+        lines += [f"- {coverage.where(g['path'])}: {g['name']}: {'; '.join(g['missing'])}"
+                  + (f" ({', '.join(g['reasons'])})" if g["reasons"] else "") for g in gaps]
+    if wanted and not screens:
+        lines.append("None of those screens has been opened by a TestNinja run yet.")
+    return tool_result("\n".join(lines), {
+        "app": data["app"], "summary": sm,
+        "screens": [{k: s.get(k) for k in ("path", "title", "state", "pct", "done", "need")}
+                    for s in screens[:60]],
+        "gaps": [{k: g.get(k) for k in ("path", "name", "role", "state", "missing", "reasons",
+                                        "high")} for g in gaps]})
 
 
 # ---------------------------------------------------------------- tools

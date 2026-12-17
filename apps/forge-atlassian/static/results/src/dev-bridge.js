@@ -26,6 +26,12 @@ export const view = {
   },
   theme: { enable: async () => {} },
   submit: async (data) => { console.log('view.submit', data); },
+  // A global page's own address: ?path=/coverage opens that view of the TestNinja page.
+  createHistory: async () => ({
+    location: { pathname: params().get('path') || '/' },
+    push: (path) => { const p = params(); p.set('path', path); window.history.replaceState(null, '', `?${p}`); },
+    listen: () => () => {},
+  }),
   close: async () => { console.log('view.close'); },
 };
 export const router = { open: async (url) => { window.open(url, '_blank', 'noopener'); }, navigate: async (url) => { window.open(url, '_blank', 'noopener'); } };
