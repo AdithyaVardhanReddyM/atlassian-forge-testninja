@@ -102,6 +102,16 @@ class Backend:
         self._access[host] = headers
         return headers
 
+    async def compare(self) -> dict:
+        """The address pages are compared with (the pull request's target branch, or the team's
+        staging address) and its access headers; {} when there is none."""
+        try:
+            r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/compare", timeout=90)
+            return r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError) as err:
+            log.warning("could not read the compared address: %s", err)
+            return {}
+
     async def frame(self, screen: str, jpeg: bytes) -> None:
         """The newest picture of a phone's screen, for the live view."""
         try:
@@ -312,7 +322,7 @@ async def test_run(backend: Backend) -> None:
     finally:
         await steps.close()
     lists = ("notTested", "actions", "nextNotes", "network", "console", "vitals",
-             "browserRecordings", "deviceRecordings", "appProblems")
+             "browserRecordings", "deviceRecordings", "appProblems", "pages")
     ev: dict = {k: [] for k in lists}
     for part in parts:
         if isinstance(part, BaseException):
@@ -428,6 +438,9 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         console: list[dict] = []
         vitals: list[dict] = []
         current_screen = {"name": groups[0][0]}
+        # The pages of the app the tester was on, per screen, for the visual and accessibility
+        # checks after the criteria (pages.py).
+        visited: dict[str, list[str]] = {}
 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
@@ -447,9 +460,11 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                                 blocker=blocker, attempts=result.attempt,
                                 startedAt=result.started_at, judgedAt=result.at_seconds,
                                 screenshotPath=path, steps=result.steps, api=result.api)
-            messages, vital = await after_criterion(
+            messages, vital, page_url = await after_criterion(
                 browser, engine=engine, position=result.position, at=result.at_seconds,
                 screen=current_screen["name"], mask=mask)
+            if page_url:
+                visited.setdefault(current_screen["name"], []).append(page_url)
             console.extend(messages)
             if vital:
                 vitals.append(vital)
@@ -561,6 +576,15 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         ev: dict = {"notTested": not_tested, "actions": actions[-400:],
                     "nextNotes": next_notes[:3], "network": network, "console": console,
                     "vitals": vitals}
+        checks = inputs.get("pageChecks") or {}
+        if engine == "chrome" and (checks.get("visual") or checks.get("a11y")) \
+                and not backend.cancelled and not usage.get("limitHit"):
+            try:
+                ev["pages"] = await page_checks(
+                    browser, backend, inputs, groups, visited, checks, evidence, workdir,
+                    password, password_hosts, api_hosts, secrets, mask, usage, steps, t0)
+            except Exception as err:  # the criteria's results stand without these checks
+                log.warning("page checks failed: %s", err)
         out_video = f"/tmp/run-{engine}.webm"
         recorded = None
         try:
@@ -601,6 +625,60 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
             await browser.delete()
         except Exception as err:
             log.warning("sandbox delete failed: %s", err)
+
+
+async def page_checks(browser: BrowserSandbox, backend: Backend, inputs: dict, groups: list,
+                      visited: dict[str, list[str]], checks: dict, evidence: Evidence,
+                      workdir: Path, password: str | None, password_hosts: list[str] | None,
+                      api_hosts: list[str] | None, secrets: list[str], mask, usage: dict,
+                      steps: StepLog | None, t0: float) -> list[dict]:
+    """Visual changes and accessibility of the pages the tester visited, on each Chrome screen
+    size it tested (pages.py). Runs after the recording and the network log have stopped."""
+    from .pages import check_pages, origin, visited_pages
+    preview = inputs["previewUrl"]
+    compare = await backend.compare() if checks.get("visual") or checks.get("compare") else {}
+    if compare.get("url") and compare.get("headers"):
+        # The compared address may sit behind the same kind of protection as the preview.
+        await browser.browser("open", compare["url"], "--headers", json.dumps(compare["headers"]),
+                              timeout=60, check=False,
+                              log_as=["open", compare["url"], "--headers", "<access>"])
+    hosts = list(password_hosts or [])
+    if compare.get("url"):
+        host = origin(compare["url"]).split("://", 1)[-1]
+        if password_hosts is not None and host not in hosts:
+            hosts.append(host)
+    ticket = "\n".join(x for x in (inputs.get("ticketSummary"), inputs.get("ticketContext"),
+                                   "Acceptance criteria:\n" + "\n".join(
+                                       f"- {c['text']}" for c in inputs["criteria"])) if x)
+
+    def state_factory(base: str, goal: str) -> RunState:
+        return RunState(browser=browser, criteria=[goal], positions=[0], password=password,
+                        password_hosts=hosts if password_hosts is not None else None,
+                        preview_url=base, actions=[], not_tested=[], next_notes=[],
+                        steps=None, screen="desktop", api_hosts=api_hosts,
+                        access_for=backend.access_for, secrets=secrets)
+
+    pages: list[dict] = []
+    session: dict = {}
+    deadline = t0 + RUN_DEADLINE_S - 60
+    for screen, _ in groups:
+        if screen not in VIEWPORTS or time.monotonic() > deadline:
+            continue
+        urls = visited_pages(visited.get(screen, []), preview)
+        if not urls:
+            continue
+        await use_screen(browser, screen)
+        if inputs.get("colorScheme") in ("dark", "light"):
+            await browser.browser("set", "media", inputs["colorScheme"], check=False)
+        pages += await check_pages(
+            browser, screen=screen, urls=urls, preview=preview, compare=compare,
+            tags=checks.get("tags") if checks.get("a11y") else None,
+            visual=bool(checks.get("visual")), workdir=workdir, upload=evidence.upload,
+            prefix=inputs["evidencePrefix"], ticket=ticket, usage=usage,
+            account=inputs.get("account") if password else None,
+            state_factory=state_factory, mask=mask, steps=steps, deadline=deadline,
+            session=session)
+    return pages
 
 
 SCREEN_WORDS = {"desktop": "a desktop screen", "tablet": "a tablet screen",

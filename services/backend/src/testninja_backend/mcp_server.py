@@ -99,9 +99,11 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "get_failures", "title": "Get TestNinja failures",
      "description": "Everything needed to fix what failed in the latest run (or one run): per "
-                    "failed criterion the expected and observed behaviour, a screenshot link "
-                    "and the moment in the recording; plus console errors and failed network "
-                    "requests seen during the run.",
+                    "failed criterion the expected and observed behaviour, TestNinja's root cause "
+                    "analysis (category, the key error, the likely place in the diff, a suggested "
+                    "fix), a screenshot link and the moment in the recording; console errors and "
+                    "failed network requests; accessibility issues this change brings in (WCAG, "
+                    "elements, how to fix); and visual changes the work item does not explain.",
      "inputSchema": {"type": "object", "properties": {
          "issue_key": {"type": "string"}, "run_id": {"type": "string"},
          "commit": {"type": "string"}}},
@@ -393,6 +395,20 @@ async def get_failures(installation: str, args: dict) -> dict:
             lines.append(f"  Observed: {reports.plain(r['observed'], 1200)}")
         if r.get("mainStatus") == "failed":
             lines.append("  This also fails on the branch the pull request merges into.")
+        a = r.get("analysis")
+        if a:
+            lines.append(f"  Likely cause ({a.get('categoryLabel')}, {a.get('confidence')} "
+                         f"confidence): {reports.plain(a.get('explanation'), 700)}")
+            if a.get("headline"):
+                lines.append(f"  Key error: {reports.plain(a['headline'], 300)}")
+            code = a.get("code") or {}
+            focus = next((x for x in code.get("lines") or [] if x.get("focus")), {})
+            if code.get("file"):
+                lines.append(f"  Likely place: {code['file']}"
+                             + (f":{focus['n']}" if focus.get("n") else "")
+                             + (f" ({code['why']})" if code.get("why") else ""))
+            if a.get("fix"):
+                lines.append(f"  Suggested fix: {reports.plain(a['fix'], 400)}")
         if r.get("screenshotUrl"):
             lines.append(f"  Screenshot: {r['screenshotUrl']}")
         if has_video:
@@ -401,7 +417,26 @@ async def get_failures(installation: str, args: dict) -> dict:
                       "screen": r.get("screen"), "status": r["status"],
                       "expected": r.get("expected"), "observed": r.get("observed"),
                       "blocker": r.get("blocker"), "alsoFailsOnMain": r.get("mainStatus") == "failed",
-                      "screenshotUrl": r.get("screenshotUrl")})
+                      "screenshotUrl": r.get("screenshotUrl"), "analysis": r.get("analysis")})
+    # Accessibility issues this change brings in, and visual changes nobody asked for.
+    pages = (run.get("pageChecks") or {}).get("pages") or []
+    a11y_new = [(p, x) for p in pages for x in ((p.get("a11y") or {}).get("rules") or [])
+                if x.get("newElements")]
+    if a11y_new:
+        lines += ["", "Accessibility issues this change brings in:"]
+        for p, x in a11y_new[:10]:
+            lines.append(f"  - {x['impact']}: {x.get('help')} (WCAG {', '.join(x.get('wcag') or []) or '-'}) "
+                         f"on {p['url']}")
+            for n in [n for n in x.get("nodes") or [] if n.get("new")][:3]:
+                lines.append(f"      {n.get('target')}: {reports.plain(n.get('html'), 200)}")
+                if n.get("summary"):
+                    lines.append(f"      {reports.plain(n['summary'], 300)}")
+    unexplained = [(p, c) for p in pages if (p.get("visual") or {}).get("state") == "changed"
+                   and (p.get("review") or {}).get("decision") != "accepted"
+                   for c in (p.get("triage") or {}).get("changes") or [] if not c.get("expected")]
+    if unexplained:
+        lines += ["", "Visual changes the work item does not explain:"]
+        lines += [f"  - {p['path']} ({p['screen']}): {c.get('what')}" for p, c in unexplained[:8]]
     console = ev.get("consoleErrors") or []
     requests = ev.get("failedRequests") or []
     if console:
@@ -414,7 +449,13 @@ async def get_failures(installation: str, args: dict) -> dict:
     return tool_result("\n".join(lines), {
         "runId": run["id"], "issueKey": run["issueKey"], "state": run["state"],
         "summary": run["summary"], "commit": run.get("commit"), "previewUrl": run["previewUrl"],
-        "failures": items, "consoleErrors": console[:30], "failedRequests": requests[:30]})
+        "failures": items, "consoleErrors": console[:30], "failedRequests": requests[:30],
+        "accessibilityNew": [{"page": p["url"], "rule": x["id"], "impact": x["impact"],
+                              "help": x.get("help"), "wcag": x.get("wcag"),
+                              "elements": [n for n in x.get("nodes") or [] if n.get("new")]}
+                             for p, x in a11y_new[:10]],
+        "visualUnexplained": [{"page": p["url"], "screen": p["screen"], "what": c.get("what")}
+                              for p, c in unexplained[:8]]})
 
 
 # ---------------------------------------------------------------- helpers

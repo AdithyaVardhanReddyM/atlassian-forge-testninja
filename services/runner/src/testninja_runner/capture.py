@@ -163,17 +163,19 @@ SEP = "@@TESTNINJA@@"
 
 async def after_criterion(browser: BrowserSandbox, *, engine: str, position: int, at: float,
                           screen: str, mask) -> tuple[list[dict], dict | None]:
-    """Console messages and page errors since the last criterion, then clear them; and the
-    page's web vitals. Returns (messages, vitals)."""
+    """Console messages and page errors since the last criterion, then clear them; the page's
+    web vitals; and the address the page is on. Returns (messages, vitals, url)."""
     cmds = [["console", "--json"], ["console", "--clear"], ["errors", "--json"],
-            ["errors", "--clear"]]
+            ["errors", "--clear"], ["get", "url"]]
     if engine != "firefox":
         cmds.append(["vitals", "--json"])
     try:
         outs = await browser.browser_many(cmds, separator=SEP)
     except Exception as err:  # evidence must never cost a result
         log.warning("console read failed: %s", err)
-        return [], None
+        return [], None, None
+    lines = [x.strip() for x in outs[4].splitlines() if x.strip().startswith("http")]
+    page_url = lines[-1] if lines else None
     messages: list[dict] = []
     try:
         for m in json.loads(outs[0])["data"]["messages"][-100:]:
@@ -194,9 +196,9 @@ async def after_criterion(browser: BrowserSandbox, *, engine: str, position: int
     except (json.JSONDecodeError, KeyError, TypeError, IndexError):
         pass
     vitals = None
-    if len(outs) > 4:
+    if len(outs) > 5:
         try:
-            v = json.loads(outs[4])["data"]
+            v = json.loads(outs[5])["data"]
             lcp = (v.get("lcp") or {}).get("startTime")
             vitals = {"url": mask(v.get("url")), "lcp": lcp, "fcp": v.get("fcp"),
                       "cls": (v.get("cls") or {}).get("score"), "inp": v.get("inp"),
@@ -205,7 +207,7 @@ async def after_criterion(browser: BrowserSandbox, *, engine: str, position: int
                 vitals = None
         except (json.JSONDecodeError, KeyError, TypeError, IndexError, AttributeError):
             pass
-    return messages, vitals
+    return messages, vitals, page_url
 
 
 def summarise_failures(network: list[dict], messages: list[dict]) -> tuple[list[dict], list[dict]]:

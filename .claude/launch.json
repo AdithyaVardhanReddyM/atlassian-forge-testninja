@@ -4,8 +4,30 @@
     {
       "name": "results-panel",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["--prefix", "apps/forge-atlassian/static/results", "vite", "apps/forge-atlassian/static/results", "--port", "5179", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "apps/forge-atlassian/static/results",
+        "vite",
+        "apps/forge-atlassian/static/results",
+        "--port",
+        "5179",
+        "--strictPort"
+      ],
       "port": 5179
+    },
+    {
+      "name": "results-panel-2",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        "apps/forge-atlassian/static/results",
+        "vite",
+        "apps/forge-atlassian/static/results",
+        "--port",
+        "5181",
+        "--strictPort"
+      ],
+      "port": 5181
     }
   ]
 }

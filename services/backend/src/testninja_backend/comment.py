@@ -88,7 +88,7 @@ def cell(text: str | None) -> str:
 
 
 def _n(n: int, word: str) -> str:
-    plural = {"criterion": "criteria"}.get(word, word + "s")
+    plural = {"criterion": "criteria", "more criterion": "more criteria"}.get(word, word + "s")
     return f"{n} {word}" if n == 1 else f"{n} {plural}"
 
 
@@ -171,6 +171,9 @@ async def context(conn, pr: dict, st: dict) -> dict:
                              "areas": g.get("areas") or [], "picked": g.get("pickedSuite") or 0,
                              "files": g.get("files") or 0}
         ctx["screens"] = run.get("screens") or [run.get("viewport") or "desktop"]
+        from . import analysis, pagechecks
+        ctx["pages"] = await pagechecks.run_summary(conn, str(run["id"]))
+        ctx["analyses"] = await analysis.for_run(conn, str(run["id"]))
         cur = await conn.execute(
             """select position, expected, observed, started_at_s, judged_at_s,
                       screenshot_path is not null as shot, clip_path is not null as clip
@@ -298,6 +301,10 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
         out += [line, ""]
         if ctx.get("media"):
             out += [f"![Blast radius]({imp['image']})", ""]
+
+    # How the pages look against the target branch, and how accessible they are.
+    if finished:
+        out += page_lines(ctx.get("pages"), branch)
 
     # A section per failed or unverified criterion.
     if finished:
@@ -485,6 +492,19 @@ def sections(results: list[dict], ctx: dict, branch: str, gh: bool, link: str) -
         if observed:
             out += (["**Observed:**", "", observed, ""] if observed.startswith("- ")
                     else [f"**Observed:** {observed}", ""])
+        a = (ctx.get("analyses") or {}).get(r["position"])
+        if a:
+            from .analysis import cause_line
+            line = cause_line(a)
+            if line:
+                label, _, cause = line.partition(": ")
+                out += [f"🔎 **{label}:** {clean(cause, 400)}", ""]
+            code = a.get("code")
+            if code and code.get("file"):
+                focus = next((x for x in code.get("lines") or [] if x.get("focus")), None)
+                at = f"#L{focus['n']}" if focus and focus.get("n") else ""
+                out += [f"Look at `{cell(code['file'])}{at.replace('#L', ':')}`"
+                        + (f": {clean(code.get('why'), 160)}" if code.get("why") else ""), ""]
         if media:
             out += picture(r, d, ctx, gh)
     if len(rest) > MAX_SECTIONS:
@@ -493,6 +513,58 @@ def sections(results: list[dict], ctx: dict, branch: str, gh: bool, link: str) -
         (ctx.get("evidence") or {}).get("recording")
     if not media and has_evidence:
         out += [f"Screenshots and the recording are on {link}.", ""]
+    return out
+
+
+def page_lines(pages: dict | None, branch: str) -> list[str]:
+    """Visual changes and accessibility of the pages the tester visited (pagechecks.py)."""
+    if not pages:
+        return []
+    out: list[str] = []
+    where = f"`{pages['compareLabel']}`" if pages.get("compareLabel") else branch
+    v = pages.get("visual") or {}
+    if v.get("compared"):
+        if v.get("changed"):
+            line = (f"👁️ **Visual changes:** {v['changed']} of {_n(v['compared'], 'page')} "
+                    f"{'looks' if v['changed'] == 1 else 'look'} different from {where}")
+            if v.get("unexplained"):
+                line += f"; {_n(v['unexplained'], 'change')} the work item does not explain."
+            elif v.get("unreviewed"):
+                line += ("; look at it on the work item to accept or reject it."
+                         if v["changed"] == 1 else
+                         "; look at them on the work item to accept or reject them.")
+            else:
+                line += ", all explained by the work item."
+            out += [line]
+            for c in pages.get("unexplainedChanges") or []:
+                out.append(f"- `{cell(c['path'])}` ({c['screen']}): {cell(c.get('what'))}")
+        else:
+            out += [f"👁️ **Visual changes:** none, {_n(v['compared'], 'page')} look the same as "
+                    f"{where}."]
+        out.append("")
+    a = pages.get("a11y")
+    if a:
+        std = a.get("standard") or "WCAG"
+        sev = a.get("newBySeverity") or {}
+        worst = ", ".join(f"{sev[k]} {k}" for k in ("critical", "serious", "moderate", "minor")
+                          if sev.get(k))
+        if a.get("new") is not None:
+            if a["new"]:
+                line = (f"♿ **Accessibility ({std}):** {_n(a['new'], 'new issue')} in this pull "
+                        f"request ({worst}); {a.get('before') or 0} already on {where}.")
+            else:
+                line = (f"♿ **Accessibility ({std}):** no new issues; "
+                        f"{_n(a['issues'], 'issue') if a['issues'] else 'none'} already on {where}.")
+        else:
+            line = (f"♿ **Accessibility ({std}):** {_n(a['issues'], 'issue')} on "
+                    f"{_n(a['audited'], 'page')}.")
+        if a.get("score") is not None:
+            line += f" Score {a['score']}%."
+        out.append(line)
+        for x in pages.get("newIssues") or []:
+            out.append(f"- {x['impact']}: {cell(x.get('help'))} on `{cell(x['path'])}` "
+                       f"({_n(x['count'], 'element')})")
+        out.append("")
     return out
 
 

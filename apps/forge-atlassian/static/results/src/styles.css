@@ -52,6 +52,25 @@
 
   --tn-video: #1e1f21;
   --tn-code: #17181a;
+
+  /* Charts (quality report): categorical slots in a fixed, colour-blind-checked order (the
+     validated default palette; checked against these surfaces), and the accessibility
+     severities. Text never wears these colours; marks do. */
+  --tn-series-1: #257de0;
+  --tn-series-2: #f47230;
+  --tn-series-3: #00b894;
+  --tn-series-4: #f2a600;
+  --tn-series-5: #ee7fac;
+  --tn-series-6: #008a17;
+  --tn-series-7: #6a4ce2;
+  --tn-series-8: #ec4647;
+  --tn-grid: #eeecea;
+  --tn-axis: #c9c5c3;
+  --tn-sev-critical: #dc3c3d;
+  --tn-sev-serious: #f18a59;
+  --tn-sev-moderate: #f2a600;
+  --tn-sev-minor: #a9a6a4;
+  --tn-diff: #d93a56;
   --tn-shadow-card: 0 1px 2px rgba(30, 31, 33, 0.05);
   --tn-shadow-pop: 0 12px 32px -8px rgba(30, 31, 33, 0.18), 0 2px 6px rgba(30, 31, 33, 0.08);
 }
@@ -96,6 +115,22 @@ html[data-color-mode="dark"] {
 
   --tn-video: #0f1011;
   --tn-code: #121315;
+
+  --tn-series-1: #338ced;
+  --tn-series-2: #e76624;
+  --tn-series-3: #00a888;
+  --tn-series-4: #d28e05;
+  --tn-series-5: #e24d8b;
+  --tn-series-6: #0aac23;
+  --tn-series-7: #9887ef;
+  --tn-series-8: #eb6263;
+  --tn-grid: #303134;
+  --tn-axis: #4a4b4f;
+  --tn-sev-critical: #eb6263;
+  --tn-sev-serious: #f18a59;
+  --tn-sev-moderate: #d28e05;
+  --tn-sev-minor: #7d7e82;
+  --tn-diff: #ff5c79;
   --tn-shadow-card: none;
   --tn-shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px #36373a;
 }
@@ -227,3 +262,6 @@ html[data-color-mode="dark"] .tn-skeleton::after { background: linear-gradient(9
   .tn-skeleton::after { animation: none; }
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
+
+/* Code reads as typed: no ligatures (=> stays two characters) wherever the mono font is used. */
+.font-mono, pre, code, kbd { font-variant-ligatures: none; }

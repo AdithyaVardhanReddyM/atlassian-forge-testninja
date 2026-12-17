@@ -200,8 +200,8 @@ async def members(jira: JiraClient, group: dict, installation_id: str) -> list[d
 
 async def facts(installation_id: str, keys: list[str]) -> dict[str, dict]:
     """Latest run, its problems, and review decisions, per work item."""
-    out: dict[str, dict] = {k: {"run": None, "results": [], "decisions": [], "bugs": []}
-                            for k in keys}
+    out: dict[str, dict] = {k: {"run": None, "results": [], "decisions": [], "bugs": [],
+                                "analyses": {}, "pages": None} for k in keys}
     if not keys:
         return out
     async with db.pool.connection() as conn:
@@ -223,6 +223,9 @@ async def facts(installation_id: str, keys: list[str]) -> dict[str, dict]:
                      "screen", "steps", "override_reason")
             out[run["issue_key"]]["run"] = run
             out[run["issue_key"]]["results"] = [dict(zip(rcols, r)) for r in res]
+            from . import analysis, pagechecks
+            out[run["issue_key"]]["analyses"] = await analysis.for_run(conn, str(run["id"]))
+            out[run["issue_key"]]["pages"] = await pagechecks.run_summary(conn, str(run["id"]))
         rows = await (await conn.execute(
             """select p.issue_key, p.host, p.repo_full_name, p.pr_number, a.commit_sha,
                       a.decision, a.account_id, a.created_at, a.reason, p.html_url
@@ -267,6 +270,23 @@ def owned_sections(group: dict, items: list[dict], data: dict, site: str) -> dic
         summary.append(p(t(f"Last test run {last.strftime('%d %b %Y, %H:%M UTC')}. "
                            f"Updated by TestNinja {now}.")))
     summary.append(p(t(f"Tested {tested} of {len(items)}.")))
+    checked = [data[i["key"]]["pages"] for i in items if data[i["key"]].get("pages")]
+    if checked:
+        a11y = [c["a11y"] for c in checked if c.get("a11y")]
+        issues = sum(a["issues"] for a in a11y)
+        new = sum(a["new"] or 0 for a in a11y)
+        changed = sum(c["visual"]["changed"] for c in checked)
+        unexplained = sum(c["visual"]["unexplained"] for c in checked)
+        std = next((a.get("standard") for a in a11y if a.get("standard")), "WCAG")
+        bits = []
+        if a11y:
+            bits.append(f"{issues} accessibility issue{'s' if issues != 1 else ''} against {std}"
+                        + (f" ({new} new in pull requests)" if new else ""))
+        bits.append(f"{changed} page{'s' if changed != 1 else ''} changed visually"
+                    + (f", {unexplained} change{'s' if unexplained != 1 else ''} not explained by "
+                       "the work item" if unexplained else ""))
+        summary.append(p(t("Pages checked in the latest runs: ", "strong"),
+                         t("; ".join(bits) + ".")))
 
     rows = []
     for i in items:
@@ -316,6 +336,15 @@ def owned_sections(group: dict, items: list[dict], data: dict, site: str) -> dic
             seen = r.get("observed") or r.get("blocker")
             if seen:
                 failures += finding("What happened: ", seen)
+            a = (d.get("analyses") or {}).get(r["position"])
+            if a:
+                from .analysis import cause_line
+                line = cause_line(a)
+                if line:
+                    label, _, rest = line.partition(": ")
+                    failures += finding(f"{label}: ", rest)
+                if a.get("fix"):
+                    failures += finding("Suggested fix: ", a["fix"])
         if d["bugs"]:
             failures.append(p(t(f"Open bugs for {i['key']}: ", "strong"),
                               *[card(f"{site}/browse/{b}") for b in d["bugs"]]))

@@ -105,7 +105,12 @@ def describe(command: list[str], names: dict[str, str]) -> str | None:
     if not command:
         return None
     verb, args = command[0], command[1:]
-    name = lambda ref: names.get(ref, "the element" if ref.startswith("@") else ref)  # noqa: E731
+
+    def name(ref: str) -> str:
+        # The agent writes refs as "@e59" or plain "e59".
+        key = f"@{ref}" if re.fullmatch(r"e\d+", ref) else ref
+        return names.get(key, "the element" if key.startswith("@") else ref)
+
     if verb in ("snapshot", "get", "console", "errors", "network", "vitals", "screenshot",
                 "record", "set", "stream", "eval"):
         return None

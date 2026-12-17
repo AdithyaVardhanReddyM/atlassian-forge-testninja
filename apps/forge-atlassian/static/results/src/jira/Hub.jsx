@@ -1,12 +1,18 @@
-// The TestNinja page in Jira (jira:globalPage, also opened from the command palette): what needs
-// a reviewer, what is failing in the open sprint, what was merged without a run or approval, and
-// the latest runs. One project or all.
+// The TestNinja page in Jira (jira:globalPage, also opened from the command palette).
+//   Overview     what needs a reviewer, what is failing in the open sprint, what was merged
+//                without a run or approval, and the latest runs
+//   Report       the quality report: every run of a period in charts (Report.jsx), which can be
+//                published to Confluence as a page with the same charts
+//   Test suites  lasting tests proposed from documents and the app
+// One project or all.
 import React, { useEffect, useState } from 'react';
-import { GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
-import { getDashboard } from '../api.js';
-import { ago } from '@/lib/utils';
+import { BookOpen, ExternalLink, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
+import { getDashboard, getQuality, publishQuality } from '../api.js';
+import { ago, openLink } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { Field, Input, Segmented } from '@/components/ui/controls';
 import Suites from '../suites/Suites.jsx';
+import Report from './Report.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
@@ -17,11 +23,30 @@ export default function Hub() {
   const [applied, setApplied] = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [days, setDays] = useState('30');
+  const [quality, setQuality] = useState(null);
+  const [published, setPublished] = useState(null);
+  const [publishing, setPublishing] = useState(false);
   useEffect(() => {
     setData(null);
     getDashboard('page', { project: applied || null, days: 14 }).then(setData).catch((e) => setError(e.message));
   }, [applied]);
+  useEffect(() => {
+    if (tab !== 'report') return;
+    setQuality(null);
+    setPublished(null);
+    getQuality(applied || null, Number(days)).then(setQuality).catch((e) => setError(e.message));
+  }, [tab, applied, days]);
+  const publish = async () => {
+    setPublishing(true);
+    try { setPublished(await publishQuality(applied || null, Number(days))); setError(null); } catch (e) { setError(e.message); } finally { setPublishing(false); }
+  };
   const site = data?.site;
+  const SUBTITLE = {
+    overview: 'What needs a reviewer, what is failing, and what slipped through',
+    report: 'Every run rolled up: pass rate, why checks fail, accessibility and visual changes',
+    suites: 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app',
+  };
   return (
     <TooltipProvider>
       <div className="@container min-h-screen bg-bg px-6 py-7 text-fg">
@@ -30,16 +55,34 @@ export default function Hub() {
             <NinjaMark size={40} />
             <div className="min-w-[220px] flex-1">
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">TestNinja</h1>
-              <p className="m-0 text-[13px] text-muted">{tab === 'overview' ? 'What needs a reviewer, what is failing, and what slipped through' : 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app'}</p>
+              <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'suites', label: 'Test suites' }]} />
-            {tab === 'overview' && <form className="w-48" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
+            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'suites', label: 'Test suites' }]} />
+            {tab !== 'suites' && <form className="w-48" onSubmit={(e) => { e.preventDefault(); setApplied(project.trim().toUpperCase()); }}>
               <Field label="Project" optional>
                 <Input value={project} onChange={(e) => setProject(e.target.value)} onBlur={() => setApplied(project.trim().toUpperCase())} placeholder="All projects" />
               </Field>
             </form>}
           </header>
           {tab === 'suites' && <Suites site={site} />}
+          {tab === 'report' && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Segmented label="Period" value={days} onChange={setDays}
+                options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
+              <span className="flex items-center gap-2">
+                {published && (
+                  <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>
+                )}
+                <Button loading={publishing} disabled={!quality?.hasData} onClick={publish} title="Write this report to a Confluence page, with the same charts">
+                  {!publishing && <BookOpen aria-hidden="true" />}{published ? 'Published, update again' : 'Publish to Confluence'}
+                </Button>
+              </span>
+            </div>
+          )}
+          {tab === 'report' && error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+          {tab === 'report' && (quality ? <Report data={quality} /> : (
+            <div className="grid gap-4 @3xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-56 @3xl:col-span-2" /><Skeleton className="h-56" /></div>
+          ))}
           {tab === 'overview' && error && <Message tone="danger" title="TestNinja could not load" onClose={() => setError(null)}>{error}</Message>}
           {tab !== 'overview' ? null : !data ? <div className="grid gap-4 @3xl:grid-cols-2"><Skeleton className="h-40" /><Skeleton className="h-40" /></div> : (
             <div className="grid gap-6 @3xl:grid-cols-2">

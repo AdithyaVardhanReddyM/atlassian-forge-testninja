@@ -8,6 +8,7 @@ can read and report only the run it was started for.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 import logging
 import re
 from typing import Annotated, Literal
@@ -97,6 +98,20 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     if with_links and run.get("impact_id"):
         from .impact import for_run
         out["impact"] = await for_run(conn, str(run["impact_id"]))
+    if with_links:
+        from . import analysis, pagechecks
+        out["pageChecks"] = await pagechecks.for_run(conn, run_id)
+        found = await analysis.for_run(conn, run_id)
+        for r in out["results"]:
+            if r["position"] in found:
+                r["analysis"] = found[r["position"]]
+        # Analysis arrives a few seconds after the run ends: the panel looks again meanwhile.
+        problems = [r for r in out["results"] if r["status"] in ("failed", "could_not_verify")]
+        finished = run.get("finished_at")
+        out["analysisPending"] = bool(
+            problems and run["purpose"] == "test" and finished
+            and any("analysis" not in r for r in problems)
+            and (datetime.now(UTC) - finished).total_seconds() < 240)
     if with_links:
         from .feedback import bugs_by_criterion, notes_for
         notes = await notes_for(conn, run_id)
@@ -661,7 +676,10 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             from .suites import explore_inputs
             suite = await explore_inputs(conn, run_id)
             hosts = list(dict.fromkeys(hosts + (suite or {}).get("hosts", [])))
+        from .pagechecks import runner_checks
+        page_checks = await runner_checks(conn, row[5], row[6], row[1])
     return {"passwordHosts": password_hosts, "apiHosts": hosts, "suite": suite,
+            "pageChecks": page_checks,
             "runId": run_id, "issueKey": row[0],
             "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
@@ -843,6 +861,9 @@ async def runner_event(event: RunnerEvent,
                          json.dumps((ev.get("console") or [])[-400:]),
                          json.dumps((ev.get("vitals") or [])[-60:]),
                          json.dumps(ev.get("browserRecordings") or []), run_id))
+                    if ev.get("pages"):
+                        from .pagechecks import save_pages
+                        await save_pages(conn, run_id, ev["pages"])
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s
@@ -876,13 +897,21 @@ async def runner_event(event: RunnerEvent,
             from . import devpanel
             devpanel.later(run_id)
     if event.type in ("finished", "error"):
-        from . import followups, reports, suites
+        from . import reports, suites
         from .pullrequests import in_background, on_run_finished
         in_background(on_run_finished(run_id))
         in_background(reports.on_run_finished(run_id))
-        in_background(followups.on_run_finished(run_id))
+        in_background(analyse_then_follow_up(run_id))
         in_background(suites.on_run_finished(run_id))
     return {"ok": True}
+
+
+async def analyse_then_follow_up(run_id: str) -> None:
+    """Work out why checks failed (analysis.py), then the follow-ups that show it: report pages
+    in Confluence, comments on bugs."""
+    from . import analysis, followups
+    await analysis.on_run_finished(run_id)
+    await followups.on_run_finished(run_id)
 
 
 @router.post("/runner/runs/{run_id}/frame/{screen}")

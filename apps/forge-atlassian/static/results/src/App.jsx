@@ -21,7 +21,10 @@ import { cancelRun, getIssueState, getRun, githubSignIn, listBuilds, reviewPullR
 import {
   AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone, onDevice,
 } from './mobile/parts.jsx';
+import Accessibility from './panel/Accessibility.jsx';
+import Analysis from './panel/Analysis.jsx';
 import ApiEvidence from './panel/ApiEvidence.jsx';
+import Visual from './panel/Visual.jsx';
 import Impact from './panel/Impact.jsx';
 import LiveRun from './panel/LiveRun.jsx';
 import Logs from './panel/Logs.jsx';
@@ -115,6 +118,12 @@ export default function App() {
     const id = setInterval(() => load(issueKey), 3000);
     return () => clearInterval(id);
   }, [active, issueKey, load]);
+  // The failure analysis lands a few seconds after the run ends: look again until it has.
+  useEffect(() => {
+    if (active || !latest?.analysisPending || !issueKey) return undefined;
+    const id = setTimeout(() => load(issueKey), 5000);
+    return () => clearTimeout(id);
+  }, [active, latest, issueKey, load]);
 
   const act = async (fn) => {
     setBusy(true);
@@ -521,6 +530,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
+            runId={run.id} analysisPending={Boolean(run.analysisPending)} onSeek={seek}
             run={readOnly ? null : { ...run, prOpen }} isLatest={isLatest} codingAgent={codingAgent} site={site} me={me} onChanged={onChanged}
             showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
@@ -530,6 +540,8 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       </ol>
 
       {run.impact && <Impact impact={run.impact} results={run.results} />}
+      {!active && run.pageChecks && <Visual data={run.pageChecks} me={me} readOnly={readOnly} onChange={onChanged} />}
+      {!active && run.pageChecks && <Accessibility data={run.pageChecks} readOnly={readOnly} />}
       {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} />}
     </section>
   );
@@ -928,7 +940,7 @@ function MainCheck({ check, results }) {
   return <Message tone="information" title={title}>{`This pull request did not cause ${them}, so approving needs no reason for ${them}.${rest}`}</Message>;
 }
 
-function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen, run, isLatest, codingAgent, site, me, onChanged }) {
+function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen, run, isLatest, codingAgent, site, me, onChanged, runId, analysisPending, onSeek }) {
   const s = STATUS[r.status] || STATUS.pending;
   const problem = isProblem(r);
   const pending = r.status === 'pending';
@@ -973,6 +985,7 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
               text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
           </div>
           {r.overrideReason && <Finding icon={<Check />} label="Accepted because" text={r.overrideReason} />}
+          {problem && <Analysis r={r} runId={runId} pending={analysisPending} canAct={Boolean(run)} onSeek={onSeek} />}
           {r.plannedSteps?.length > 0 && !r.steps?.length && (
             <Finding icon={<Footprints />} label="The test’s steps" text={r.plannedSteps.map((x, i) => `${i + 1}. ${x}`).join('\n')} />
           )}

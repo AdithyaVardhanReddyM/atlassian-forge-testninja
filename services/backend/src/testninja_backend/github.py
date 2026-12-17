@@ -250,6 +250,16 @@ class GitHubHost:
                 break
         return out
 
+    async def diff_text(self, pr: dict, limit: int = 80_000) -> str:
+        """The pull request's whole change as a unified diff (cut at `limit` characters)."""
+        token = await installation_token(self.gh.installation_id)
+        async with httpx.AsyncClient(timeout=30) as http:
+            r = await http.get(f"{GITHUB_API}/repos/{pr['repo_full_name']}/pulls/{pr['pr_number']}",
+                               headers={**_headers(token), "Accept": "application/vnd.github.v3.diff"})
+        if r.status_code >= 400:
+            raise GitHubError(r.status_code, f"diff: {r.text[:200]}")
+        return r.text[:limit]
+
     async def comment_texts(self, pr: dict) -> list[str]:
         return [c.get("body") or "" for c in await self.gh.comments(pr["repo_full_name"],
                                                                     pr["pr_number"])
@@ -282,7 +292,8 @@ class GitHubHost:
         if pr.get("state") != "open" or not pr.get("head_commit"):
             return
         fields = check_fields(pr, st, site, body)
-        digest = fields["status"] + ":" + hashlib.sha256(
+        result = f"{fields['status']}:{fields.get('conclusion') or ''}:"
+        digest = result + hashlib.sha256(
             json.dumps(fields, sort_keys=True).encode()).hexdigest()[:32]
         repo, head = pr["repo_full_name"], pr["head_commit"]
         same_commit = pr.get("check_sha") == head and pr.get("check_run_id")
@@ -292,7 +303,11 @@ class GitHubHost:
         # conclusion), so a new state after it goes on a new check run for the same commit.
         # GitHub shows, and branch rules require, the newest check run of a name.
         finished = (pr.get("check_digest") or "").startswith("completed:")
-        check_id = pr.get("check_run_id") if same_commit and not finished else None
+        # Same result, new words (a failure analysis arrived, a reviewer left a note): the
+        # finished check run takes the new text in place.
+        reworded = finished and fields["status"] == "completed" and \
+            (pr.get("check_digest") or "").startswith(result)
+        check_id = pr.get("check_run_id") if same_commit and (not finished or reworded) else None
         if check_id:
             try:
                 await self.gh.update_check(repo, check_id, fields)

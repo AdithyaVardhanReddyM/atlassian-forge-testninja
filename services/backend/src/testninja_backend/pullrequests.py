@@ -324,6 +324,23 @@ class BitbucketClient:
         return str(made.get("id"))
 
 
+    async def diff_text(self, repo: str, number: int, limit: int = 80_000) -> str:
+        """The pull request's whole change as a unified diff (cut at `limit` characters).
+        Bitbucket redirects to the commits' diff on api.bitbucket.org, like the diffstat."""
+        url = f"{self.base}/{repo}/pullrequests/{number}/diff"
+        async with httpx.AsyncClient(timeout=30) as http:
+            for _ in range(3):
+                r = await http.get(url, headers=self.headers)
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                    loc = r.headers["location"]
+                    url = (f"{self.root}/2.0/repositories/{loc.split('/2.0/repositories/', 1)[1]}"
+                           if "/2.0/repositories/" in loc else loc)
+                    continue
+                break
+        if r.status_code >= 400:
+            raise RuntimeError(f"Bitbucket answered {r.status_code} for the diff: {r.text[:200]}")
+        return r.text[:limit]
+
     async def changed_files(self, repo: str, number: int) -> list[dict]:
         """Files a pull request changes, with lines added and removed (at most 300)."""
         out: list[dict] = []
@@ -397,6 +414,9 @@ class BitbucketHost:
 
     async def changed_files(self, pr: dict) -> list[dict]:
         return await self.bb.changed_files(pr["repo_uuid"], pr["pr_number"])
+
+    async def diff_text(self, pr: dict, limit: int = 80_000) -> str:
+        return await self.bb.diff_text(pr["repo_uuid"], pr["pr_number"], limit)
 
     async def comment_texts(self, pr: dict) -> list[str]:
         return [((c.get("content") or {}).get("raw") or "")
@@ -1053,6 +1073,27 @@ def baseline_status(status: str, blocker: str | None) -> str:
     return status
 
 
+async def target_preview(conn, pr: dict) -> tuple[str | None, str | None, str | None]:
+    """The running app of the branch a pull request merges into: (preview address, branch,
+    commit). The address is None when no preview of that commit can be found."""
+    branch, commit = pr.get("destination_branch"), pr.get("destination_commit")
+    preview = None
+    try:
+        host = await host_for(conn, pr)
+        got_branch, got_commit = await host.target(pr)
+        branch, commit = got_branch or branch, got_commit or commit
+        if commit:
+            found = await previews.discover(
+                conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
+                repo_full_name=pr["repo_full_name"], commit=commit, pr_number=None,
+                branch=branch, statuses=await host.statuses(pr, commit),
+                deployments=await host.deployments(pr, commit))
+            preview = found.preview.url if found.preview else None
+    except Exception as err:
+        log.warning("could not find a preview of %s for %s: %s", branch, pr["id"], err)
+    return preview, branch, commit
+
+
 async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
     """Try a PR run's failed criteria on the branch the PR merges into. Returns the baseline
     run's id, or None when there is nothing to check or no preview of that branch."""
@@ -1072,21 +1113,7 @@ async def start_baseline(conn, pr: dict, run_id: str) -> str | None:
         "select 1 from runs where baseline_of = %s", (run_id,))).fetchone()
     if not failed or started:
         return None
-    branch, commit = pr.get("destination_branch"), pr.get("destination_commit")
-    preview = None
-    try:
-        host = await host_for(conn, pr)
-        got_branch, got_commit = await host.target(pr)
-        branch, commit = got_branch or branch, got_commit or commit
-        if commit:
-            found = await previews.discover(
-                conn, jira=pr["jira_installation"], host=pr["host"], repo_uuid=pr["repo_uuid"],
-                repo_full_name=pr["repo_full_name"], commit=commit, pr_number=None,
-                branch=branch, statuses=await host.statuses(pr, commit),
-                deployments=await host.deployments(pr, commit))
-            preview = found.preview.url if found.preview else None
-    except Exception as err:
-        log.warning("could not find a preview of %s for %s: %s", branch, pr["id"], err)
+    preview, branch, commit = await target_preview(conn, pr)
     # Phone failures are tried on the target branch's app build, web failures on its preview.
     from . import builds as app_builds
     from . import screens as screen_sizes
@@ -1316,6 +1343,13 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
                                                "approving anyway."})
         if body.decision == "changes_requested" and not (body.reason or "").strip():
             raise HTTPException(400, {"error": "Say what needs to change."})
+        # With the "new serious accessibility issues need a reason" rule (settings).
+        if body.decision == "approved" and not (body.reason or "").strip():
+            from .pagechecks import gate_reason
+            why = await gate_reason(conn, str(run["id"]))
+            if why:
+                raise HTTPException(400, {"error": f"There {'is' if why.startswith('1 ') else 'are'} "
+                                                   f"{why}. Say why you are approving anyway."})
         await conn.execute(
             """insert into approvals (pull_request_id, commit_sha, run_id, decision, reason,
                                       account_id)

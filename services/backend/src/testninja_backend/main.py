@@ -40,13 +40,16 @@ from .presets import router as presets_router
 from .rules import router as rules_router
 from .sharing import router as sharing_router
 from .impact import router as impact_router
+from .analysis import router as analysis_router
+from .pagechecks import router as pagechecks_router
+from .quality import router as quality_router
 from .live import router as live_router
 from .suites import router as suites_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.11.0"
+VERSION = "0.12.1"
 
 
 @asynccontextmanager
@@ -55,6 +58,11 @@ async def lifespan(_: FastAPI):
     applied = await db.migrate()
     if applied:
         log.warning("applied migrations: %s", applied)
+    # Import the model library now, in a thread, so the first failure analysis after a run
+    # does not stall every request while Python loads it.
+    from .impact import load_litellm
+    from .pullrequests import in_background
+    in_background(load_litellm())
     yield
     await db.close_pool()
 
@@ -83,6 +91,9 @@ app.include_router(builds_router)
 app.include_router(live_router)
 app.include_router(suites_router)
 app.include_router(impact_router)
+app.include_router(analysis_router)
+app.include_router(pagechecks_router)
+app.include_router(quality_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

@@ -3,10 +3,12 @@
 //   testninja-gadget-failed    work items failing in the open sprint (or recent days)
 //   testninja-gadget-passrate  first-run and current pass rate by sprint
 //   testninja-gadget-merged    pull requests merged without a run or an approval
+//   testninja-gadget-quality   the quality report, compact: four tiles and the run history
 // The edit view (entryPoint "edit") narrows a gadget to one project and a number of days.
 import React, { useEffect, useState } from 'react';
 import { view } from '@forge/bridge';
-import { getDashboard } from '../api.js';
+import { getDashboard, getQuality } from '../api.js';
+import Report from './Report.jsx';
 import { ago } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/controls';
@@ -18,6 +20,7 @@ const KINDS = {
   'testninja-gadget-failed': 'failed',
   'testninja-gadget-passrate': 'passrate',
   'testninja-gadget-merged': 'merged',
+  'testninja-gadget-quality': 'quality',
 };
 
 export default function Gadget({ moduleKey, context }) {
@@ -29,14 +32,14 @@ export default function Gadget({ moduleKey, context }) {
 
 function GadgetEdit({ kind, config }) {
   const [project, setProject] = useState(config.project || '');
-  const [days, setDays] = useState(String(config.days || 14));
+  const [days, setDays] = useState(String(config.days || (kind === 'quality' ? 30 : 14)));
   const save = () => view.submit({ project: project.trim().toUpperCase(), days: Number(days) || 14 });
   return (
     <div className="flex flex-col gap-3 bg-surface p-4 text-fg">
       <Field label="Project key" optional hint="Leave empty for every project.">
         <Input value={project} onChange={(e) => setProject(e.target.value)} placeholder="KAN" />
       </Field>
-      {(kind === 'failed' || kind === 'merged') && (
+      {(kind === 'failed' || kind === 'merged' || kind === 'quality') && (
         <Field label="Days to look back" hint={kind === 'failed' ? 'Used when there is no open sprint.' : undefined}>
           <Input type="number" min="1" max="180" value={days} onChange={(e) => setDays(e.target.value)} />
         </Field>
@@ -52,12 +55,15 @@ function GadgetView({ kind, config }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
-    getDashboard(kind, { project: config.project || null, days: config.days || 14 })
-      .then(setData).catch((e) => setError(e.message));
+    const load = kind === 'quality'
+      ? getQuality(config.project || null, Math.max(7, Number(config.days) || 30))
+      : getDashboard(kind, { project: config.project || null, days: config.days || 14 });
+    load.then(setData).catch((e) => setError(e.message));
   }, [kind, config.project, config.days]);
   if (error) return <div className="p-3"><Message tone="danger" title="TestNinja could not load">{error}</Message></div>;
   if (!data) return <div className="flex flex-col gap-2 p-3"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" /></div>;
   const site = data.site;
+  if (kind === 'quality') return <div className="bg-surface p-2 text-fg"><Report data={data} compact /></div>;
   return (
     <div className="bg-surface p-1 text-fg">
       {kind === 'passrate' ? <PassRate sprints={data.sprints} /> : (

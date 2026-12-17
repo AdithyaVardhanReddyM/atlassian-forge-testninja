@@ -385,3 +385,132 @@ export const mockPageStatus = () => ({ page: { id: '98305', title: 'Task archive
   { key: 'KAN-4', title: null, status: 'Not tested', approval: 'No pull request', failed: 0, passed: 0, total: 0, statusLine: null, testedAt: null },
 ] });
 export const mockMacro = () => ({ ...mockPageStatus(), configured: true, run: null });
+
+// ---------------------------------------------------------------- the KaneAI round: page checks,
+// failure analysis, the quality report. Images are a real comparison of two builds of the sample
+// app (a bolder title and an unlabelled icon button added).
+// Served by the dev server from the source folder, so they never ship in the Forge bundle.
+const capturedUrl = '/src/mock-assets/page-captured.webp';
+const baselineUrl = '/src/mock-assets/page-baseline.webp';
+
+const a11yRules = [
+  { id: 'button-name', impact: 'critical', help: 'Buttons must have discernible text', description: 'Ensure buttons have discernible text',
+    helpUrl: 'https://dequeuniversity.com/rules/axe/4.12/button-name', wcag: ['4.1.2'], level: 'A', elements: 1, newElements: 1,
+    nodes: [{ target: '.toolbar > .icon-only', html: '<button class="icon-only"><svg width="16" height="16"><circle cx="8" cy="8" r="6"></circle></svg></button>', new: true,
+      summary: 'Fix any of the following:\n  Element does not have inner text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  Element has no title attribute' }] },
+  { id: 'color-contrast', impact: 'serious', help: 'Elements must meet minimum color contrast ratio thresholds', description: 'Ensure the contrast between foreground and background colors meets WCAG 2 AA minimum contrast ratio thresholds',
+    helpUrl: 'https://dequeuniversity.com/rules/axe/4.12/color-contrast', wcag: ['1.4.3'], level: 'AA', elements: 2, newElements: 0,
+    nodes: [{ target: '.count', html: '<span class="count">2 open</span>', new: false, summary: 'Fix any of the following:\n  Element has insufficient color contrast of 3.9 (foreground color: #8a8783, background color: #ffffff, font size: 10.5pt, font weight: normal). Expected contrast ratio of 4.5:1' },
+      { target: '.tag.low', html: '<span class="tag low">LOW</span>', new: false, summary: 'Fix any of the following:\n  Element has insufficient color contrast of 4.1 (foreground color: #3f9b74, background color: #e6f4ec). Expected contrast ratio of 4.5:1' }] },
+  { id: 'label', impact: 'moderate', help: 'Form elements must have labels', description: 'Ensure every form element has a label',
+    helpUrl: 'https://dequeuniversity.com/rules/axe/4.12/label', wcag: ['4.1.2', '1.3.1'], level: 'A', elements: 1, newElements: 0,
+    nodes: [{ target: '.add > select', html: '<select><option>Medium</option></select>', new: false, summary: 'Fix any of the following:\n  Form element does not have an implicit (wrapped) <label>' }] },
+];
+const pageChecks = {
+  summary: {
+    compareLabel: 'main',
+    visual: { pages: 2, compared: 2, changed: 1, unexplained: 1, reviewed: 0, rejected: 0 },
+    a11y: { audited: 2, issues: 4, rules: 3, elements: 4, pagesWithIssues: 1, bySeverity: { critical: 1, serious: 2, moderate: 1, minor: 0 },
+      new: 1, newBySeverity: { critical: 1, serious: 0, moderate: 0, minor: 0 }, before: 3, score: 88, standard: 'WCAG 2.2 AA' },
+  },
+  pages: [
+    { id: 'pg-1', screen: 'desktop', url: 'https://ninja-tasks-git-kan-9.vercel.app/', path: '/', title: 'Ninja Tasks — task list', width: 1440, height: 900,
+      imageUrl: capturedUrl, compareUrl: 'https://ninja-tasks.vercel.app/', compareLabel: 'main', compareImageUrl: baselineUrl, compareHeight: 900,
+      visual: { state: 'changed', percent: 0.645, regions: [
+        { n: 1, x: 824, y: 128, w: 240, h: 48, side: 'captured' },
+        { n: 2, x: 408, y: 192, w: 248, h: 144, side: 'captured' }] },
+      triage: { summary: 'The task titles are now bold, and an unrelated dark green icon button was added beside the Show archived control.', changes: [
+        { n: 1, what: 'A dark green icon button was added to the right of the Show archived checkbox.', kind: 'added', expected: false, why: 'Not asked for by the work item; looks unrelated.' },
+        { n: 2, what: 'The task titles are now bold.', kind: 'style', expected: true, why: 'Criterion 1: task titles are bold.' }] },
+      a11y: { rules: a11yRules, passes: 22, incomplete: 1, score: 88, newElements: 1, before: { rules: 2, elements: 3, score: 92 }, standard: 'WCAG 2.2 AA' },
+      review: null, unexplained: 1 },
+    { id: 'pg-2', screen: 'desktop', url: 'https://ninja-tasks-git-kan-9.vercel.app/?archived=1', path: '/?archived=1', title: 'Ninja Tasks — archived', width: 1440, height: 900,
+      imageUrl: baselineUrl, compareUrl: 'https://ninja-tasks.vercel.app/?archived=1', compareLabel: 'main', compareImageUrl: baselineUrl, compareHeight: 900,
+      visual: { state: 'same', percent: 0, regions: [] }, triage: null,
+      a11y: { rules: [], passes: 25, incomplete: 0, score: 100, newElements: 0, before: { rules: 0, elements: 0, score: 100 }, standard: 'WCAG 2.2 AA' },
+      review: null },
+  ],
+};
+
+export const mockAnalysis = () => ({
+  category: 'app_bug', categoryLabel: 'App bug', errorType: 'Wrong behaviour',
+  headline: 'Checked "Buy milk" stayed in `.todo-list`; a "Clear completed" button appeared instead',
+  explanation: 'Completing a todo only marks it done; nothing removes it from the list. The pull request adds the counter change but never filters completed items out of the visible list, so the item stays until "Clear completed" is pressed.',
+  fix: 'In `src/App.jsx`, filter completed todos out of `shown` right after a toggle (or call `clearCompleted` in `onToggle`).',
+  confidence: 'high', newInPr: true, helpful: null,
+  trend: { results: ['passed', 'passed', 'failed', 'passed', 'failed', 'failed'], failed: 3, runs: 6, flips: 3 },
+  events: [
+    { id: 'E1', at: 40.2, kind: 'action', title: 'Click Toggle Todo for "Buy milk"', role: null },
+    { id: 'E2', at: 40.9, kind: 'request', title: 'PATCH https://ninja-tasks-git-kan-9.vercel.app/api/todos/7 answered 200', role: null, detail: '{"id":7,"completed":true}' },
+    { id: 'E3', at: 41.3, kind: 'console', level: 'warn', title: 'Console warning: Each child in a list should have a unique "key" prop.', role: null, detail: 'Warning: Each child in a list should have a unique "key" prop.\n\nCheck the render method of `TodoList`.' },
+    { id: 'E4', at: 43.0, kind: 'action', title: 'Read the list: "Buy milk" still shown, struck through', role: 'cause' },
+    { id: 'E5', at: 51.6, kind: 'action', title: 'Second attempt from a fresh page: same result', role: 'effect' },
+    { id: 'E6', at: 64.0, kind: 'result', title: 'Check failed', role: 'effect', detail: 'Checked "Buy milk". It stayed visible in .todo-list, struck through' },
+  ],
+  code: { file: 'src/App.jsx', why: 'the list shows every todo, completed or not', lines: [
+    { n: 40, text: '  const onToggle = (id) => {', mark: null },
+    { n: 41, text: '    setTodos((t) => t.map((x) => (x.id === id ? { ...x, done: !x.done } : x)));', mark: 'added' },
+    { n: null, text: '    setTodos((t) => t.filter((x) => x.id !== id || !x.done));', mark: 'removed' },
+    { n: 42, text: '  };', mark: null },
+    { n: 43, text: '  const shown = todos;', mark: 'added', focus: true },
+    { n: 44, text: '  return (', mark: null }] },
+});
+finished.pageChecks = pageChecks;
+finished.results = finished.results.map((r) => (r.status === 'failed' ? { ...r, analysis: mockAnalysis() } : r));
+
+export function mockReviewPage(pageId, decision, note) {
+  pageChecks.pages = pageChecks.pages.map((p) => (p.id === pageId
+    ? { ...p, review: decision === 'clear' ? null : { decision, note, by: 'acct-me', at: new Date().toISOString() } } : p));
+  return pageChecks;
+}
+
+export function mockChecks(s) {
+  const base = { visual: true, a11y: true, standard: 'wcag22aa', compareAddress: null, gate: 'report', stagingAddress: 'https://ninja-tasks.vercel.app',
+    standards: [{ value: 'wcag22aa', label: 'WCAG 2.2 AA' }, { value: 'wcag21aa', label: 'WCAG 2.1 AA' }, { value: 'wcag21a', label: 'WCAG 2.1 A' }] };
+  return { ...base, ...(s || {}) };
+}
+
+export function mockQuality(days = 30) {
+  const day = (i) => new Date(Date.now() - (days - i) * 86400000).toISOString().slice(0, 10);
+  const wave = (i, a, b) => Math.max(0, Math.round(a + b * Math.sin(i / 2.3) + ((i * 7) % 5) - 2));
+  const series = Array.from({ length: days + 1 }, (_, i) => {
+    const quiet = i % 7 === 5 || i % 7 === 6;
+    const passed = quiet ? 0 : wave(i, 14, 6);
+    const failed = quiet ? 0 : wave(i, 4, 3);
+    const cnv = quiet ? 0 : (i % 4 === 0 ? 2 : 0);
+    return { date: day(i), passed, failed, couldNotVerify: cnv, runs: quiet ? 0 : 3 + (i % 3),
+      passRate: quiet ? null : Math.round((100 * passed) / Math.max(1, passed + failed + cnv)),
+      categories: quiet ? {} : { app_bug: Math.ceil(failed / 2), api_error: i % 3 === 0 ? 1 : 0, environment: cnv ? 1 : 0, test_issue: i % 5 === 0 ? 1 : 0, flaky: i % 6 === 0 ? 1 : 0 },
+      a11y: quiet ? 0 : 3 + (i % 4), visual: quiet ? 0 : i % 3 };
+  });
+  const runHistory = Array.from({ length: 16 }, (_, i) => ({ id: `r${i}`, key: ['KAN-2', 'KAN-3', 'KAN-4', 'KAN-9'][i % 4], at: new Date(Date.now() - (16 - i) * 7200000).toISOString(),
+    pr: i % 2 ? 4 : null, passed: 3 + (i % 4), failed: [1, 0, 2, 0, 1, 3, 0, 0, 1, 0, 2, 1, 0, 0, 1, 0][i], couldNotVerify: i % 5 === 0 ? 1 : 0 }));
+  return {
+    period: { days, from: day(0), to: day(days) }, project: 'KAN', hasData: true, site: 'https://opensoftware.atlassian.net',
+    tiles: { passRate: { value: 78, previous: 71 }, runs: { value: 64, previous: 41 }, checks: { value: 386, previous: 240 },
+      flaky: { value: 3, previous: 5 }, alwaysFailing: { value: 2, previous: 2 }, newFailures: { value: 4, previous: 6 },
+      a11y: { value: 23, previous: 31, new: 3, score: 91 }, visual: { value: 7, unexplained: 2, previous: 4 } },
+    days: series, runHistory,
+    categories: [{ category: 'app_bug', count: 21, previous: 26 }, { category: 'api_error', count: 6, previous: 4 }, { category: 'test_issue', count: 4, previous: 3 },
+      { category: 'environment', count: 5, previous: 9 }, { category: 'intended_change', count: 2, previous: 0 }, { category: 'flaky', count: 3, previous: 5 }],
+    errorTypes: [{ label: 'Wrong text', count: 11 }, { label: 'Missing control', count: 7 }, { label: 'HTTP 500', count: 5 }, { label: 'JavaScript error', count: 4 }, { label: 'Timeout', count: 3 }],
+    screens: [{ screen: 'desktop', checks: 210, failed: 28 }, { screen: 'phone', checks: 64, failed: 12 }, { screen: 'firefox', checks: 48, failed: 4 },
+      { screen: 'safari', checks: 32, failed: 6 }, { screen: 'android', checks: 32, failed: 3 }],
+    triggers: [{ label: 'Pull requests', count: 38 }, { label: 'Test suites', count: 12 }, { label: 'Started by hand', count: 9 }, { label: 'Coding agents', count: 5 }],
+    topFailing: [
+      { key: 'KAN-3', criterion: 'Searching "MILK" finds the task "Buy milk" (search ignores case)', screen: 'desktop', runs: 9, failed: 7, results: ['passed', 'failed', 'failed', 'failed', 'passed', 'failed', 'failed', 'failed', 'failed'], category: 'app_bug', runId: 'r3', at: new Date().toISOString() },
+      { key: 'KAN-4', criterion: 'Archive completed moves every done task to Archived', screen: 'phone', runs: 6, failed: 6, results: ['could_not_verify', 'failed', 'failed', 'failed', 'failed', 'failed'], category: 'environment', runId: 'r4', at: new Date().toISOString() },
+      { key: 'KAN-9', criterion: 'Task titles are bold', screen: 'desktop', runs: 5, failed: 2, results: ['failed', 'passed', 'failed', 'passed', 'passed'], category: 'flaky', runId: 'r9', at: new Date().toISOString() },
+    ],
+    flaky: [{ key: 'KAN-9', criterion: 'Task titles are bold', screen: 'desktop', runs: 5, failed: 2, results: ['failed', 'passed', 'failed', 'passed', 'passed'] }],
+    a11y: { issues: 23, bySeverity: { critical: 3, serious: 9, moderate: 8, minor: 3 }, new: 3, newBySeverity: { critical: 1, serious: 2, moderate: 0, minor: 0 }, score: 91, audited: 9, pages: 9, standard: 'WCAG 2.2 AA',
+      topRules: [
+        { id: 'button-name', help: 'Buttons must have discernible text', impact: 'critical', wcag: ['4.1.2'], elements: 3, pages: 2, helpUrl: 'https://dequeuniversity.com/rules/axe/4.12/button-name' },
+        { id: 'color-contrast', help: 'Elements must meet minimum color contrast ratio thresholds', impact: 'serious', wcag: ['1.4.3'], elements: 9, pages: 5, helpUrl: '#' },
+        { id: 'label', help: 'Form elements must have labels', impact: 'moderate', wcag: ['4.1.2', '1.3.1'], elements: 5, pages: 3, helpUrl: '#' },
+        { id: 'region', help: 'All page content should be contained by landmarks', impact: 'moderate', wcag: [], elements: 3, pages: 3, helpUrl: '#' }] },
+    visual: { changed: 7, pages: 18, unexplained: [{ key: 'KAN-9', path: '/', screen: 'desktop', what: 'A dark green icon button was added to the right of the Show archived checkbox.', runId: 'r9', at: new Date().toISOString() },
+      { key: 'KAN-2', path: '/settings', screen: 'phone', what: 'The Save button wraps onto two lines.', runId: 'r2', at: new Date().toISOString() }] },
+    slowPages: [{ url: 'https://ninja-tasks.vercel.app/reports', lcp: 4100, key: 'KAN-7' }, { url: 'https://ninja-tasks.vercel.app/', lcp: 2900, key: 'KAN-2' }],
+  };
+}

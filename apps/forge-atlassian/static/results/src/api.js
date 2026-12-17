@@ -168,3 +168,21 @@ export const reviewSuiteTests = async (suiteId, testIds, decision) => (DEV ? (aw
 export const runSuite = async (payload) => (DEV ? { run: (await mock).mockState().latestRun } : call('/forge/suites/run', payload));
 export const searchSources = async (query) => (DEV ? (await mock).mockSources(query) : call('/forge/suites/sources/search', { query }));
 export const suiteFromPageOptions = async (pageId) => (DEV ? { title: 'Checkout: product spec', address: 'https://staging.ninja-tasks.app', accounts: [{ id: 'a1', label: 'QA user', isDefault: true }], suites: [], jiraUrl: '#' } : call('/forge/confluence/suite-options', { pageId }));
+
+// ---------------------------------------------------------------- visual changes, accessibility,
+// failure analysis and the quality report (the KaneAI round)
+// A person's call on a page's visual change; a Jira bug for an accessibility issue.
+export const reviewPage = async (pageId, decision, note) => (DEV ? (await mock).mockReviewPage(pageId, decision, note) : call('/forge/jira/pages/review', { pageId, decision, note }));
+export const a11yDraft = async (pageId, ruleId) => (DEV ? { summary: 'Accessibility: Buttons must have discernible text on Ninja Tasks', issueTypes: [{ id: '10004', name: 'Bug' }, { id: '10001', name: 'Task' }], existing: [] } : call('/forge/jira/a11y/draft', { pageId, ruleId }));
+export const a11yBug = async (pageId, ruleId, summary, issueTypeId) => (DEV ? { key: 'KAN-42', url: '#' } : call('/forge/jira/a11y/bug', { pageId, ruleId, summary, issueTypeId }));
+// Why a check failed: work it out again, or say whether it helped.
+export const refreshAnalysis = async (runId, position) => (DEV ? { analysis: (await mock).mockAnalysis() } : call('/forge/jira/analysis/refresh', { runId, position }));
+export const getAnalysis = async (runId, position, since) => (DEV ? { analysis: (await mock).mockAnalysis() } : call('/forge/jira/analysis/get', { runId, position, since }));
+export const analysisFeedback = async (runId, position, helpful) => (DEV ? { ok: true } : call('/forge/jira/analysis/feedback', { runId, position, helpful }));
+// The quality report (TestNinja page, gadget), the same in Confluence, and its Confluence page.
+export const getQuality = async (project, days) => (DEV ? (await mock).mockQuality(days) : call('/forge/jira/quality', { project: project || null, days }));
+export const getQualityInConfluence = async (project, days) => (DEV ? (await mock).mockQuality(days) : call('/forge/confluence/quality', { project: project || null, days }));
+export const publishQuality = async (project, days) => (DEV ? { url: '#', title: 'TestNinja quality report: KAN' } : call('/forge/jira/quality/publish', { project: project || null, days }));
+// Settings: visual and accessibility checks.
+export const getChecks = async () => (DEV ? (await mock).mockChecks() : call('/forge/settings/checks', {}));
+export const saveChecks = async (s) => (DEV ? (await mock).mockChecks(s) : call('/forge/settings/checks/save', s));

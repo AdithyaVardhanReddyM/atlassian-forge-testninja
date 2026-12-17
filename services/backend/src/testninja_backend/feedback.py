@@ -278,6 +278,19 @@ def bug_adf(c: dict) -> dict:
     doc += [_h("Expected"), _p(_t(plain(c.get("expected")) or plain(c["criterion"]))),
             _h("What happened"), _p(_t(plain(c.get("observed") or c.get("blocker"))
                                        or "See the recording."))]
+    a = c.get("analysis")
+    if a:
+        doc += [_h(f"Likely cause: {a.get('categoryLabel') or 'App bug'}"),
+                _p(_t(a.get("explanation") or a.get("headline") or ""))]
+        code = a.get("code")
+        if code and code.get("lines"):
+            doc.append(_p(_t("In "), _t(code["file"], "code"),
+                          _t(f": {code['why']}" if code.get("why") else "")))
+            doc.append({"type": "codeBlock", "content": [_t("\n".join(
+                ("+ " if x.get("mark") == "added" else "- " if x.get("mark") == "removed"
+                 else "  ") + x["text"] for x in code["lines"]))]})
+        if a.get("fix"):
+            doc.append(_p(_t("Suggested fix: ", "strong"), _t(a["fix"])))
     errors = [e.get("text") or e.get("message") or str(e)
               for e in (c.get("console_errors") or [])][:5]
     if errors:
@@ -346,6 +359,8 @@ async def bug_create(body: CreateBug, ctx: Annotated[ForgeContext, Depends(forge
                                            "the page and allow access when asked."})
     async with db.pool.connection() as conn:
         c = await criterion(conn, ctx.installation_id, body.runId, body.position)
+        from .analysis import for_run
+        c["analysis"] = (await for_run(conn, body.runId)).get(body.position)
     project = c["issue_key"].split("-")[0]
     jira = JiraClient(ctx.cloud_id, tokens.user)
     created = await jira.post("/rest/api/3/issue", {"fields": {
@@ -428,6 +443,10 @@ async def failures(conn, installation_id: str, run_id: str,
     items = [dict(zip([c.name for c in cur.description], r)) for r in await cur.fetchall()]
     if not items:
         raise HTTPException(409, {"error": "Nothing failed in this run."})
+    from .analysis import for_run
+    found = await for_run(conn, run_id)
+    for it in items:
+        it["analysis"] = found.get(it["position"])
     return run, items
 
 
@@ -456,6 +475,20 @@ def fix_prompt(run: dict, items: list[dict], pr: dict | None = None) -> str:
         if it.get("expected"):
             lines.append(f"Expected: {plain(it['expected'])}")
         lines.append(f"What happened: {plain(it.get('observed') or it.get('blocker')) or '-'}")
+        a = it.get("analysis")
+        if a:
+            lines.append(f"TestNinja's analysis ({a.get('categoryLabel')}, "
+                         f"{a.get('confidence')} confidence): {a.get('explanation')}")
+            if a.get("headline"):
+                lines.append(f"Key error: {a['headline']}")
+            code = a.get("code")
+            if code and code.get("file"):
+                focus = next((x for x in code.get("lines") or [] if x.get("focus")), {})
+                lines.append(f"Likely place: {code['file']}"
+                             + (f" line {focus['n']}" if focus.get("n") else "")
+                             + (f" ({code['why']})" if code.get("why") else ""))
+            if a.get("fix"):
+                lines.append(f"Suggested fix: {a['fix']}")
     errors = [e.get("text") or e.get("message") or str(e)
               for e in (run.get("console_errors") or [])][:5]
     if errors:

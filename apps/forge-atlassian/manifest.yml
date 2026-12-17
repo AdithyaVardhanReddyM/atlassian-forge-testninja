@@ -403,6 +403,15 @@ modules:
         endpoint: testninja-remote
       edit:
         resource: results
+    - key: testninja-gadget-quality
+      title: "TestNinja: quality report"
+      description: Pass rate, new and flaky failures, accessibility issues, visual changes and the run history of a project.
+      thumbnail: https://testninja-backend-958932356400.us-east4.run.app/assets/testninja-icon-256.png
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      edit:
+        resource: results
     - key: testninja-gadget-merged
       title: "TestNinja: merged without approval"
       description: Pull requests merged without a finished TestNinja run or an approval on their last commit.
@@ -459,6 +468,19 @@ modules:
       config:
         resource: results
         title: TestNinja results
+        viewportSize: medium
+    # The quality report's charts (the Report view in Jira), for one project and a period.
+    # TestNinja's own quality report page carries it above the figures it writes as tables.
+    - key: testninja-cf-quality
+      title: TestNinja quality report
+      description: Pass rate, why checks fail, accessibility and visual changes of a project, live from TestNinja.
+      resource: results
+      resolver:
+        endpoint: testninja-remote
+      layout: block
+      config:
+        resource: results
+        title: TestNinja quality report
         viewportSize: medium
   confluence:contentBylineItem:
     # "4 of 6 passed" under the page title; the text is a content property the backend writes

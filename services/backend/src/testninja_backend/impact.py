@@ -13,6 +13,7 @@ picture in the pull request comment.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import html
@@ -84,9 +85,16 @@ def image_url(impact_id: str) -> str:
     return f"{public_url()}/impact/{impact_id}.svg?k={sign(str(impact_id))}"
 
 
-async def json_completion(prompt: str, max_tokens: int = 2500) -> dict:
+async def load_litellm():
+    """litellm, imported off the event loop: its first import takes seconds of CPU (many more
+    on a fresh Cloud Run instance), and every request waits while the loop is busy."""
+    import importlib
+    return await asyncio.to_thread(importlib.import_module, "litellm")
+
+
+async def json_completion(prompt: str, max_tokens: int = 4000) -> dict:
     """One model call that must answer JSON; {} when it does not."""
-    import litellm
+    litellm = await load_litellm()
     name = (os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL")
             or "deepseek/deepseek-v4.1-flash-1214").strip()
     name = name if "/" in name else f"google/{name}"
@@ -95,16 +103,21 @@ async def json_completion(prompt: str, max_tokens: int = 2500) -> dict:
     else:
         model, extra = f"openrouter/{name}", {"extra_body": {"provider": {"data_collection":
                                                                           "deny"}}}
-    res = await litellm.acompletion(model=model, max_tokens=max_tokens, temperature=0.1,
-                                    response_format={"type": "json_object"},
-                                    messages=[{"role": "user", "content": prompt}], **extra)
-    text = (res.choices[0].message.content or "").strip()
-    text = re.sub(r"^```(?:json)?|```$", "", text).strip()
-    try:
-        return json.loads(text[text.find("{"):text.rfind("}") + 1])
-    except (json.JSONDecodeError, ValueError):
-        log.warning("impact answer was not JSON: %s", text[:200])
-        return {}
+    # The model thinks before it answers, and the thinking counts against max_tokens: when it
+    # runs out before the answer, ask once more with room to spare.
+    for attempt in (1, 2):
+        res = await litellm.acompletion(model=model, max_tokens=max_tokens, temperature=0.1,
+                                        response_format={"type": "json_object"},
+                                        messages=[{"role": "user", "content": prompt}], **extra)
+        text = (res.choices[0].message.content or "").strip()
+        text = re.sub(r"^```(?:json)?|```$", "", text).strip()
+        try:
+            return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        except (json.JSONDecodeError, ValueError):
+            log.warning("model answer was not JSON (attempt %d, finish %s): %s", attempt,
+                        res.choices[0].finish_reason, text[:200])
+            max_tokens = min(12000, max_tokens * 2)
+    return {}
 
 
 async def candidate_suites(conn, installation_id: str, issue_key: str,
