@@ -142,6 +142,31 @@ TOOLS = [
          "paths": {"type": "array", "items": {"type": "string"}},
          "days": {"type": "integer", "minimum": 1, "maximum": 365}}},
      "annotations": {"readOnlyHint": True}},
+    {"name": "explore_app", "title": "Explore the app",
+     "description": "Send TestNinja's explorer agents into the app: they use it in a real "
+                    "browser to map every screen (with a picture), how screens connect, and the "
+                    "problems a user would hit (errors, failed requests, broken links, "
+                    "accessibility, things that do nothing). Results land on TestNinja's app map "
+                    "in Jira and come back from get_app_problems. Give `focus` to send them to "
+                    "the screens your change touches.",
+     "inputSchema": {"type": "object", "properties": {
+         "address": {"type": "string", "description": "The app's address, e.g. a preview "
+                                                      "or staging URL (default: the latest "
+                                                      "one TestNinja knows)."},
+         "repository": {"type": "string", "description": "workspace/repo or owner/repo, "
+                                                         "to pick the app."},
+         "focus": {"type": "string", "description": "Areas to explore, one per line."},
+         "explorers": {"type": "integer", "minimum": 1, "maximum": 3},
+         "minutes": {"type": "integer", "enum": [5, 10, 15]}}}},
+    {"name": "get_app_problems", "title": "Get problems explorers found",
+     "description": "The open problems TestNinja's explorers found in the app, most serious "
+                    "first: each with its screen, what was seen, the request or console error, "
+                    "and how to get there. Also says whether an exploration is still running.",
+     "inputSchema": {"type": "object", "properties": {
+         "repository": {"type": "string"},
+         "paths": {"type": "array", "items": {"type": "string"},
+                   "description": "Only these screens, e.g. /settings/billing."}}},
+     "annotations": {"readOnlyHint": True}},
 ]
 
 
@@ -246,6 +271,10 @@ async def call_tool(installation: str, name: str | None, args: dict) -> dict:
             return await suite_tool(installation, name, args)
         if name == "get_coverage":
             return await coverage_tool(installation, args)
+        if name == "explore_app":
+            return await explore_tool(installation, args)
+        if name == "get_app_problems":
+            return await problems_tool(installation, args)
     except CannotStart as err:
         return tool_result(str(err), error=True)
     return tool_result(f"Unknown tool {name}", error=True)
@@ -315,6 +344,71 @@ async def coverage_tool(installation: str, args: dict) -> dict:
                     for s in screens[:60]],
         "gaps": [{k: g.get(k) for k in ("path", "name", "role", "state", "missing", "reasons",
                                         "high")} for g in gaps]})
+
+
+async def _app_for(installation: str, repository: str | None) -> str | None:
+    from . import coverage
+    repo = str(repository or "").strip().lower()
+    async with db.pool.connection() as conn:
+        apps = await coverage.list_apps(conn, installation)
+    if repo:
+        return next((a["id"] for a in apps if a["id"].endswith(f":{repo}")), None)
+    return apps[0]["id"] if apps else None
+
+
+async def explore_tool(installation: str, args: dict) -> dict:
+    from .appmap import CannotExplore, ExploreIn, start_exploration
+    app = await _app_for(installation, args.get("repository"))
+    address = str(args.get("address") or "").strip() or None
+    if not app and not address:
+        return tool_result("Give the app's address: TestNinja has not seen this app yet.",
+                           error=True)
+    try:
+        body = ExploreIn(app=app if not address else None, address=address,
+                         explorers=max(1, min(3, int(args.get("explorers") or 2))),
+                         minutes=int(args.get("minutes") or 10) if int(args.get("minutes") or 10)
+                         in (5, 10, 15) else 10,
+                         focus=(str(args.get("focus") or "").strip() or None))
+        e = await start_exploration(installation, body, trigger="agent")
+    except CannotExplore as err:
+        return tool_result(str(err), error=True)
+    except ValueError as err:
+        return tool_result(f"Those settings do not work: {err}", error=True)
+    return tool_result(
+        f"Exploring {e['appLabel']} with {len(e['explorers'])} explorer"
+        f"{'s' if len(e['explorers']) != 1 else ''} for up to {e['minutes']} minutes. Call "
+        "get_app_problems in a few minutes for what they find.",
+        {"explorationId": e["id"], "app": e["app"], "explorers": len(e["explorers"])})
+
+
+async def problems_tool(installation: str, args: dict) -> dict:
+    from .appmap import _rows, problem_prompt, recent_explorations
+    from .coverage import screen_path
+    app = await _app_for(installation, args.get("repository"))
+    if not app:
+        return tool_result("TestNinja has no map of this app yet: call explore_app first.")
+    wanted = [screen_path(p) or p for p in args.get("paths") or []]
+    async with db.pool.connection() as conn:
+        rows = await _rows(conn, """select * from map_problems where installation_id = %s
+                                    and app = %s and state = 'open'
+                                    and (%s::text[] is null or path = any(%s))
+                                    order by array_position(array['high','medium','low'], severity),
+                                             last_seen_at desc limit 25""",
+                           (installation, app, wanted or None, wanted or None))
+    running = next((e for e in await recent_explorations(installation, app, 1)
+                    if e["state"] == "running"), None)
+    head = ("An exploration is still running; more may come. " if running else "")
+    if not rows:
+        return tool_result(head + "No open problems on the map.", {"problems": [],
+                                                                   "running": bool(running)})
+    lines = [head + f"{len(rows)} open problem{'s' if len(rows) != 1 else ''}, most serious first:"]
+    for r in rows:
+        lines += ["", f"[{r['severity']}] {problem_prompt(r, app)}"]
+    return tool_result("\n".join(lines), {
+        "running": bool(running),
+        "problems": [{"path": r["path"], "kind": r["kind"], "severity": r["severity"],
+                      "title": r["title"], "detail": r["detail"], "seen": r["seen"]}
+                     for r in rows]})
 
 
 # ---------------------------------------------------------------- tools

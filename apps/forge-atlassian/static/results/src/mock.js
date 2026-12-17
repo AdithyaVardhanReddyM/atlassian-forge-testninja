@@ -1,5 +1,6 @@
 // Development-only fixtures so the panel can be designed in a normal browser (npm run dev).
 // Never bundled in production builds: api.js imports this only when import.meta.env.DEV.
+import { DESIGN_CHECKS, PLATFORM_CHECKS } from './mock-map.js';
 const ticket = {
   id: '10001', key: 'KAN-1', summary: 'Todo list: add and complete todos', type: 'Story',
   criteria: [
@@ -463,6 +464,8 @@ export const mockAnalysis = () => ({
     { n: 44, text: '  return (', mark: null }] },
 });
 finished.pageChecks = pageChecks;
+finished.designChecks = DESIGN_CHECKS;
+finished.platformChecks = PLATFORM_CHECKS;
 finished.results = finished.results.map((r) => (r.status === 'failed' ? { ...r, analysis: mockAnalysis() } : r));
 
 export function mockReviewPage(pageId, decision, note) {
@@ -525,10 +528,13 @@ export function mockQuality(days = 30) {
 
 // The coverage map, made by the backend's own compute() from a sample shop (see
 // services/backend coverage.py). ?coverage=none shows the empty state.
-export async function mockCoverage(app) {
+export async function mockCoverage(app, days) {
   const data = (await import('./mock-coverage.json')).default;
-  if (new URLSearchParams(window.location.search).get('coverage') === 'none') {
+  const which = new URLSearchParams(window.location.search).get('coverage');
+  if (which === 'none') {
     return { apps: [], app: null, period: { days: 30 }, summary: null, areas: [], screens: [], gaps: [], tests: {} };
   }
+  // The app map's fixture (drawn screens of a sample task app), unless ?coverage=shop.
+  if (which !== 'shop') return (await import('./mock-map.js')).mockMapData(app, days);
   return { ...data, app: data.app, appInfo: data.apps.find((a) => a.id === (app || data.app)) || data.appInfo };
 }

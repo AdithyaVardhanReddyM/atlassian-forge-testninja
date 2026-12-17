@@ -166,6 +166,8 @@ class Checklist:
     api: ApiState = field(default_factory=ApiState)
     # The pages the tester saw and the controls it used, for the coverage map (coverage.py).
     pagelog: PageLog | None = None
+    # The latest actions in words, for a problem's "how to get there".
+    recent_words: list[str] = field(default_factory=list)
 
     def offset(self) -> float:
         return round(time.monotonic() - self.recording_started, 1)
@@ -183,6 +185,8 @@ class Checklist:
 
     def step(self, kind: str, text: str, ok: bool | None = None, url: str | None = None,
              detail: dict | None = None) -> None:
+        if kind == "action" and text:
+            self.recent_words = (self.recent_words + [text])[-12:]
         if self.steps is not None:
             self.steps.add(kind, text, screen=self.screen, position=self.current_position(),
                            at=self.offset(), ok=ok, url=url, detail=detail)
@@ -205,6 +209,9 @@ class RunState(Checklist):
     secrets: list[str] = field(default_factory=list)
     # Element names from the latest snapshot, to describe actions in words.
     names: dict = field(default_factory=dict)
+    # Called after every snapshot with the page's address and tree (the explorer captures each
+    # new screen for the app map this way).
+    on_page: Callable[[str, str], Awaitable[None]] | None = None
 
 
 def reporting_tools(state: Checklist) -> list:
@@ -329,7 +336,13 @@ def browser_tools(state: RunState) -> list:
         if state.pagelog is not None and not tree.startswith("ERROR"):
             state.pagelog.on_snapshot(url, tree, position=state.current_position(),
                                       screen=state.screen)
-        return f"URL: {url}\n{tree}"
+        note = ""
+        if state.on_page is not None and not tree.startswith("ERROR"):
+            try:
+                note = await state.on_page(url, tree) or ""
+            except Exception as err:  # the map is a help; the tester goes on
+                log.warning("page hook failed: %s", err)
+        return f"URL: {url}\n{tree}" + (f"\n\n{note}" if note else "")
 
     async def click(ref: str) -> str:
         """Click an element. `ref` is a reference from the latest snapshot, e.g. "@e3"."""

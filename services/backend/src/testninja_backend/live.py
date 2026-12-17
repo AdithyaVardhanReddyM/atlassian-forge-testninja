@@ -115,7 +115,7 @@ async def feed(conn, run_id: str, after: int) -> dict | None:
     active = state in ("queued", "running")
     out = {
         "state": state, "active": active, "purpose": purpose,
-        "issueKey": None if (issue_key or "").startswith(("page:", "suite:")) else issue_key,
+        "issueKey": None if (issue_key or "").startswith(("page:", "suite:", "map:")) else issue_key,
         "title": summary_text or page_title or "Test run", "summary": summary,
         "previewUrl": preview,
         "startedAt": (started or created).isoformat() if (started or created) else None,

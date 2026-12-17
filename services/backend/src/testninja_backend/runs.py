@@ -99,8 +99,10 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
         from .impact import for_run
         out["impact"] = await for_run(conn, str(run["impact_id"]))
     if with_links:
-        from . import analysis, coverage, pagechecks
+        from . import analysis, coverage, design, pagechecks, platforms
         out["pageChecks"] = await pagechecks.for_run(conn, run_id)
+        out["platformChecks"] = await platforms.for_run(conn, run_id)
+        out["designChecks"] = await design.for_run(conn, run_id)
         try:
             out["coverage"] = await coverage.run_view(conn, run)
         except Exception as err:  # the results show without it
@@ -525,7 +527,8 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                             standing: dict[str, str] | None = None,
                             app_builds: dict | None = None,
                             devices: dict | None = None, suite_id: str | None = None,
-                            impact_id: str | None = None) -> str:
+                            impact_id: str | None = None, exploration_id: str | None = None,
+                            explorer: int | None = None, app: str | None = None) -> str:
     """Create a run with one pending result per criterion and screen, then start its runner.
     `screens` tests every criterion on each screen in turn (default: `viewport` alone);
     `checks` gives the (criterion, screen) pairs directly, as a re-run of failures does.
@@ -551,9 +554,10 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
                                  pull_request, commit_sha, pull_request_id, purpose,
                                  baseline_of, baseline_branch, preview_trusted, screens,
                                  report_to, preset_id, preset_name, color_scheme, locale,
-                                 app_builds, devices, suite_id, impact_id)
+                                 app_builds, devices, suite_id, impact_id, exploration_id,
+                                 explorer, app)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                returning id""",
             (installation_id, issue_key, ticket.get("id"), preview, trigger, triggered_by,
              steering, viewport, account_id, ticket.get("summary"), ticket.get("context"),
@@ -564,7 +568,8 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
              (preset or {}).get("id"), (preset or {}).get("name"),
              (preset or {}).get("colorScheme"), (preset or {}).get("locale"),
              json.dumps(app_builds) if app_builds else None,
-             json.dumps(devices) if devices else None, suite_id, impact_id))).fetchone())[0]
+             json.dumps(devices) if devices else None, suite_id, impact_id, exploration_id,
+             explorer, app))).fetchone())[0]
         for i, (c, screen) in enumerate(checks, 1):
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion, screen,
@@ -682,8 +687,16 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             hosts = list(dict.fromkeys(hosts + (suite or {}).get("hosts", [])))
         from .pagechecks import runner_checks
         page_checks = await runner_checks(conn, row[5], row[6], row[1])
+        exploration = None
+        if row[6] == "map":
+            from .appmap import explorer_inputs
+            exploration = await explorer_inputs(conn, run_id)
+        from . import design, platforms
+        designs = await design.runner_designs(conn, run_id)
+        compare_platforms = await platforms.runner_flag(conn, row[5], row[6])
     return {"passwordHosts": password_hosts, "apiHosts": hosts, "suite": suite,
-            "pageChecks": page_checks,
+            "pageChecks": page_checks, "exploration": exploration, "designs": designs,
+            "platformChecks": compare_platforms,
             "runId": run_id, "issueKey": row[0],
             "previewUrl": row[1], "steering": row[2],
             "viewport": row[3], "state": row[4],
@@ -749,7 +762,7 @@ async def api_hosts(conn, installation_id: str, preview: str | None,
 
 
 class RunnerEvent(BaseModel):
-    type: Literal["started", "result", "finished", "error", "steps", "live", "explore"]
+    type: Literal["started", "result", "finished", "error", "steps", "live", "explore", "map"]
     position: int | None = None
     status: str | None = None
     expected: str | None = None
@@ -801,6 +814,15 @@ async def runner_event(event: RunnerEvent,
         if event.type == "explore":
             from .suites import on_explore_item
             await on_explore_item(conn, run_id, event.item or {})
+            return {"ok": True}
+        if event.type == "map":
+            # A screen an explorer reached or a problem it found: on the map at once.
+            from .appmap import on_map_event
+            try:
+                async with conn.transaction():
+                    await on_map_event(conn, run_id, event.item or {})
+            except Exception as err:  # one bad report must not stop the explorer
+                log.warning("map event of %s not kept: %s", run_id, err)
             return {"ok": True}
         if event.type == "started":
             await conn.execute(
@@ -875,6 +897,18 @@ async def runner_event(event: RunnerEvent,
                                 await save_run_pages(conn, run_id, ev["coverage"])
                         except Exception as err:  # the run's results stand without its map
                             log.warning("coverage of %s not kept: %s", run_id, err)
+                    # Pictures of the screens checks were judged on, the same check on two
+                    # platforms side by side, and designs against the built screens.
+                    from . import design, platforms
+                    for name, save in (("captures", platforms.save_captures),
+                                       ("platforms", platforms.save_checks),
+                                       ("designs", design.save_checks)):
+                        if ev.get(name):
+                            try:
+                                async with conn.transaction():
+                                    await save(conn, run_id, ev[name])
+                            except Exception as err:  # the results stand without them
+                                log.warning("%s of %s not kept: %s", name, run_id, err)
                     for position, path in (ev.get("clips") or {}).items():
                         await conn.execute(
                             """update criterion_results set clip_path = %s
@@ -914,8 +948,10 @@ async def runner_event(event: RunnerEvent,
         in_background(reports.on_run_finished(run_id))
         in_background(analyse_then_follow_up(run_id))
         in_background(suites.on_run_finished(run_id))
-        from . import coverage
+        from . import appmap, coverage
         in_background(coverage.on_run_finished(run_id))
+        in_background(appmap.on_run_finished(run_id))
+        in_background(appmap.explore_pull_request(run_id))
     return {"ok": True}
 
 

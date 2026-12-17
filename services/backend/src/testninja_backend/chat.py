@@ -230,12 +230,34 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
                                                            "paths": screens or []})
         hub = suites.hub_url(site)
         text = res["content"][0]["text"]
-        return text + (f"\n\nCoverage map: {hub}/coverage" if hub else "")
+        return text + (f"\n\nApp map: {hub}/map" if hub else "")
+
+    async def app_problems(repository: str = "", screens: list[str] | None = None) -> str:
+        """The problems TestNinja's explorers found in the app (errors, failed requests, broken
+        links, accessibility, things that do nothing), most serious first. repository:
+        workspace/repo or owner/repo (default: the most recent app). screens: paths such as
+        "/settings" to look at only those."""
+        from . import mcp_server, suites
+        res = await mcp_server.problems_tool(installation, {"repository": repository,
+                                                            "paths": screens or []})
+        hub = suites.hub_url(site)
+        return res["content"][0]["text"][:6000] + (f"\n\nApp map: {hub}/map" if hub else "")
+
+    async def explore_the_app(address: str = "", focus: str = "") -> str:
+        """Send TestNinja's explorer agents into the app to map its screens and find problems.
+        address: the app's address (default: the latest one TestNinja knows). focus: areas to
+        explore, one per line."""
+        from . import mcp_server, suites
+        res = await mcp_server.explore_tool(installation, {"address": address, "focus": focus,
+                                                           "explorers": 2, "minutes": 10})
+        hub = suites.hub_url(site)
+        return res["content"][0]["text"] + (f"\n\nWatch it on the app map: {hub}/map"
+                                            if hub and not res.get("isError") else "")
 
     agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
                             test_work_item, create_test_suite, run_test_suite, suite_results,
-                            coverage_gaps])
+                            coverage_gaps, app_problems, explore_the_app])
     runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
     session = await runner.session_service.create_session(app_name="testninja-chat",
                                                           user_id="rovo")

@@ -1345,8 +1345,9 @@ async def review(body: Decision, ctx: Annotated[ForgeContext, Depends(forge_cont
             raise HTTPException(400, {"error": "Say what needs to change."})
         # With the "new serious accessibility issues need a reason" rule (settings).
         if body.decision == "approved" and not (body.reason or "").strip():
+            from .design import gate_reason as design_gate
             from .pagechecks import gate_reason
-            why = await gate_reason(conn, str(run["id"]))
+            why = await gate_reason(conn, str(run["id"])) or await design_gate(conn, str(run["id"]))
             if why:
                 raise HTTPException(400, {"error": f"There {'is' if why.startswith('1 ') else 'are'} "
                                                    f"{why}. Say why you are approving anyway."})

@@ -159,6 +159,31 @@ class Confluence:
                             "space": ((r.get("resultGlobalContainer") or {}).get("title"))})
         return out
 
+    async def put_attachment(self, page_id: str, name: str, data: bytes, mime: str) -> dict:
+        """Add a file to a page, or a new version of the file with the same name. Returns its
+        media file id, for an ADF media node."""
+        last = None
+        for token in self.tokens:
+            async with httpx.AsyncClient(timeout=60) as http:
+                r = await http.put(f"{self.base}/wiki/rest/api/content/{page_id}/child/attachment",
+                                   headers={"Authorization": f"Bearer {token}",
+                                            "X-Atlassian-Token": "nocheck",
+                                            "Accept": "application/json"},
+                                   files={"file": (name, data, mime)},
+                                   data={"minorEdit": "true"})
+            if r.status_code != 401:
+                last = r
+                break
+            last = r
+        if last is None or last.status_code >= 400:
+            raise RuntimeError(f"Confluence answered {last.status_code if last is not None else '?'}"
+                               f": {(last.text if last is not None else '')[:200]}")
+        res = last.json()
+        item = (res.get("results") or [res])[0]
+        ext = item.get("extensions") or {}
+        return {"id": item.get("id"), "fileId": ext.get("fileId"),
+                "collection": ext.get("collectionName") or f"contentId-{page_id}"}
+
     async def set_property(self, page_id: str, key: str, value: dict) -> None:
         """Create or update one content property on a page (the byline reads one)."""
         data = await self.json("GET", f"/wiki/api/v2/pages/{page_id}/properties",

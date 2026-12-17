@@ -25,6 +25,8 @@ import Accessibility from './panel/Accessibility.jsx';
 import Analysis from './panel/Analysis.jsx';
 import ApiEvidence from './panel/ApiEvidence.jsx';
 import Visual from './panel/Visual.jsx';
+import Design from './panel/Design.jsx';
+import Platforms from './panel/Platforms.jsx';
 import Impact from './panel/Impact.jsx';
 import RunCoverage from './panel/RunCoverage.jsx';
 import LiveRun from './panel/LiveRun.jsx';
@@ -555,6 +557,8 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
           <Accessibility data={run.pageChecks} readOnly={readOnly} />
         </div>
       )}
+      {!active && run.designChecks?.length > 0 && <Design checks={run.designChecks} me={me} readOnly={readOnly} onChange={onChanged} />}
+      {!active && run.platformChecks?.length > 0 && <Platforms checks={run.platformChecks} readOnly={readOnly} />}
       {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} screenOf={stepScreens(run)} />}
     </section>
   );

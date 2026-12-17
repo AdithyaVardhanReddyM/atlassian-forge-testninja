@@ -655,6 +655,10 @@ permissions:
     - write:page:confluence
     - read:space:confluence
     - search:confluence
+    # The app map's Confluence page carries a picture of each screen, as page attachments.
+    - read:attachment:confluence
+    - write:attachment:confluence
+    - read:content-details:confluence
   content:
     styles:
       - unsafe-inline

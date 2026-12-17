@@ -78,6 +78,22 @@ def parse(tree: str) -> list[dict]:
     return out
 
 
+LOGIN_PATH = re.compile(r"log-?in|sign-?in|sign-?on|sign-?up|auth|session|register", re.I)
+PASSWORD_NAME = re.compile(r"\b(password|passcode|passwort|mot de passe|contrase(n|ñ)a)\b", re.I)
+SIGN_IN_NAME = re.compile(r"\b(sign in|log in|login|sign on|continue|next|submit)\b", re.I)
+
+
+def signin_wall(tree: str, path: str | None = None) -> bool:
+    """The page shows a sign-in form where the app's own screen will be once signed in: a
+    password field and a sign-in button, on an address that is not a sign-in page itself."""
+    if path and LOGIN_PATH.search(path):
+        return False
+    els = parse(tree)
+    return (any(e["role"] == "textbox" and PASSWORD_NAME.search(e["name"] or "") for e in els)
+            and any(e["role"] in ("button", "link") and SIGN_IN_NAME.search(e["name"] or "")
+                    for e in els))
+
+
 def kind_of(el: dict, page_host: str | None) -> str | None:
     role = el["role"]
     if role == "option":
@@ -127,6 +143,10 @@ class PageLog:
         self.refs: dict[str, dict] = {}       # @e3 -> {key, kind, el} from the latest snapshot
         self.filled: set[str] = set()         # fields filled since the page was opened
         self.screen: str | None = None
+        # The control used last (its name), and the move the latest snapshot showed: the page
+        # the tester came from and how, when it landed on a different page.
+        self.last_via: str | None = None
+        self.last_move: dict | None = None
 
     # ---------------------------------------------------------------- reading the page
 
@@ -148,10 +168,16 @@ class PageLog:
         url = (url or "").strip().splitlines()[-1].strip() if (url or "").strip() else ""
         if not url.startswith(("http://", "https://")):
             return
+        self.last_move = None
         if page_url(url) != page_url(self.url or ""):
             self.filled = set()
+            if self.url:
+                self.last_move = {"from": page_url(self.url), "via": self.last_via or ""}
+            self.last_via = None
         self.url = url
         page = self._page(url)
+        if page is not None and self.last_move and len(page.setdefault("entered", [])) < 12:
+            page["entered"].append(self.last_move)
         if page is None:
             self.refs = {}
             return
@@ -162,10 +188,13 @@ class PageLog:
         self.order = []
         # The page's name as it looks now: its main heading, else its first heading (a sign-in
         # form first, the app after signing in: the latest wins).
+        # A sign-in form shown later at the same address (after signing out) does not rename it.
         heads = [e for e in els if e["role"] == "heading" and e["name"]]
         main = next((e for e in heads if e["attrs"].get("level") == "1"), heads[0] if heads else None)
-        if main:
+        wall = signin_wall(tree, urlparse(url).path)
+        if main and not (page.get("heading") and wall):
             page["heading"] = main["name"][:120]
+            page["wall"] = wall
         for el in els:
             kind = kind_of(el, host)
             if el["role"] == "link" and el["attrs"].get("url"):
@@ -232,6 +261,9 @@ class PageLog:
         if not command or not self.url:
             return
         verb, args = command[0], command[1:]
+        if verb in ("open", "back", "forward", "reload", "goto", "navigate"):
+            self.last_via = None          # an address typed or history: no control led there
+            return
         if verb == "press" and args and args[0].lower() == "enter":
             return                        # which form the focus was in is not known
         if verb not in ("click", "dblclick", "fill", "select", "drag", "hover") or not args:
@@ -247,6 +279,8 @@ class PageLog:
                     self._use(owner["key"], f"pick:{info['option']['name'][:60]}", position)
             return
         key, kind, el = info["key"], info["kind"], info["el"]
+        if verb in ("click", "dblclick") and kind == "action":
+            self.last_via = (el.get("name") or "")[:80] or None
         if verb == "fill":
             text = args[1] if len(args) > 1 else ""
             if kind in ("field", "choice"):
@@ -295,3 +329,25 @@ def page_url(url: str) -> str:
     u = urlparse(url)
     frag = u.fragment if u.fragment.startswith(("/", "!/")) else ""
     return f"{u.scheme}://{u.netloc}{u.path or '/'}" + (f"#{frag}" if frag else "")
+
+
+# A path segment that is an id, not a screen (the backend's coverage.py has the same rule).
+ID_SEGMENT = re.compile(r"^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                        r"|[0-9a-f]{12,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{16,}"
+                        r"|\[[^\]]+\]|\{[^}]+\}|:[A-Za-z_]\w*)$", re.I)
+
+
+def screen_path(url: str | None) -> str | None:
+    """A screen of the app as the map names it: the address's path with ids as :id, a hash
+    route (#/settings) kept."""
+    if not url or "://" not in url:
+        return None
+    u = urlparse(url)
+
+    def segs(p: str) -> list[str]:
+        return [":id" if ID_SEGMENT.match(s) else s for s in p.split("/") if s]
+    out = "/" + "/".join(segs(u.path or "/"))
+    frag = u.fragment.lstrip("!") if u.fragment.startswith(("/", "!/")) else ""
+    if frag:
+        out = (out if out != "/" else "") + "#/" + "/".join(segs(frag))
+    return out[:300]

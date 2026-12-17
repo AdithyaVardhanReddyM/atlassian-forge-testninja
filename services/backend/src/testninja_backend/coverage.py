@@ -35,6 +35,7 @@ from .forge_auth import ForgeContext, forge_context
 from .jira import ForgeTokens, forge_tokens
 
 log = logging.getLogger("testninja.coverage")
+PAGE_SCREENS = 16       # screens with a picture on the app map's Confluence page
 router = APIRouter()
 
 # A path segment that is an id, not a screen: numbers, UUIDs, long hex, long tokens with digits.
@@ -188,6 +189,7 @@ def merge_pages(pages: list[dict], host: str | None) -> dict[str, dict]:
     """The run's pages (per address and browser) merged per screen of the app."""
     from .previews import host_of
     screens: dict[str, dict] = {}
+    walls: set[str] = set()           # screens named only after a sign-in form so far
     for page in pages or []:
         if not isinstance(page, dict) or host_of(page.get("url")) != host:
             continue
@@ -196,8 +198,15 @@ def merge_pages(pages: list[dict], host: str | None) -> dict[str, dict]:
             continue
         s = screens.setdefault(path, {"url": page["url"], "title": None, "controls": {},
                                       "used": {}, "links": [], "reached": set(),
-                                      "checks": set(), "browsers": set()})
-        s["title"] = s["title"] or (page.get("heading") or None)
+                                      "checks": set(), "browsers": set(), "entered": {}})
+        # A screen's name: the first heading seen there, unless that was a sign-in form shown
+        # before the screen itself (the runner marks those).
+        heading = page.get("heading") or None
+        if heading and (not s["title"] or (path in walls and not page.get("wall"))):
+            s["title"] = heading
+            walls.discard(path)
+            if page.get("wall"):
+                walls.add(path)
         for k, c in (page.get("controls") or {}).items():
             if isinstance(c, dict) and k not in s["controls"] and not ignored(k, c):
                 s["controls"][str(k)[:200]] = {x: c.get(x) for x in ("role", "name", "kind", "row")
@@ -215,6 +224,15 @@ def merge_pages(pages: list[dict], host: str | None) -> dict[str, dict]:
                 lp = screen_path(link)
                 if lp and lp != path and lp not in s["links"] and len(s["links"]) < 100:
                     s["links"].append(lp)
+        # How the tester got here: the screen it came from and the control it used.
+        for e in page.get("entered") or []:
+            if not isinstance(e, dict) or host_of(e.get("from")) != host:
+                continue
+            fp = screen_path(e.get("from"))
+            if fp and fp != path:
+                via = " ".join(str(e.get("via") or "").split())[:80]
+                mine = s["entered"].setdefault(fp, {})
+                mine[via] = mine.get(via, 0) + 1
         s["reached"] |= {x for x in page.get("reached") or [] if isinstance(x, int)}
         s["checks"] |= {x for x in page.get("checks") or [] if isinstance(x, int)}
         if page.get("browser"):
@@ -227,18 +245,20 @@ async def save_run_pages(conn, run_id: str, pages: list[dict]) -> None:
     from .previews import host_of
     cur = await conn.execute(
         """select installation_id, preview_url, repository, host, issue_key, purpose, suite_id,
-                  baseline_of
+                  baseline_of, app
            from runs where id = %s""", (run_id,))
     row = await cur.fetchone()
     if not row or row[5] == "login_check" or not pages:
         return
     run = dict(zip([c.name for c in cur.description], row))
     installation = run["installation_id"]
-    app = await resolve_app(conn, installation, run)
+    # An explorer belongs to the app its exploration maps; anything else is worked out.
+    app = run.get("app") if run["purpose"] == "map" and run.get("app") else \
+        await resolve_app(conn, installation, run)
     await conn.execute("update runs set app = %s where id = %s", (app, run_id))
     screens = merge_pages(pages, host_of(run["preview_url"]))
     today = date.today().isoformat()
-    explore = run["purpose"] == "explore"
+    explore = run["purpose"] in ("explore", "map")
     for path, s in list(screens.items())[:80]:
         old = await (await conn.execute(
             """select controls, links, title from app_screens
@@ -246,18 +266,29 @@ async def save_run_pages(conn, run_id: str, pages: list[dict]) -> None:
             (installation, app, path))).fetchone()
         controls, folded = merge_controls(old[0] if old else {}, s["controls"], today)
         links = list(dict.fromkeys([*(old[1] if old else []), *s["links"]]))[:150]
+        # An explorer names screens as it captures them; its page log only fills a gap.
         await conn.execute(
-            """insert into app_screens (installation_id, app, path, title, example_url, controls,
+            f"""insert into app_screens (installation_id, app, path, title, example_url, controls,
                                         links, found_by)
                values (%s, %s, %s, %s, %s, %s, %s, %s)
                on conflict (installation_id, app, path) do update
-                 set title = coalesce(excluded.title, app_screens.title),
+                 set title = {"coalesce(app_screens.title, excluded.title)"
+                              if run["purpose"] == "map" else
+                              "coalesce(excluded.title, app_screens.title)"},
                      example_url = excluded.example_url, controls = excluded.controls,
                      links = excluded.links, last_seen_at = now(),
                      found_by = case when excluded.found_by = 'test' then 'test'
                                      else app_screens.found_by end""",
             (installation, app, path, s["title"], s["url"][:500], json.dumps(controls),
              json.dumps(links), "explore" if explore else "test"))
+        if run["purpose"] == "map":
+            continue                # explorers report their moves as they make them
+        if s["entered"]:
+            from .appmap import add_move
+            for from_path, vias in list(s["entered"].items())[:20]:
+                for via in list(vias)[:3] or [""]:
+                    await add_move(conn, installation, app, from_path, path, via,
+                                   explore=explore)
         if explore:
             continue
         used: dict = {}
@@ -568,12 +599,19 @@ def _project_clause(project: str | None) -> tuple[str, tuple]:
 
 
 async def list_apps(conn, installation_id: str, project: str | None = None) -> list[dict]:
+    """The apps the team's tests reached, then apps only explorers have mapped so far."""
     clause, args = _project_clause(project)
     rows = await _rows(conn, f"""
         select v.app, count(distinct v.path) as screens, max(v.created_at) as last
         from screen_visits v join runs r on r.id = v.run_id
         where v.installation_id = %s {clause}
         group by v.app order by max(v.created_at) desc limit 20""", (installation_id, *args))
+    known = {r["app"] for r in rows}
+    if not project:
+        rows += [r for r in await _rows(conn, """
+            select app, count(*) as screens, max(last_seen_at) as last from app_screens
+            where installation_id = %s group by app order by max(last_seen_at) desc limit 20""",
+            (installation_id,)) if r["app"] not in known]
     out = []
     for r in rows:
         label, host = app_label(r["app"])
@@ -706,13 +744,30 @@ async def build_map(installation_id: str, app: str | None, days: int,
         page = await (await conn.execute(
             "select page_id from coverage_pages where installation_id = %s and app = %s",
             (installation_id, app))).fetchone()
+        from .appmap import map_layers
+        layers = await map_layers(conn, installation_id, app, [s["path"] for s in screens])
     data = compute(screens, visits, since, prev_visits=prev,
                    prev_since=since - timedelta(days=days), tests=tests, bugs=bugs,
                    failed=failed, changes=changes)
+    # The map's other layers on each screen: its picture, platforms, open problems, its design
+    # and how it compares across platforms.
+    per = layers["perScreen"]
+    by_path = {s["path"]: s for s in screens}
+    for s in data["screens"]:
+        s.update(per.get(s["path"]) or {})
+        s["platform"] = (by_path.get(s["path"]) or {}).get("platform") or "web"
+    shown = {s["path"] for s in data["screens"]}
+    moves = [m for m in layers["moves"] if m["from"] in shown and m["to"] in shown]
+    problems = {"high": 0, "medium": 0, "low": 0}
+    for s in data["screens"]:
+        for k, v in (s.get("problems") or {}).items():
+            problems[k] = problems.get(k, 0) + v
+    data["summary"]["problems"] = problems
+    data["summary"]["explored"] = sum(1 for s in data["screens"] if s.get("explored"))
     info = next(a for a in apps if a["id"] == app)
     return {"apps": apps, "app": app, "appInfo": info,
             "period": {"days": days, "from": since.isoformat(), "to": now.isoformat()},
-            "published": bool(page), **data}
+            "published": bool(page), "moves": moves, **data}
 
 
 async def run_view(conn, run: dict) -> dict | None:
@@ -1005,7 +1060,7 @@ def sentence(parts: list[str]) -> str:
     return ", ".join(p if i == 0 else p[:1].lower() + p[1:] for i, p in enumerate(parts))
 
 
-def page_adf(data: dict, site: str, hub: str | None) -> dict:
+def page_adf(data: dict, site: str, hub: str | None, extra: list[dict] | None = None) -> dict:
     from .report_pages import bullets, h, p, panel, status_lozenge, t, table
     label, host = app_label(data["app"])
     sm = data["summary"]
@@ -1025,10 +1080,11 @@ def page_adf(data: dict, site: str, hub: str | None) -> dict:
         d = sm["pct"] - sm["previous"]
         trend = "no change" if not d else f"{'up' if d > 0 else 'down'} {abs(d)} points"
     content = [panel("info", p(t(
-        f"What TestNinja's tests do in {label} over the last {days} days, and what they never "
-        f"do. Worked out from every run's own steps; written {now}. TestNinja updates this page "
-        "after each run; the page history keeps each version."
-        + (" " if hub else "")), *( [t("Open the coverage map", href=f"{hub}/coverage")]
+        f"Every screen of {label} TestNinja knows: what its tests do there over the last {days} "
+        f"days and what they never do, and what its explorers found. Written {now}; TestNinja "
+        "updates this page after runs and explorations, and the page history keeps each "
+        "version."
+        + (" " if hub else "")), *( [t("Open the app map", href=f"{hub}/map")]
                                     if hub else [])))]
     content += [h("Summary"), table(["Measure", "Now", f"Against the {days} days before"], [
         [[t("Interactions tested, on the screens tests reach")], [t(figure(sm["pct"]), "strong")],
@@ -1039,6 +1095,7 @@ def page_adf(data: dict, site: str, hub: str | None) -> dict:
         [[t("Screens reached but nothing checked")], [t(str(sm["unchecked"]), "strong")], [t("-")]],
         [[t("Test runs read")], [t(str(sm["runs"]), "strong")], [t("-")]],
     ], [320, 140, 260])]
+    content += extra or []
     visited = [s for s in data["screens"] if s["state"] == "visited"]
     visited.sort(key=lambda s: (s["pct"] if s["pct"] is not None else 101, s["path"]))
     if visited:
@@ -1080,45 +1137,70 @@ async def publish_page(installation_id: str, app: str, days: int, project: str |
                                            "TestNinja's settings first (Confluence tab)."})
     data = await build_map(installation_id, app, days, project)
     if not data["app"]:
-        raise HTTPException(404, {"error": "No coverage map yet: run a test first."})
+        raise HTTPException(404, {"error": "No app map yet: explore the app or run a test first."})
     label, _ = app_label(data["app"])
-    title = f"Test coverage: {label}"
-    adf = page_adf(data, site, hub)
+    title = f"App map: {label}"
+    from .appmap import open_problems, page_pictures, page_sections
+    problems = await open_problems(installation_id, data["app"])
     cf = await Confluence.for_installation(installation_id)
     async with db.pool.connection() as conn:
         known = await (await conn.execute(
-            "select page_id from coverage_pages where installation_id = %s and app = %s",
-            (installation_id, data["app"]))).fetchone()
+            """select page_id, pictures from coverage_pages where installation_id = %s
+               and app = %s""", (installation_id, data["app"]))).fetchone()
     page_id = known[0] if known else None
+    old_pictures = (known[1] if known else None) or {}
     if not page_id:
-        found = await cf.find_page(settings["spaceId"], title)
+        found = await cf.find_page(settings["spaceId"], title) or \
+            await cf.find_page(settings["spaceId"], f"Test coverage: {label}")
         page_id = found["id"] if found else None
     url = None
+    page = None
     if page_id:
         try:
             page = await cf.page(page_id, body=False)
             if not page or page.get("status") not in (None, "current"):
-                page_id = None          # deleted or archived: write a new one
-            else:
-                await cf.update_page(page_id, page.get("title") or title, adf, page["version"],
-                                     "Coverage after the latest runs")
-                url = page.get("url")
+                page_id, page, old_pictures = None, None, {}      # deleted or archived
         except RuntimeError as err:
-            log.info("coverage page %s could not be updated, writing a new one: %s", page_id, err)
-            page_id = None
+            log.info("map page %s could not be read, writing a new one: %s", page_id, err)
+            page_id, page, old_pictures = None, None, {}
     if not page_id:
         parent = await ensure_parent(cf, installation_id, settings)
-        made = await cf.create_page(settings["spaceId"], title, adf, parent)
+        made = await cf.create_page(settings["spaceId"], title,
+                                    page_adf(data, site, hub, page_sections(data, {}, problems)),
+                                    parent)
         page_id, url = str(made.get("id")), made.get("url")
+        page = {"title": title, "version": made.get("version") or 1, "url": url}
+    # Pictures of the screens go on the page as attachments, then the page shows them.
+    pictures = {}
+    try:
+        wanted = [s["path"] for s in sorted(data["screens"], key=lambda s: (
+            s["state"] != "visited", s["path"])) if s.get("capture")][:PAGE_SCREENS]
+        pictures = await page_pictures(cf, installation_id, data["app"], page_id, wanted,
+                                       old_pictures)
+    except Exception as err:  # noqa: BLE001  (the page goes out without pictures)
+        log.info("pictures for the map page: %s", err)
+    adf = page_adf(data, site, hub, page_sections(data, pictures, problems))
+    # The page keeps a title someone gave it; the old default title follows the new name.
+    keep = page.get("title") if page.get("title") not in (None, f"Test coverage: {label}") \
+        else title
+    try:
+        fresh = await cf.page(page_id, body=False)
+        await cf.update_page(page_id, keep, adf, (fresh or page)["version"],
+                             "The app map after the latest runs and explorations")
+        url = url or (fresh or page).get("url")
+    except RuntimeError as err:
+        log.warning("map page %s not updated: %s", page_id, err)
     async with db.pool.connection() as conn:
         await conn.execute(
-            """insert into coverage_pages (installation_id, app, page_id, days, project)
-               values (%s, %s, %s, %s, %s)
+            """insert into coverage_pages (installation_id, app, page_id, days, project,
+                                           pictures)
+               values (%s, %s, %s, %s, %s, %s)
                on conflict (installation_id, app) do update
                  set page_id = excluded.page_id, days = excluded.days,
-                     project = excluded.project, updated_at = now()""",
-            (installation_id, data["app"], page_id, days, project))
-    return {"url": url, "title": title}
+                     project = excluded.project, pictures = excluded.pictures,
+                     updated_at = now()""",
+            (installation_id, data["app"], page_id, days, project, json.dumps(pictures)))
+    return {"url": url, "title": keep}
 
 
 @router.post("/forge/coverage/publish")

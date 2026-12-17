@@ -120,3 +120,27 @@ export function HostLogo({ host, className }) {
   if (host === 'bitbucket') return <BitbucketLogo className={className} />;
   return null;
 }
+
+// Figma's mark: five shapes in its own colours (drawn here on a 38 x 57 grid, centred in 24).
+export function FigmaLogo({ className, mono }) {
+  const c = (color) => (mono ? 'currentColor' : color);
+  return (
+    <svg viewBox="-9 -1.5 56 60" className={className} aria-hidden="true" focusable="false">
+      <path fill={c('#1ABCFE')} d="M19 28.5a9.5 9.5 0 1 1 19 0 9.5 9.5 0 0 1-19 0z" />
+      <path fill={c('#0ACF83')} d="M0 47.5A9.5 9.5 0 0 1 9.5 38H19v9.5a9.5 9.5 0 1 1-19 0z" />
+      <path fill={c('#FF7262')} d="M19 0v19h9.5a9.5 9.5 0 1 0 0-19H19z" />
+      <path fill={c('#F24E1E')} d="M0 9.5A9.5 9.5 0 0 0 9.5 19H19V0H9.5A9.5 9.5 0 0 0 0 9.5z" />
+      <path fill={c('#A259FF')} d="M0 28.5A9.5 9.5 0 0 0 9.5 38H19V19H9.5A9.5 9.5 0 0 0 0 28.5z" />
+    </svg>
+  );
+}
+
+// The mark for a screen a run or explorer used: a browser's, or the phone platform's.
+export function ScreenLogo({ screen, className }) {
+  if (screen === 'ios' || screen === 'iphone') return <AppleLogo className={className} />;
+  if (screen === 'android') return <AndroidLogo className={className} />;
+  if (screen === 'firefox') return <FirefoxLogo className={className} />;
+  if (screen === 'edge') return <EdgeLogo className={className} />;
+  if (screen === 'safari') return <SafariLogo className={className} />;
+  return <ChromeLogo className={className} />;
+}

@@ -3,9 +3,11 @@
 //                without a run or approval, and the latest runs
 //   Report       the quality report: every run of a period in charts (Report.jsx), which can be
 //                published to Confluence as a page with the same charts
-//   Coverage     where the team's tests go in the app and where they never go (Coverage.jsx)
+//   App map      every screen of the app with its picture and the moves between screens, what
+//                the tests cover, what explorer agents found, designs and platforms (AppMap.jsx)
 //   Test suites  lasting tests proposed from documents and the app
-// One project or all. The view is in the address (…/coverage), so a link can open it.
+// One project or all. The view is in the address (…/map, or …/coverage from older links), so a
+// link can open it.
 import React, { useEffect, useRef, useState } from 'react';
 import { view } from '@forge/bridge';
 import { BookOpen, ExternalLink, FolderKanban, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
@@ -14,13 +16,16 @@ import { ago, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input, Segmented } from '@/components/ui/controls';
 import Suites from '../suites/Suites.jsx';
-import Coverage from './Coverage.jsx';
+import AppMap from './AppMap.jsx';
 import Report from './Report.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
 
-const TABS = ['overview', 'report', 'coverage', 'suites'];
+const TABS = ['overview', 'report', 'map', 'suites'];
+// Older links (pull request comments, Confluence pages) open the map as /coverage.
+const ALIAS = { coverage: 'map' };
+const viewOf = (path) => { const first = (path || '').split('/').filter(Boolean)[0]; return ALIAS[first] || first; };
 
 export default function Hub() {
   const [tab, setTabState] = useState('overview');
@@ -33,10 +38,10 @@ export default function Hub() {
     try {
       view.createHistory?.().then((h) => {
         history.current = h;
-        const first = (h.location?.pathname || '').split('/').filter(Boolean)[0];
+        const first = viewOf(h.location?.pathname);
         if (TABS.includes(first)) setTabState(first);
         off = h.listen?.((loc) => {
-          const next = ((loc?.pathname || loc?.location?.pathname || '')).split('/').filter(Boolean)[0];
+          const next = viewOf(loc?.pathname || loc?.location?.pathname);
           if (TABS.includes(next)) setTabState(next);
         });
       }).catch(() => {});
@@ -83,7 +88,7 @@ export default function Hub() {
     overview: 'What needs a reviewer, what is failing, and what slipped through',
     report: 'Every run rolled up: pass rate, why checks fail, accessibility and visual changes',
     suites: 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app',
-    coverage: 'Where your tests go in the app, and where they never go',
+    map: 'Every screen of your app: what tests cover, what explorers found, designs and platforms',
   };
   return (
     <TooltipProvider>
@@ -99,9 +104,9 @@ export default function Hub() {
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">TestNinja</h1>
               <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'coverage', label: 'Coverage' }, { value: 'suites', label: 'Test suites' }]} />
+            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }]} />
           </header>
-          {tab !== 'suites' && tab !== 'coverage' && (
+          {tab !== 'suites' && tab !== 'map' && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 {projectFilter}
@@ -125,7 +130,7 @@ export default function Hub() {
           {tab === 'suites' && <Suites key={suiteOpen || 'list'} site={site} openId={suiteOpen} />}
           {/* The coverage map puts the project filter in its own toolbar, beside the app and the
               period, so the view has one row of controls like the others. */}
-          {tab === 'coverage' && <Coverage project={applied || null} site={site} onOpenSuite={openSuite} filter={projectFilter} />}
+          {tab === 'map' && <AppMap project={applied || null} site={site} onOpenSuite={openSuite} filter={projectFilter} />}
           {tab === 'report' && error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
           {tab === 'report' && (quality ? <Report data={quality} /> : (
             <div className="grid gap-4 @3xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-56 @3xl:col-span-2" /><Skeleton className="h-56" /></div>

@@ -285,6 +285,13 @@ async def test_run(backend: Backend) -> None:
         from .explore import explore_run
         await explore_run(backend, inputs)
         return
+    if inputs.get("purpose") == "map":
+        from .mapper import map_run
+        await map_run(backend, inputs)
+        return
+    if inputs.get("purpose") == "design":
+        await design_run(backend, inputs)
+        return
     viewport = inputs.get("viewport") or "desktop"
     screen_of = lambda c: c.get("screen") or viewport  # noqa: E731
     by_engine: dict[str, list[dict]] = {}
@@ -323,7 +330,8 @@ async def test_run(backend: Backend) -> None:
     finally:
         await steps.close()
     lists = ("notTested", "actions", "nextNotes", "network", "console", "vitals",
-             "browserRecordings", "deviceRecordings", "appProblems", "pages", "coverage")
+             "browserRecordings", "deviceRecordings", "appProblems", "pages", "coverage",
+             "_captures", "designs")
     ev: dict = {k: [] for k in lists}
     for part in parts:
         if isinstance(part, BaseException):
@@ -343,6 +351,20 @@ async def test_run(backend: Backend) -> None:
     ev["network"] = ev["network"][-1200:]
     ev["console"] = ev["console"][-400:]
     ev["failedRequests"], ev["consoleErrors"] = summarise_failures(ev["network"], ev["console"])
+    # The screens each check was judged on: pictures for the app map, and the same check on two
+    # platforms compared side by side.
+    captures = ev.pop("_captures", [])
+    ev["captures"] = [{k: c.get(k) for k in ("url", "screen", "imagePath", "width", "height",
+                                             "title", "elements")}
+                      for c in captures if c.get("url") and c.get("imagePath")]
+    if inputs.get("platformChecks") and captures and not backend.cancelled:
+        from .platforms import compare_pairs
+        try:
+            ev["platforms"] = await compare_pairs(captures, usage)
+        except Exception as err:  # the results stand without the comparison
+            log.warning("platform comparison failed: %s", err)
+    if not ev["designs"]:
+        ev.pop("designs")
     if usage.get("limitHit"):
         ev["agentNotes"] = f"Stopped early: {usage['limitHit']}."
     usage["browserActions"] = len(ev["actions"])
@@ -446,6 +468,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         async def report(result: CriterionResult) -> None:
             shot = f"/tmp/criterion-{result.position}-{result.attempt}.png"
             path = None
+            local = None
             try:
                 await browser.browser("screenshot", shot)
                 local = workdir / Path(shot).name
@@ -454,6 +477,9 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                                              "image/png")
             except Exception as err:  # a missing screenshot must not lose the result
                 log.warning("screenshot failed: %s", err)
+            if path and local:
+                await keep_capture(browser, captures, result, local, path,
+                                   current_screen["name"], engine)
             blocker = (result.blocker or result.observed) \
                 if result.status == "could_not_verify" else None
             await backend.event(type="result", position=result.position, status=result.status,
@@ -486,6 +512,9 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         values: dict = {}
         # One page log for every screen and attempt in this browser: the coverage map's input.
         pagelog = PageLog()
+        # The screen each check was judged on (picture and elements), for the map and for
+        # comparing browsers.
+        captures: list[dict] = []
 
         def tester(crit: list[str], pos: list[int], *, screen: str, attempt: int,
                    started: float, judged: float) -> RunState:
@@ -578,7 +607,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
         network = network_segments(rows, segments)
         ev: dict = {"notTested": not_tested, "actions": actions[-400:],
                     "nextNotes": next_notes[:3], "network": network, "console": console,
-                    "vitals": vitals,
+                    "vitals": vitals, "_captures": captures,
                     "coverage": [{**p, "browser": engine} for p in pagelog.export()]}
         checks = inputs.get("pageChecks") or {}
         if engine == "chrome" and (checks.get("visual") or checks.get("a11y")) \
@@ -589,6 +618,27 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                     password, password_hosts, api_hosts, secrets, mask, usage, steps, t0)
             except Exception as err:  # the criteria's results stand without these checks
                 log.warning("page checks failed: %s", err)
+        # Designs from Figma against the screens this run reached (design.py).
+        designs = inputs.get("designs") or []
+        if engine == "chrome" and designs and not backend.cancelled and not usage.get("limitHit"):
+            from .coverage import screen_path
+            from .design import check_designs
+            reached = {}
+            texts = {}
+            for u, page in pagelog.pages.items():
+                sp = screen_path(u)
+                if sp and sp not in reached:
+                    reached[sp] = u
+                    texts[sp] = " ".join([page.get("heading") or ""]
+                                         + [c.get("name") or "" for c in page["controls"].values()])
+            last = next((v[-1] for v in visited.values() if v), None)
+            try:
+                ev["designs"] = await check_designs(
+                    browser, designs, reached, workdir=workdir, upload=evidence.upload,
+                    usage=usage, steps=steps, fallback_url=last, page_texts=texts,
+                    deadline=t0 + RUN_DEADLINE_S - 45)
+            except Exception as err:  # the criteria's results stand without these checks
+                log.warning("design checks failed: %s", err)
         out_video = f"/tmp/run-{engine}.webm"
         recorded = None
         try:
@@ -683,6 +733,87 @@ async def page_checks(browser: BrowserSandbox, backend: Backend, inputs: dict, g
             state_factory=state_factory, mask=mask, steps=steps, deadline=deadline,
             session=session)
     return pages
+
+
+async def keep_capture(browser: BrowserSandbox, captures: list[dict], result: CriterionResult,
+                       local: Path, path: str, screen: str, engine: str) -> None:
+    """The page a check was judged on: its elements and address, with the screenshot already
+    taken (a browser at pixel ratio 1, so the elements' boxes are the screenshot's pixels)."""
+    from PIL import Image
+
+    from .elements import DOM_JS, compact, parse_dom
+    try:
+        outs = await browser.browser_many([["eval", "--json", DOM_JS], ["get", "url"],
+                                           ["get", "title"]], separator="@@TNCAP@@", timeout=60)
+        dom = parse_dom(outs[0])
+        url = next((x.strip() for x in reversed(outs[1].splitlines())
+                    if x.strip().startswith("http")), None)
+        width, height = Image.open(local).size
+        # Firefox and Edge are their own screens; Chrome's are its sizes (desktop, phone...).
+        name = screen if engine == "chrome" else engine
+        captures.append({"criterion": result.criterion, "position": result.position,
+                         "screen": name, "png": str(local), "snap": dom, "imagePath": path,
+                         "width": width, "height": height, "url": url,
+                         "title": (outs[2].strip().splitlines() or [""])[-1][:200],
+                         "elements": compact(dom)})
+    except Exception as err:  # the result stands without it
+        log.info("capture of criterion %s: %s", result.position, err)
+
+
+async def design_run(backend: Backend, inputs: dict) -> None:
+    """A screen checked against its Figma design, on its own (Check now on the app map)."""
+    from .design import check_designs
+    from .pages import SIGN_IN_ASKED, sign_in_there
+    preview = inputs["previewUrl"]
+    usage = {"modelCalls": 0, "tokensIn": 0, "tokensOut": 0, "costUsd": 0.0, "browserActions": 0}
+    await backend.event(type="started", model=model_id())
+    designs = inputs.get("designs") or []
+    if not designs:
+        await backend.event(type="finished", usage=usage, evidence={
+            "agentNotes": "No design to check: connect Figma and link a frame to the screen."})
+        return
+    account = inputs.get("account")
+    password = await backend.password() if account and account.get("hasPassword") else None
+    headers = await backend.access_headers()
+    secrets = secret_values(headers, password)
+    evidence = Evidence(inputs["evidencePrefix"])
+    steps = StepLog(backend)
+    steps.start()
+    browser = await open_browser_sandbox(run_id=f"{backend.run_id[:8]}-design")
+    browser.env["AGENT_BROWSER_STREAM_PORT"] = "9223"
+    workdir = Path(tempfile.mkdtemp(prefix="testninja-design-"))
+    ev: dict = {}
+    try:
+        await use_screen(browser, "desktop")
+        blocker = await wait_until_ready(browser, preview, headers)
+        if blocker:
+            ev["agentNotes"] = blocker
+        else:
+            args = ["open", preview] + (["--headers", json.dumps(headers)] if headers else [])
+            await browser.browser(*args, timeout=60, log_as=["open", preview, "<access>"])
+            asks = await browser.browser("eval", SIGN_IN_ASKED, check=False)
+            if password and asks.strip().splitlines()[-1:] not in ([], ["0"]):
+                def state_factory(base: str, goal: str) -> RunState:
+                    return RunState(browser=browser, criteria=[goal], positions=[0],
+                                    password=password,
+                                    password_hosts=inputs.get("passwordHosts"),
+                                    preview_url=base, actions=[], not_tested=[],
+                                    next_notes=[], steps=None, screen="desktop",
+                                    access_for=backend.access_for, secrets=secrets)
+                await sign_in_there(state_factory, preview, account, usage)
+            pages = {d["path"]: preview for d in designs if d.get("path")}
+            ev["designs"] = await check_designs(browser, designs, pages, workdir=workdir,
+                                                upload=evidence.upload, usage=usage, steps=steps,
+                                                fallback_url=preview)
+            ev["agentNotes"] = (f"Compared {len(ev['designs'])} design"
+                                f"{'s' if len(ev['designs']) != 1 else ''} with the built screen.")
+    finally:
+        await steps.close()
+        try:
+            await browser.delete()
+        except Exception as err:
+            log.warning("sandbox delete failed: %s", err)
+    await backend.event(type="finished", usage=usage, evidence=ev)
 
 
 SCREEN_WORDS = {"desktop": "a desktop screen", "tablet": "a tablet screen",

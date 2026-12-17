@@ -178,6 +178,11 @@ async def context(conn, pr: dict, st: dict) -> dict:
         except Exception as err:  # the comment goes out without it
             log.info("coverage for the comment: %s", err)
         ctx["analyses"] = await analysis.for_run(conn, str(run["id"]))
+        try:
+            ctx["designs"] = await design_summary(conn, str(run["id"]))
+            ctx["platforms"] = await platform_summary(conn, str(run["id"]))
+        except Exception as err:  # the comment goes out without them
+            log.info("design and platforms for the comment: %s", err)
         cur = await conn.execute(
             """select position, expected, observed, started_at_s, judged_at_s,
                       screenshot_path is not null as shot, clip_path is not null as clip
@@ -215,6 +220,14 @@ async def context(conn, pr: dict, st: dict) -> dict:
         )).fetchone()
         if row and row[0]:
             ctx["approver"] = f"[{row[0]}](https://github.com/{row[0]})"
+    # An explorer sent around this change (appmap.py), when the team turned it on.
+    if pr.get("id"):
+        try:
+            from .appmap import pull_request_summary
+            ctx["exploration"] = await pull_request_summary(conn, str(pr["id"]),
+                                                            pr.get("head_commit"))
+        except Exception as err:  # the comment goes out without it
+            log.info("exploration for the comment: %s", err)
     return ctx
 
 
@@ -313,6 +326,10 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
     # How the pages look against the target branch, and how accessible they are.
     if finished:
         out += page_lines(ctx.get("pages"), branch)
+        out += design_lines(ctx.get("designs"))
+        out += platform_lines(ctx.get("platforms"))
+    # What an explorer found around the change (appmap.py), when the team turned it on.
+    out += exploration_lines(ctx.get("exploration"), ctx.get("site"))
 
     # A section per failed or unverified criterion.
     if finished:
@@ -631,3 +648,91 @@ def picture(r: dict, d: dict, ctx: dict, gh: bool) -> list[str]:
         at = f" from {_clock(d.get('started'))}" if d.get("started") is not None else ""
         out += [f"▶️ [Watch this step in the recording{at}]({watch})", ""]
     return out
+
+
+async def design_summary(conn, run_id: str) -> dict | None:
+    """The run's designs against Figma, counted (design.py)."""
+    rows = await (await conn.execute(
+        """select state, differences, review, frame_name, path from design_checks
+           where run_id = %s""", (run_id,))).fetchall()
+    if not rows:
+        return None
+    drift = [r for r in rows if r[0] == "drift"]
+    diffs = sum(sum(1 for d in (r[1] or []) if not d.get("content")) for r in drift)
+    return {"checked": sum(1 for r in rows if r[0] in ("match", "drift")), "drift": len(drift),
+            "differences": diffs,
+            "accepted": sum(1 for r in drift if (r[2] or {}).get("decision") == "accepted"),
+            "rejected": [{"frame": r[3], "path": r[4], "note": (r[2] or {}).get("note")}
+                         for r in drift if (r[2] or {}).get("decision") == "rejected"],
+            "frames": [{"frame": r[3], "path": r[4],
+                        "n": sum(1 for d in (r[1] or []) if not d.get("content"))}
+                       for r in drift if not r[2]][:3]}
+
+
+async def platform_summary(conn, run_id: str) -> dict | None:
+    """The run's checks compared across platforms, counted (platforms.py)."""
+    rows = await (await conn.execute(
+        """select screen_a, screen_b, label_a, label_b, differences, criterion from platform_checks
+           where run_id = %s""", (run_id,))).fetchall()
+    if not rows:
+        return None
+    real = [(r, [d for d in (r[4] or []) if not d.get("platformNormal") and not d.get("expected")])
+            for r in rows]
+    return {"pair": f"{rows[0][2] or rows[0][0]} and {rows[0][3] or rows[0][1]}",
+            "ios": rows[0][0] == "ios", "checks": len(rows),
+            "different": sum(1 for _, d in real if d), "differences": sum(len(d) for _, d in real),
+            "top": [d[0]["what"] for _, d in real if d][:3]}
+
+
+def design_lines(s: dict | None) -> list[str]:
+    if not s or not s.get("checked"):
+        return []
+    if not s["drift"]:
+        return [f"🎨 **Design:** {_n(s['checked'], 'screen')} "
+                f"{'follows' if s['checked'] == 1 else 'follow'} the Figma design.", ""]
+    line = (f"🎨 **Design:** {s['drift']} of {_n(s['checked'], 'screen')} "
+            f"{'differs' if s['drift'] == 1 else 'differ'} from Figma "
+            f"({_n(s['differences'], 'difference')})")
+    if s["rejected"]:
+        line += f"; {_n(len(s['rejected']), 'design')} rejected on the work item."
+    elif s["accepted"] >= s["drift"]:
+        line += "; accepted as intended on the work item."
+    else:
+        line += "; review them on the work item."
+    out = [line]
+    for f in s["frames"]:
+        out.append(f"- {cell(f['frame'] or 'Frame')}" + (f" on `{cell(f['path'])}`" if f.get("path")
+                                                          else "") + f": {_n(f['n'], 'difference')}")
+    for r in s["rejected"]:
+        out.append(f"- {cell(r['frame'] or 'Frame')}: rejected" + (f": {cell(r['note'])}"
+                                                                     if r.get("note") else ""))
+    return out + [""]
+
+
+def platform_lines(s: dict | None) -> list[str]:
+    if not s:
+        return []
+    head = "📱 **iPhone and Android:**" if s["ios"] else f"🔀 **{cell(s['pair'])}:**"
+    if not s["differences"]:
+        return [f"{head} {_n(s['checks'], 'check')} look the same on both.", ""]
+    out = [f"{head} {_n(s['differences'], 'difference')} on {s['different']} of "
+           f"{_n(s['checks'], 'check')} compared side by side."]
+    out += [f"- {cell(t)}" for t in s["top"]]
+    return out + [""]
+
+
+def exploration_lines(e: dict | None, site: str | None) -> list[str]:
+    if not e:
+        return []
+    if e["state"] == "running":
+        return ["🧭 **Exploring around this change:** an explorer is going through the screens "
+                "it reaches; this comment updates when it is done.", ""]
+    new = e.get("newScreens") or []
+    line = (f"🧭 **Explored around this change:** {_n(e['screens'], 'screen')}"
+            + (f", {len(new)} new ({', '.join('`' + cell(n['path']) + '`' for n in new[:3])}"
+               f"{' and more' if len(new) > 3 else ''})" if new else "")
+            + (f", {_n(e['problems'], 'problem')} found." if e["problems"] else ", no problems found."))
+    out = [line]
+    for p in e.get("top") or []:
+        out.append(f"- {cell(p['title'])} on `{cell(p['path'])}`")
+    return out + [""]

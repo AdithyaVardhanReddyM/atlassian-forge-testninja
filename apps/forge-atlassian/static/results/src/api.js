@@ -193,3 +193,26 @@ export const getCoverage = async (app, days, project) => (DEV ? (await mock).moc
 export const coverGaps = async (payload) => (DEV ? { suiteId: 's1', runId: 'run-explore', gaps: payload.gaps.length } : call('/forge/coverage/cover', payload));
 export const coverageTask = async (payload) => (DEV ? { key: 'KAN-12', url: '#' } : call('/forge/coverage/task', payload));
 export const publishCoverage = async (app, days, project) => (DEV ? { url: '#', title: 'Test coverage: shop' } : call('/forge/coverage/publish', { app, days, project: project || null }));
+
+// The app map: explorations, screens, problems (appmap.py); designs from Figma (design.py); the
+// same screen across platforms (platforms.py).
+const mapMock = DEV ? import('./mock-map.js') : null;
+export const getMapOptions = async (app) => (DEV ? (await mapMock).mockMapOptions(app) : call('/forge/map/options', { app: app || null }));
+export const startExploration = async (payload) => (DEV ? (await mapMock).mockStartExploration(payload) : call('/forge/map/explore', payload));
+export const listExplorations = async (app) => (DEV ? (await mapMock).mockExplorations(app) : call('/forge/map/explorations', { app: app || null }));
+export const getExploration = async (id) => (DEV ? (await mapMock).mockExploration(id) : call('/forge/map/exploration', { id }));
+export const stopExploration = async (id) => (DEV ? (await mapMock).mockStopExploration(id) : call('/forge/map/exploration/stop', { id }));
+export const getScreen = async (app, path) => (DEV ? (await mapMock).mockScreen(app, path) : call('/forge/map/screen', { app, path }));
+export const listProblems = async (app, state = 'open') => (DEV ? (await mapMock).mockProblems(app, state) : call('/forge/map/problems', { app, state }));
+export const updateProblem = async (id, state, note) => (DEV ? (await mapMock).mockUpdateProblem(id, state) : call('/forge/map/problem/update', { id, state, note: note || null }));
+export const problemPrompt = async (id) => (DEV ? (await mapMock).mockPrompt(id) : call('/forge/map/problem/prompt', { id }));
+export const problemBug = async (id, projectKey, summary) => (DEV ? { key: 'KAN-31', url: '#' } : call('/forge/map/problem/bug', { id, projectKey, summary: summary || null }));
+export const linkDesign = async (app, path, url) => (DEV ? (await mapMock).mockLinkDesign(app, path, url) : call('/forge/map/design/link', { app, path, url }));
+export const unlinkDesign = async (app, path) => (DEV ? { design: null } : call('/forge/map/design/unlink', { app, path }));
+export const checkDesignNow = async (app, path) => (DEV ? { runId: 'run-design' } : call('/forge/map/design/check', { app, path }));
+export const reviewDesign = async (checkId, decision, note) => (DEV ? (await mapMock).mockReviewDesign(checkId, decision, note) : call('/forge/jira/design/review', { checkId, decision, note: note || null }));
+export const markPlatformExpected = async (checkId, n, expected) => (DEV ? (await mapMock).mockMarkExpected(checkId, n, expected) : call('/forge/jira/platforms/expected', { checkId, n, expected }));
+export const getDesignSettings = async () => (DEV ? (await mapMock).mockDesignSettings() : call('/forge/settings/design', {}));
+export const saveDesignSettings = async (s) => (DEV ? (await mapMock).mockDesignSettings(s) : call('/forge/settings/design/save', s));
+export const connectFigma = async (token) => (DEV ? (await mapMock).mockDesignSettings({ figma: { connected: true, user: 'design@ninja-tasks.app' } }) : call('/forge/settings/design/figma', { token }));
+export const disconnectFigma = async () => (DEV ? (await mapMock).mockDesignSettings({ figma: { connected: false, user: null } }) : call('/forge/settings/design/figma/remove', {}));

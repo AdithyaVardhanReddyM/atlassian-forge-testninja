@@ -102,6 +102,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
             texts = [c["text"] for c in items]
             positions = [c["position"] for c in items]
             recording = f"/tmp/rec-{dev.slot}.mp4"
+            captures: list[dict] = []
             actions: list[dict] = []
             not_tested: list[dict] = []
             next_notes: list[str] = []
@@ -131,6 +132,22 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                     await sandbox.download(remote, str(local))
                     path = await evidence.upload(str(local), f"criterion-{result.position}.png",
                                                  "image/png")
+                    # The screen's elements at the same moment, to compare it with the other
+                    # platform's (platforms.py).
+                    try:
+                        from PIL import Image
+
+                        from .elements import parse_phone, scaled
+                        raw = await sandbox.ad(dev, "snapshot", "--json", timeout=60,
+                                               check=False)
+                        w, h = Image.open(local).size
+                        captures.append({"criterion": result.criterion,
+                                         "position": result.position, "screen": dev.slot,
+                                         "label": dev.label, "png": str(local),
+                                         "snap": scaled(parse_phone(raw), w, h),
+                                         "imagePath": path, "width": w, "height": h})
+                    except Exception as err:  # noqa: BLE001
+                        log.info("elements of %s: %s", dev.slot, err)
                 except Exception as err:  # a missing screenshot must not lose the result
                     log.warning("screenshot failed: %s", err)
                 blocker = (result.blocker or result.observed) \
@@ -184,7 +201,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
                 results += state2.results
 
             out: dict = {"notTested": not_tested, "actions": actions, "nextNotes": next_notes,
-                         "results": results}
+                         "results": results, "captures": captures}
             stop_frames.set()
             await asyncio.gather(frames, return_exceptions=True)
             try:
@@ -204,7 +221,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
         parts = await asyncio.gather(*(one(d) for d in devices.values()),
                                      return_exceptions=True)
         ev: dict = {"notTested": [], "actions": [], "nextNotes": [], "deviceRecordings": [],
-                    "appProblems": [], "clips": {}}
+                    "appProblems": [], "clips": {}, "_captures": []}
         for dev, part in zip(devices.values(), parts):
             if isinstance(part, BaseException):
                 log.error("%s part failed: %r", dev.slot, part)
@@ -215,6 +232,7 @@ async def test_apps(backend, inputs: dict, criteria: list[dict], usage: dict, ev
             ev["actions"] += part["actions"]
             ev["nextNotes"] += part["nextNotes"]
             ev["appProblems"] += part.get("problems") or []
+            ev["_captures"] += part.get("captures") or []
             rec = part.get("recording")
             if rec:
                 ev["deviceRecordings"].append({k: v for k, v in rec.items() if k != "remote"})

@@ -153,3 +153,33 @@ async def signed_url(path: str | None, minutes: int = 60) -> str | None:
     except Exception as err:  # evidence links must never break the results view
         log.warning("could not sign %s: %s", path, err)
         return None
+
+
+# Pictures the app map shows again and again (its screens, while an exploration fills it in and
+# the page asks every few seconds): a link is signed for two hours and reused for the first hour,
+# so a map with sixty screens does not sign sixty links on every refresh.
+_SIGNED: dict[str, tuple[float, str]] = {}
+
+
+async def signed_urls(paths: list[str | None]) -> dict[str, str]:
+    """Links for many pictures at once, from the cache where it can; path -> link."""
+    import time
+    now = time.monotonic()
+    out: dict[str, str] = {}
+    todo = []
+    for p in dict.fromkeys(x for x in paths if x):
+        hit = _SIGNED.get(p)
+        if hit and hit[0] > now:
+            out[p] = hit[1]
+        else:
+            todo.append(p)
+    if todo:
+        links = await asyncio.gather(*(signed_url(p, 120) for p in todo))
+        for p, link in zip(todo, links):
+            if link:
+                out[p] = link
+                _SIGNED[p] = (now + 3600, link)
+        if len(_SIGNED) > 5000:
+            for k in [k for k, (t, _) in _SIGNED.items() if t <= now]:
+                _SIGNED.pop(k, None)
+    return out

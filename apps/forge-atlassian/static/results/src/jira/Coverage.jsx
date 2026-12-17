@@ -12,7 +12,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-  AppWindow, ArrowDownRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleSlash, Contrast,
+  AlertTriangle, AppWindow, ArrowDownRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleSlash, Contrast,
   ExternalLink, Folder, GitPullRequest, Info, ListChecks, Map as MapIcon, Maximize2, Minus, MonitorSmartphone, Plus, Route, Sparkles, SquareCheck, Waypoints,
 } from 'lucide-react';
 import { coverageTask, coverGaps, getCoverage, listSuites, publishCoverage } from '../api.js';
@@ -23,10 +23,11 @@ import { Tooltip } from '@/components/ui/overlays';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo } from '@/components/brands';
 import { Message, Skeleton, StatusMark, STATUS } from '@/components/kit';
 import { ago, cn, openLink, plural } from '@/lib/utils';
+import { ProblemList } from './Problems.jsx';
 
 // ---------------------------------------------------------------- shared bits
 
-const toneOf = (pct) => (pct == null ? 'none' : pct < 50 ? 'danger' : pct < 80 ? 'warning' : 'success');
+export const toneOf = (pct) => (pct == null ? 'none' : pct < 50 ? 'danger' : pct < 80 ? 'warning' : 'success');
 const BAR = { danger: 'var(--tn-danger)', warning: 'var(--tn-warning)', success: 'var(--tn-success)', none: 'var(--tn-border-strong)' };
 const TEXT = { danger: 'text-danger-text', warning: 'text-warning-text', success: 'text-success-text', none: 'text-muted' };
 const BROWSER = { chrome: ChromeLogo, firefox: FirefoxLogo, edge: EdgeLogo };
@@ -37,7 +38,7 @@ const ROLE = {
   menuitemcheckbox: 'Menu checkbox', combobox: 'Dropdown', listbox: 'List', slider: 'Slider',
 };
 const roleWord = (c) => (c.kind === 'upload' ? 'File upload' : c.kind === 'external' ? 'Link to another site' : ROLE[c.role] || 'Control');
-const RULES = 'A control counts as covered when the tests did everything a person can do with it: a button or link clicked, a field filled in and also sent empty, a switch turned on and off, two different values picked in a dropdown. The app’s figure counts only the screens tests reach.';
+export const RULES = 'A control counts as covered when the tests did everything a person can do with it: a button or link clicked, a field filled in and also sent empty, a switch turned on and off, two different values picked in a dropdown. The app’s figure counts only the screens tests reach.';
 
 function Bar({ pct, className }) {
   const tone = toneOf(pct);
@@ -169,7 +170,7 @@ function EmptyMap({ project }) {
   );
 }
 
-function Tile({ icon, label, value, foot, info }) {
+export function Tile({ icon, label, value, foot, info }) {
   return (
     <Card className="flex min-w-0 flex-col gap-1.5 p-4">
       <span className="flex items-center gap-1.5 text-xs font-medium text-muted [&_svg]:size-3.5">{icon}{label}
@@ -181,7 +182,7 @@ function Tile({ icon, label, value, foot, info }) {
   );
 }
 
-function Delta({ value, previous, period }) {
+export function Delta({ value, previous, period }) {
   if (value == null || previous == null) return <span className="text-xs text-muted">No earlier period to compare</span>;
   const d = value - previous;
   if (!d) return <span className="text-xs text-muted">Same as the {period} days before</span>;
@@ -304,7 +305,7 @@ function layoutTree(data, expanded, collapsed) {
   return { nodes, links: links.map((l) => ({ ...l, a: byId[l.from], b: byId[l.to] })).filter((l) => l.a && l.b), width, height, ghostsOf };
 }
 
-function Canvas({ data, selected, onSelect }) {
+export function Canvas({ data, selected, onSelect }) {
   const box = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState({ x: 24, y: 24, z: 1 });
@@ -596,10 +597,11 @@ function scopeOf(data, byPath, selected) {
   return data.screens;
 }
 
-function Inspector({ data, byPath, selected, onSelect, tab, setTab, picked, setPicked, project, site, onOpenSuite, days }) {
+export function Inspector({ data, byPath, selected, onSelect, tab, setTab, picked, setPicked, project, site, onOpenSuite, days, problems, onOpenScreen, onProblemsChanged, bare }) {
   const screens = scopeOf(data, byPath, selected);
   const paths = new Set(screens.map((s) => s.path));
   const gaps = data.gaps.filter((g) => paths.has(g.path) || (selected.kind === 'app' && g.path === '*'));
+  const here = (problems || []).filter((p) => paths.has(p.path));
   const testIds = [...new Set(screens.flatMap((s) => s.tests))];
   const [mode, setMode] = useState(null);           // null, 'cover', 'task'
   const coverScreen = (path) => {
@@ -613,20 +615,27 @@ function Inspector({ data, byPath, selected, onSelect, tab, setTab, picked, setP
   const selKey = selected.kind === 'screen' ? selected.path : selected.kind === 'area' ? `a:${selected.id}` : 'app';
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [selKey]);
   const trigger = 'inline-flex items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-1 pb-2.5 pt-3 text-[13px] font-medium text-muted transition-colors hover:text-fg data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg focus-visible:rounded-md';
-  return (
-    <Card className="flex min-w-0 flex-col overflow-hidden p-0 @4xl:sticky @4xl:top-4 @4xl:h-[clamp(445px,calc(100vh-289px),641px)]">
+  const tabs = (
       <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List aria-label="Details" className="flex shrink-0 gap-4 border-0 border-b border-solid border-line px-4">
+        <Tabs.List aria-label="Details" className="flex shrink-0 gap-4 overflow-x-auto border-0 border-b border-solid border-line px-4">
           <Tabs.Trigger value="overview" className={trigger}>Overview</Tabs.Trigger>
+          {problems && <Tabs.Trigger value="problems" className={trigger}>Problems<span className={cn('rounded-full px-1.5 text-[11px] font-semibold tabular-nums', here.some((p) => p.severity === 'high') ? 'bg-danger-soft text-danger-text' : 'bg-muted-bg text-fg-2')}>{here.length}</span></Tabs.Trigger>}
           <Tabs.Trigger value="gaps" className={trigger}>Gaps<span className="rounded-full bg-muted-bg px-1.5 text-[11px] font-semibold tabular-nums text-fg-2">{gaps.length}</span></Tabs.Trigger>
           <Tabs.Trigger value="tests" className={trigger}>Tests<span className="rounded-full bg-muted-bg px-1.5 text-[11px] font-semibold tabular-nums text-fg-2">{testIds.length}</span></Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content ref={scroller} value="overview" className="min-h-0 flex-1 overflow-y-auto outline-none">
           {selected.kind === 'screen' && byPath[selected.path]
             ? <ScreenOverview s={byPath[selected.path]} data={data} site={site} onSelect={onSelect} onCover={() => coverScreen(selected.path)}
-              gapCount={gaps.length} />
+              gapCount={gaps.length} onOpenScreen={onOpenScreen} problemCount={here.length} onProblems={() => setTab('problems')} />
             : <ScopeOverview data={data} selected={selected} screens={screens} gaps={gaps} onSelect={onSelect} onGaps={() => setTab('gaps')} />}
         </Tabs.Content>
+        {problems && (
+          <Tabs.Content value="problems" className="min-h-0 flex-1 overflow-y-auto p-2.5 outline-none">
+            <ProblemList problems={here} site={site} project={project} showScreen={selected.kind !== 'screen'}
+              onSelectScreen={(path) => onSelect({ kind: 'screen', path })} onChange={() => onProblemsChanged?.()}
+              empty={<p className="m-0 px-4 py-10 text-center text-[13px] leading-5 text-muted">{selected.kind === 'screen' ? 'No open problems on this screen.' : 'No open problems. Explore the app and explorers report what they run into here.'}</p>} />
+          </Tabs.Content>
+        )}
         <Tabs.Content value="gaps" className="flex min-h-0 flex-1 flex-col outline-none">
           <Gaps data={data} gaps={gaps} selected={selected} onSelect={onSelect} picked={picked} setPicked={setPicked}
             project={project} site={site} onOpenSuite={onOpenSuite} days={days} mode={mode} setMode={setMode} />
@@ -635,6 +644,11 @@ function Inspector({ data, byPath, selected, onSelect, tab, setTab, picked, setP
           <TestList data={data} ids={testIds} screen={selected.kind === 'screen' ? byPath[selected.path] : null} site={site} onOpenSuite={onOpenSuite} />
         </Tabs.Content>
       </Tabs.Root>
+  );
+  if (bare) return tabs;
+  return (
+    <Card className="flex min-w-0 flex-col overflow-hidden p-0 @4xl:sticky @4xl:top-4 @4xl:h-[clamp(445px,calc(100vh-289px),641px)]">
+      {tabs}
     </Card>
   );
 }
@@ -727,14 +741,35 @@ function ControlList({ controls, data, heading }) {
   ));
 }
 
-function ScreenOverview({ s, data, site, onSelect, onCover, gapCount }) {
+// The screen's latest picture, which opens the screen over the map.
+function Preview({ s, onOpen, problemCount, onProblems }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <button type="button" onClick={() => onOpen(s.path)} title="Open the screen: pictures, ways in and out, problems, platforms, design"
+        className="group relative block overflow-hidden rounded-[12px] border border-line bg-sunken p-0 text-left hover:border-line-strong">
+        {s.capture?.url
+          ? <img src={s.capture.url} alt="" className="block max-h-[190px] w-full object-cover object-top" />
+          : <span className="flex h-24 items-center justify-center text-xs text-muted">No picture yet</span>}
+        <span className="absolute bottom-2 right-2 inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-semibold text-fg shadow-card"><Maximize2 className="size-3" aria-hidden="true" />Open the screen</span>
+      </button>
+      {problemCount > 0 && (
+        <button type="button" onClick={onProblems} className="inline-flex items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[13px] font-semibold text-danger-text hover:underline">
+          <AlertTriangle className="size-3.5" aria-hidden="true" />{plural(problemCount, 'open problem')} found here
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ScreenOverview({ s, data, site, onSelect, onCover, gapCount, onOpenScreen, problemCount, onProblems }) {
   const siteBase = (site || '').replace(/\/$/, '');
   if (s.state === 'unvisited') {
     return (
       <div className="flex flex-col gap-4 p-4">
         <ScreenHead s={s} />
+        {onOpenScreen && <Preview s={s} onOpen={onOpenScreen} problemCount={problemCount} onProblems={onProblems} />}
         <Message tone="warning" title="No test opened this screen">
-          {s.linkedFrom?.length ? 'Tested screens link to it, but no run in this period went there.' : s.foundBy === 'explore' ? 'TestNinja found it while exploring for a suite, but no test goes there.' : 'Tests went there before, but not in this period.'}
+          {s.linkedFrom?.length ? 'Tested screens link to it, but no run in this period went there.' : s.foundBy === 'explore' ? 'Explorers found it, but no test goes there.' : 'Tests went there before, but not in this period.'}
         </Message>
         <dl className="m-0 divide-y divide-line border-0 border-y border-solid border-line">
           {s.known && <Row label="Controls known">{s.controlCount || 0}</Row>}
@@ -755,6 +790,7 @@ function ScreenOverview({ s, data, site, onSelect, onCover, gapCount }) {
   return (
     <div className="flex flex-col gap-4 p-4">
       <ScreenHead s={s} />
+      {onOpenScreen && <Preview s={s} onOpen={onOpenScreen} problemCount={problemCount} onProblems={onProblems} />}
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[13px] text-muted">Interactions tested</span>
