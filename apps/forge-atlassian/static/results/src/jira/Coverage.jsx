@@ -457,11 +457,11 @@ export function Canvas({ data, selected, onSelect }) {
   };
 
   return (
-    <Card className="flex flex-col overflow-hidden p-0">
+    <Card className="flex h-[540px] @4xl:h-[clamp(580px,calc(100vh-270px),700px)] flex-col overflow-hidden p-0">
       <div ref={box} role="application" aria-label="Coverage map canvas. Drag to move, use the plus and minus keys to zoom." tabIndex={0} onKeyDown={key}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         onFocus={() => { active.current = true; }} onBlur={() => { active.current = false; }} onPointerLeave={() => { if (document.activeElement !== box.current) active.current = false; }}
-        className={cn('relative h-[400px] touch-none select-none overflow-hidden outline-none @4xl:h-[clamp(400px,calc(100vh-335px),596px)]', dragging ? 'cursor-grabbing' : 'cursor-grab')}>
+        className={cn('relative min-h-0 flex-1 touch-none select-none overflow-hidden outline-none', dragging ? 'cursor-grabbing' : 'cursor-grab')}>
         <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})`, transition: animate ? 'transform 240ms cubic-bezier(.2,.8,.2,1)' : 'none', width: tree.width, height: tree.height }}>
           <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={tree.width} height={tree.height} aria-hidden="true">
             {/* The selected path is drawn last, so it runs on top of the shared trunks. */}
@@ -487,9 +487,9 @@ export function Canvas({ data, selected, onSelect }) {
         </div>
       </div>
       {/* The legend and the zoom sit in a strip under the map, so they never cover a card. */}
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-0 border-t border-solid border-line px-3 py-1">
+      <div className="flex min-h-11 shrink-0 items-center gap-4 border-0 border-t border-solid border-line px-3 py-1.5">
         <Legend />
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button variant="subtle" size="icon-sm" onClick={() => step(false)} aria-label="Zoom out"><Minus /></Button>
           <span className="w-10 text-center text-xs tabular-nums text-muted" aria-live="polite">{Math.round(view.z * 100)}%</span>
           <Button variant="subtle" size="icon-sm" onClick={() => step(true)} aria-label="Zoom in"><Plus /></Button>
@@ -505,7 +505,7 @@ function Legend() {
   const item = (swatch, label) => <span className="flex items-center gap-1.5">{swatch}{label}</span>;
   const bar = (c) => <i className="block h-1 w-4 rounded-full" style={{ background: c }} aria-hidden="true" />;
   return (
-    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">
       {item(bar(BAR.danger), 'Under 50%')}
       {item(bar(BAR.warning), '50 to 79%')}
       {item(bar(BAR.success), '80% and more')}
@@ -614,10 +614,10 @@ export function Inspector({ data, byPath, selected, onSelect, tab, setTab, picke
   const scroller = useRef(null);
   const selKey = selected.kind === 'screen' ? selected.path : selected.kind === 'area' ? `a:${selected.id}` : 'app';
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [selKey]);
-  const trigger = 'inline-flex items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-1 pb-2.5 pt-3 text-[13px] font-medium text-muted transition-colors hover:text-fg data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg focus-visible:rounded-md';
+  const trigger = 'inline-flex shrink-0 items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-0.5 pb-2.5 pt-3 text-[13px] font-medium text-muted transition-colors hover:text-fg data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg focus-visible:rounded-md';
   const tabs = (
       <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List aria-label="Details" className="flex shrink-0 gap-4 overflow-x-auto border-0 border-b border-solid border-line px-4">
+        <Tabs.List aria-label="Details" className="flex shrink-0 gap-2.5 overflow-x-auto border-0 border-b border-solid border-line px-3">
           <Tabs.Trigger value="overview" className={trigger}>Overview</Tabs.Trigger>
           {problems && <Tabs.Trigger value="problems" className={trigger}>Problems<span className={cn('rounded-full px-1.5 text-[11px] font-semibold tabular-nums', here.some((p) => p.severity === 'high') ? 'bg-danger-soft text-danger-text' : 'bg-muted-bg text-fg-2')}>{here.length}</span></Tabs.Trigger>}
           <Tabs.Trigger value="gaps" className={trigger}>Gaps<span className="rounded-full bg-muted-bg px-1.5 text-[11px] font-semibold tabular-nums text-fg-2">{gaps.length}</span></Tabs.Trigger>

@@ -122,8 +122,9 @@ export default function AppMap({ project, site, onOpenSuite, filter }) {
 
   return (
     <section className="flex flex-col gap-4" aria-label="App map">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Filters wrap among themselves; the two actions keep their place on the first line. */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
           {filter}
           {data.apps.length > 1 ? (
             <Select value={data.app} onValueChange={setApp} options={appOptions} aria-label="App" className="w-60" />
@@ -138,10 +139,10 @@ export default function AppMap({ project, site, onOpenSuite, filter }) {
           <Segmented label="Layout" value={layout} onChange={setLayout}
             options={[{ value: 'flow', label: 'Flow', icon: <Network aria-hidden="true" /> }, { value: 'areas', label: 'Areas', icon: <Layers aria-hidden="true" /> }]} />
         </div>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="flex shrink-0 items-center gap-2">
           {published && <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>}
           <Button loading={publishing} onClick={publish} title="Write the app map to a Confluence page that TestNinja keeps current">
-            {!publishing && <BookOpen aria-hidden="true" />}{published || data.published ? 'Update the Confluence page' : 'Publish to Confluence'}
+            {!publishing && <BookOpen aria-hidden="true" />}{published || data.published ? 'Update in Confluence' : 'Publish to Confluence'}
           </Button>
           {running
             ? <Button onClick={() => setSide('status')}><Loader2 className="animate-spin" aria-hidden="true" />Exploring</Button>
@@ -174,7 +175,9 @@ export default function AppMap({ project, site, onOpenSuite, filter }) {
       </div>
 
       {/* A screen opens over the map and its panel, so its pictures and tabs have the room. */}
-      <div className={cn('relative grid items-start gap-4', open && 'min-h-[700px]', wide ? '@4xl:grid-cols-[minmax(0,1fr)_400px] @6xl:grid-cols-[minmax(0,1fr)_440px]' : '@4xl:grid-cols-[minmax(0,1fr)_320px] @6xl:grid-cols-[minmax(0,1fr)_360px]')}>
+      {/* The side panel takes the canvas's height exactly (it scrolls inside), so the two
+          cards always end on the same line. */}
+      <div className={cn('relative grid gap-4', open && 'min-h-[700px]', wide ? '@4xl:grid-cols-[minmax(0,1fr)_400px] @6xl:grid-cols-[minmax(0,1fr)_440px]' : '@4xl:grid-cols-[minmax(0,1fr)_360px]')}>
         {open && (
           <ScreenView app={data.app} path={open} mapScreen={byPath[open]} site={site} project={project}
             onClose={() => setOpen(null)} onSelect={openScreen} onCover={cover}
@@ -185,8 +188,10 @@ export default function AppMap({ project, site, onOpenSuite, filter }) {
             ? <FlowCanvas data={data} selected={selected} onSelect={select} onOpen={openScreen} />
             : <AreaCanvas data={data} selected={selected} onSelect={select} />}
         </div>
-        <Card className="flex min-w-0 flex-col overflow-hidden p-0 @4xl:sticky @4xl:top-4 @4xl:h-[clamp(520px,calc(100vh-289px),680px)]">
-          {side === 'explore' && <ExploreForm app={data.app} appLabel={data.appInfo.label} onCancel={() => setSide('inspector')} onLaunched={launched} />}
+        <div className="relative min-w-0">
+        <Card className="flex h-[560px] min-w-0 flex-col overflow-hidden p-0 @4xl:absolute @4xl:inset-0 @4xl:h-auto">
+          {side === 'explore' && <ExploreForm app={data.app} appLabel={data.appInfo.label} last={exploration?.state !== 'running' ? exploration : null}
+            onCancel={() => setSide('inspector')} onLaunched={launched} />}
           {side === 'status' && exploration && (
             <ExplorationStatus exploration={exploration} watching={watching} onWatch={setWatching}
               onClose={() => setSide('inspector')} onStopped={(e) => { setExploration(e); load(true); }} />
@@ -197,6 +202,7 @@ export default function AppMap({ project, site, onOpenSuite, filter }) {
               problems={problems} onOpenScreen={openScreen} onProblemsChanged={() => { loadProblems(); load(true); }} bare />
           )}
         </Card>
+        </div>
       </div>
     </section>
   );
@@ -210,44 +216,47 @@ function ExplorationBar({ e, watching, onWatch, onDetails, onExplore }) {
   const fresh = running || (e.finishedAt && Date.now() - new Date(e.finishedAt) < 3 * 24 * 3600 * 1000);
   if (!fresh) return null;
   const body = (
-    <Card className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3">
-      <span className="flex min-w-0 items-center gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-line text-accent-text">
-          <Compass className="size-[18px]" aria-hidden="true" />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-[14px] font-semibold text-fg">
-            {running ? `Exploring ${e.appLabel}` : e.state === 'cancelled' ? 'Last exploration was stopped' : 'Last exploration'}
+    <Card className="flex flex-col p-0">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 px-4 py-3">
+        <span className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-line text-accent-text">
+            <Compass className="size-[18px]" aria-hidden="true" />
           </span>
-          <span className="block text-xs text-muted">
-            {plural(e.explorers.length, 'explorer')}, {running ? `started ${ago(e.createdAt)}, up to ${e.minutes} minutes` : `finished ${ago(e.finishedAt)}`}
-            {e.trigger === 'pull_request' ? ', around a pull request' : ''}
+          <span className="min-w-0">
+            <span className="block text-[14px] font-semibold text-fg">
+              {running ? `Exploring ${e.appLabel}` : e.state === 'cancelled' ? 'Last exploration was stopped' : 'Last exploration'}
+            </span>
+            <span className="block text-xs text-muted">
+              {plural(e.explorers.length, 'explorer')}, {running ? `started ${ago(e.createdAt)}, up to ${e.minutes} minutes` : `finished ${ago(e.finishedAt)}`}
+              {e.trigger === 'pull_request' ? ', around a pull request' : ''}
+            </span>
           </span>
         </span>
-      </span>
-      <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
-        <span><strong className="font-semibold tabular-nums text-fg">{s.screens ?? 0}</strong> <span className="text-muted">{(s.screens ?? 0) === 1 ? 'screen' : 'screens'}</span></span>
-        <span><strong className="font-semibold tabular-nums text-fg">{s.newScreens?.length ?? 0}</strong> <span className="text-muted">new</span></span>
-        <span><strong className={cn('font-semibold tabular-nums', s.problems ? 'text-danger-text' : 'text-fg')}>{s.problems ?? 0}</strong> <span className="text-muted">{s.problems === 1 ? 'problem' : 'problems'}</span></span>
-      </span>
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+          <span><strong className="font-semibold tabular-nums text-fg">{s.screens ?? 0}</strong> <span className="text-muted">{(s.screens ?? 0) === 1 ? 'screen' : 'screens'}</span></span>
+          <span><strong className="font-semibold tabular-nums text-fg">{s.newScreens?.length ?? 0}</strong> <span className="text-muted">new</span></span>
+          <span><strong className={cn('font-semibold tabular-nums', s.problems ? 'text-danger-text' : 'text-fg')}>{s.problems ?? 0}</strong> <span className="text-muted">{s.problems === 1 ? 'problem' : 'problems'}</span></span>
+        </span>
+        <span className="ml-auto flex gap-2">
+          {!running && <Button size="sm" onClick={onExplore}><Compass aria-hidden="true" />Explore again</Button>}
+          <Button size="sm" variant={running ? 'secondary' : 'subtle'} onClick={onDetails}>{running ? 'Explorers' : 'Details'}</Button>
+        </span>
+      </div>
+      {/* While it runs, each explorer and what it is doing, in even columns; one opens its live view. */}
       {running && (
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2 border-0 border-t border-solid border-line px-4 py-2.5">
           {e.explorers.map((x) => (
             <button key={x.runId} type="button" onClick={() => x.live && onWatch(watching === x.runId ? null : x.runId)} disabled={!x.live}
-              title={x.lastStep || x.stateLabel}
-              className={cn('inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-full border px-2.5 text-xs disabled:cursor-default',
+              title={x.lastStep || x.stateLabel} aria-pressed={watching === x.runId}
+              className={cn('flex h-8 min-w-0 items-center gap-2 rounded-[10px] border px-2.5 text-left text-xs disabled:cursor-default',
                 watching === x.runId ? 'border-accent text-fg' : 'border-line text-fg-2 enabled:hover:border-line-strong')}>
-              <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white', x.state === 'running' || x.state === 'queued' ? 'bg-accent' : x.state === 'finished' ? 'bg-success' : 'bg-faint')}>{x.explorer}</span>
-              <span className="truncate">{x.state === 'queued' ? 'Getting ready' : x.lastStep || x.stateLabel}</span>
-              {x.live && <Eye className="size-3 shrink-0 text-muted" aria-hidden="true" />}
+              <span className={cn('flex size-[18px] shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold text-white', x.state === 'running' || x.state === 'queued' ? 'bg-accent' : x.state === 'finished' ? 'bg-success' : 'bg-faint')}>{x.explorer}</span>
+              <span className="min-w-0 flex-1 truncate">{x.state === 'queued' ? 'Getting ready' : x.lastStep || x.stateLabel}</span>
+              {x.live && <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted"><Eye className="size-3" aria-hidden="true" />{watching === x.runId ? 'Watching' : 'Watch'}</span>}
             </button>
           ))}
-        </span>
+        </div>
       )}
-      <span className="ml-auto flex gap-2">
-        {!running && <Button size="sm" onClick={onExplore}><Compass aria-hidden="true" />Explore again</Button>}
-        <Button size="sm" variant={running ? 'secondary' : 'subtle'} onClick={onDetails}>{running ? 'Explorers' : 'Details'}</Button>
-      </span>
     </Card>
   );
   return running ? <Beam on className="rounded-2xl">{body}</Beam> : body;
@@ -280,7 +289,7 @@ function EmptyMap({ onLaunched }) {
 
 const CARD_W = 232;
 const PHONE_W = 150;
-const FOOT = 74;
+const FOOT = 80;
 const COL_GAP = 128;
 const ROW_GAP = 34;
 const ZOOM_STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
@@ -296,7 +305,7 @@ export function sizeOf(s) {
     const img = Math.round(CARD_W * Math.min(0.7, Math.max(0.45, (c.height || 900) / (c.width || 1440))));
     return { w: CARD_W, img, h: img + FOOT, tall: false };
   }
-  return { w: CARD_W, img: 0, h: 82, tall: false };
+  return { w: CARD_W, img: 0, h: 86, tall: false };
 }
 
 // Columns by how many moves a screen is from the start screen; within a column, screens sit
@@ -567,12 +576,12 @@ function FlowCanvas({ data, selected, onSelect, onOpen }) {
   const hot = (l) => sel && (l.from === sel || l.to === sel);
   const width = (l) => Math.min(3.2, 1.2 + Math.log2(1 + (l.count || 0)) * 0.55);
   return (
-    <Card className="flex flex-col overflow-hidden p-0">
+    <Card className="flex h-[540px] @4xl:h-[clamp(580px,calc(100vh-270px),700px)] flex-col overflow-hidden p-0">
       <div ref={box} role="application" aria-label="App map. Drag to move, plus and minus keys to zoom, 0 to fit." tabIndex={0} onKeyDown={keys}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         onFocus={() => { active.current = true; }} onBlur={() => { active.current = false; }} onPointerLeave={() => { if (document.activeElement !== box.current) active.current = false; }}
         className={cn('relative touch-none select-none overflow-hidden outline-none',
-          'h-[460px] @4xl:h-[clamp(520px,calc(100vh-335px),640px)]', dragging ? 'cursor-grabbing' : 'cursor-grab')}>
+          'min-h-0 flex-1', dragging ? 'cursor-grabbing' : 'cursor-grab')}>
         {flow.nodes.length === 0 && <p className="absolute inset-0 m-0 flex items-center justify-center text-[13px] text-muted">No screens in this period.</p>}
         <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})`, transition: animate ? 'transform 260ms cubic-bezier(.2,.8,.2,1)' : 'none', width: flow.width, height: flow.height }}>
           <svg className="absolute left-0 top-0 overflow-visible" width={flow.width} height={flow.height} aria-hidden="true">
@@ -608,9 +617,9 @@ function FlowCanvas({ data, selected, onSelect, onOpen }) {
           ))}
         </div>
       </div>
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-0 border-t border-solid border-line px-3 py-1">
+      <div className="flex min-h-11 shrink-0 items-center gap-4 border-0 border-t border-solid border-line px-3 py-1.5">
         <FlowLegend />
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button variant="subtle" size="icon-sm" onClick={() => step(false)} aria-label="Zoom out"><Minus /></Button>
           <span className="w-10 text-center text-xs tabular-nums text-muted" aria-live="polite">{Math.round(view.z * 100)}%</span>
           <Button variant="subtle" size="icon-sm" onClick={() => step(true)} aria-label="Zoom in"><Plus /></Button>
@@ -626,7 +635,7 @@ function FlowLegend() {
   const item = (swatch, label) => <span className="flex items-center gap-1.5">{swatch}{label}</span>;
   const bar = (c) => <i className="block h-1 w-4 rounded-full" style={{ background: c }} aria-hidden="true" />;
   return (
-    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">
       {item(bar(BAR.danger), 'Under 50%')}
       {item(bar(BAR.warning), '50 to 79%')}
       {item(bar(BAR.success), '80% and more')}
@@ -661,13 +670,13 @@ function ScreenCard({ n, selected, onClick, onOpen }) {
           </span>
         )}
         <span className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-2.5 py-2">
-          <span className="flex items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5">
             {n.img === 0 && <AppWindow className={cn('size-3.5 shrink-0', unvisited ? 'text-faint' : 'text-muted')} aria-hidden="true" />}
             <span className={cn('min-w-0 flex-1 truncate text-[12.5px] font-semibold', unvisited ? 'text-fg-2' : 'text-fg')}>{screenName(s)}</span>
             {!unvisited && <span className={cn('shrink-0 text-[12px] font-bold tabular-nums', TEXT[tone])}>{s.pct == null ? '–' : `${s.pct}%`}</span>}
           </span>
-          {!n.tall && <span className="truncate font-mono text-[11px] text-muted" title={s.path}>{s.path}</span>}
-          <span className="flex items-center gap-1.5">
+          {!n.tall && <span className="shrink-0 truncate font-mono text-[11px] text-muted" title={s.path}>{s.path}</span>}
+          <span className="flex h-4 shrink-0 items-center gap-1.5">
             <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted-bg" aria-hidden="true">
               {!unvisited && <span className="block h-full rounded-full" style={{ width: `${Math.max(s.pct || 0, s.pct ? 4 : 0)}%`, background: BAR[tone] }} />}
             </span>

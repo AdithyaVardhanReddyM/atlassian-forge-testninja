@@ -155,7 +155,7 @@ def test_gap_text_task_and_page():
     page = page_adf({**m, "app": "bitbucket:acme/ninja-tasks", "period": {"days": 30}},
                     "https://site", None)
     assert [n["content"][0]["text"] for n in page["content"] if n["type"] == "heading"] == \
-        ["Summary", "Screens", "Gaps, weakest first", "Screens no test opened"]
+        ["Summary", "Coverage per screen", "Gaps, weakest first", "Screens no test opened"]
 
 
 def test_blast_radius_pages():

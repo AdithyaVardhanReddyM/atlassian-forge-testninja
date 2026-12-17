@@ -4,12 +4,12 @@
 // The Figma token is checked with Figma before it is kept, sealed like test account passwords,
 // and never shown again: the tab only says whose it is.
 import React, { useEffect, useState } from 'react';
-import { Compass, KeyRound, Smartphone } from 'lucide-react';
+import { Compass, KeyRound, ScanSearch, Smartphone } from 'lucide-react';
 import { connectFigma, disconnectFigma, getDesignSettings, saveDesignSettings } from '../api.js';
 import { openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card, Field, Input, Segmented, Switch } from '@/components/ui/controls';
-import { AndroidLogo, AppleLogo, FigmaLogo } from '@/components/brands';
+import { FigmaLogo } from '@/components/brands';
 import { Message, Skeleton, StatusMark } from '@/components/kit';
 import { CardHead, InlineConfirm, SectionHead } from './parts.jsx';
 
@@ -79,7 +79,7 @@ export default function Design() {
       </Card>
 
       <Card className="rounded-[18px] p-5">
-        <CardHead title="Design checks" action={<Switch checked={draft.designChecks} onCheckedChange={set('designChecks')} aria-label="Check designs" />}>
+        <CardHead title={<span className="flex items-center gap-2"><ScanSearch className="size-4 text-muted" aria-hidden="true" />Design checks</span>} action={<Switch checked={draft.designChecks} onCheckedChange={set('designChecks')} aria-label="Check designs" />}>
           After the criteria, each frame the work item links to (and each frame linked to a screen the run reaches) is compared with the built screen at the frame’s width: wording, letter case, sizes, weights, colours, spacing, and texts missing on either side. Placeholder content in the design is set apart, not counted.
         </CardHead>
         {draft.designChecks && (
@@ -95,7 +95,7 @@ export default function Design() {
       <Card className="rounded-[18px] p-5">
         <CardHead title={<span className="flex items-center gap-2"><Smartphone className="size-4 text-muted" aria-hidden="true" />Platforms side by side</span>}
           action={<Switch checked={draft.platformChecks} onCheckedChange={set('platformChecks')} aria-label="Compare platforms" />}>
-          <span className="inline-flex items-center gap-1 align-middle"><AppleLogo className="size-3.5" /><AndroidLogo className="size-3.5" /></span> When a run checks the same criterion on an iPhone and on Android (or in Chrome and another browser), the two screens are compared and the differences a user would notice called out. Each platform’s own look (a back arrow, a switch’s style) is set apart as normal, and a difference someone marks as expected is remembered for the app.
+          When a run checks the same criterion on an iPhone and on Android (or in Chrome and another browser), the two screens are compared and the differences a user would notice called out. Each platform’s own look (a back arrow, a switch’s style) is set apart as normal, and a difference someone marks as expected is remembered for the app.
         </CardHead>
       </Card>
 

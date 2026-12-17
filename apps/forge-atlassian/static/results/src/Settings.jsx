@@ -5,7 +5,7 @@
 //         (phones, the build step, builds), Page checks (visual changes, accessibility), Rules
 //         (approvals, standing checks), Presets, Agent, Confluence, Sample project.
 // Each tab loads its own data, so a slow call on one tab never holds up another.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
   BookOpen, Bot, FlaskConical, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
@@ -62,6 +62,19 @@ export default function Settings() {
     { value: 'confluence', label: 'Confluence', Icon: BookOpen },
     { value: 'sample', label: 'Sample', Icon: FlaskConical },
   ];
+  // When the sections don't all fit, the row fades at its edge, so the cut is plainly "more".
+  const tabRow = useRef(null);
+  const [more, setMore] = useState(false);
+  const measure = () => {
+    const el = tabRow.current;
+    if (el) setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  };
+  useEffect(() => {
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (tabRow.current) ro.observe(tabRow.current);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <TooltipProvider>
@@ -77,10 +90,12 @@ export default function Settings() {
               <Button onClick={checkSetup}><ShieldCheck aria-hidden="true" />Check my setup</Button>
             </div>
             <Overview onTrySample={() => setTab('sample')} />
-            <Tabs.List aria-label="Settings sections" className="-mb-px mt-3.5 flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <Tabs.List ref={tabRow} aria-label="Settings sections" onScroll={measure}
+              className="-mb-px mt-3.5 flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              style={more ? { maskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)' } : undefined}>
               {tabs.map((t) => (
                 <Tabs.Trigger key={t.value} value={t.value}
-                  className={cn('inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-2 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
+                  className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-1.5 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
                     'data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg [&>svg:first-child]:size-4')}>
                   <t.Icon aria-hidden="true" />{t.label}{t.extra}
                 </Tabs.Trigger>

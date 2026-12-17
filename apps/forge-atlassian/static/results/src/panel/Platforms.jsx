@@ -113,7 +113,7 @@ export function PlatformCheck({ check, readOnly, onUpdate, compact }) {
       <div className="border-t border-line px-4 py-3.5">
         <Compare left={{ src: check.a.imageUrl, width: check.a.width, height: check.a.height, label: SHORT[check.a.screen] || check.a.label, alt: check.a.label, icon: <ScreenLogo screen={check.a.screen} /> }}
           right={{ src: check.b.imageUrl, width: check.b.width, height: check.b.height, label: SHORT[check.b.screen] || check.b.label, alt: check.b.label, icon: <ScreenLogo screen={check.b.screen} /> }}
-          leftBoxes={left} rightBoxes={right} hover={hover} onHover={setHover} maxHeight={compact ? 420 : 560}
+          leftBoxes={left} rightBoxes={right} hover={hover} onHover={setHover} maxHeight={compact ? 560 : 620}
           toolbar={check.summary ? <p className="m-0 text-[13px] leading-5 text-fg-2">{check.summary}</p> : null} />
       </div>
       {diffs.length > 0 && (

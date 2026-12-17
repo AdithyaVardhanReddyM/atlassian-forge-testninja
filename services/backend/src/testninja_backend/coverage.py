@@ -607,17 +607,22 @@ async def list_apps(conn, installation_id: str, project: str | None = None) -> l
         where v.installation_id = %s {clause}
         group by v.app order by max(v.created_at) desc limit 20""", (installation_id, *args))
     known = {r["app"] for r in rows}
+    mapped: dict[str, int] = {}
     if not project:
-        rows += [r for r in await _rows(conn, """
+        listed = await _rows(conn, """
             select app, count(*) as screens, max(last_seen_at) as last from app_screens
             where installation_id = %s group by app order by max(last_seen_at) desc limit 20""",
-            (installation_id,)) if r["app"] not in known]
+            (installation_id,))
+        mapped = {r["app"]: r["screens"] for r in listed}
+        rows += [r for r in listed if r["app"] not in known]
     out = []
     for r in rows:
         label, host = app_label(r["app"])
+        # Every screen on the map (tests and explorers); for one project, the ones its tests reach.
+        screens = max(r["screens"], mapped.get(r["app"], 0))
         out.append({"id": r["app"], "label": label, "host": host,
                     "repo": r["app"].split(":", 1)[1] if host != "web" else None,
-                    "screens": r["screens"], "lastRunAt": r["last"].isoformat()})
+                    "screens": screens, "lastRunAt": r["last"].isoformat()})
     return out
 
 
@@ -1099,7 +1104,7 @@ def page_adf(data: dict, site: str, hub: str | None, extra: list[dict] | None = 
     visited = [s for s in data["screens"] if s["state"] == "visited"]
     visited.sort(key=lambda s: (s["pct"] if s["pct"] is not None else 101, s["path"]))
     if visited:
-        content += [h("Screens"), p(t("Weakest first. Covered means every way to use a control "
+        content += [h("Coverage per screen"), p(t("Weakest first. Covered means every way to use a control "
                                       "was tried: a button clicked, a field filled in and sent "
                                       "empty, a switch turned on and off, two values picked.")),
                     table(["Screen", "Coverage", "Controls not covered", "Tests", "Checks"],

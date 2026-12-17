@@ -47,7 +47,7 @@ export default function Design({ checks: initial, me, readOnly, onChange }) {
   return (
     <section className="flex flex-col gap-3" aria-label="Design">
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <h3 className="m-0 flex items-center gap-2 text-[17px] font-bold leading-6 tracking-[-0.01em]"><FigmaLogo className="size-4" />Design</h3>
+        <h3 className="m-0 text-[17px] font-bold leading-6 tracking-[-0.01em]">Design</h3>
         <span className="text-[13px] text-muted">
           {plural(checks.length, 'design')} compared with the built screen
           {total > 0 ? <>, <strong className="font-semibold text-danger-text">{plural(total, 'difference')}</strong></> : ', no drift'}

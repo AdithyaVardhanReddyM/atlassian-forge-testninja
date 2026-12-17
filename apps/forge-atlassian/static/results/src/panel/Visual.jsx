@@ -111,7 +111,8 @@ function ChangedPage({ page, me, readOnly, onReview }) {
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-        <div className="min-w-0 flex-1">
+        {/* The page's name keeps its room: the figure and the switches go to a second line. */}
+        <div className="min-w-[240px] flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[15px] font-semibold">{page.title || page.path}</span>
           </div>
@@ -119,7 +120,7 @@ function ChangedPage({ page, me, readOnly, onReview }) {
             <a href={page.url} onClick={(e) => openLink(e, page.url)} className="inline-flex min-w-0 items-center gap-1 font-mono text-muted hover:text-fg">
               <span className="truncate">{page.path}</span><ExternalLink className="size-3 shrink-0" aria-hidden="true" />
             </a>
-            <span className="inline-flex items-center gap-1"><Icon className="size-3.5" aria-hidden="true" />{page.screen}, {page.width} px wide</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap"><Icon className="size-3.5" aria-hidden="true" />{page.screen}, {page.width} px wide</span>
           </div>
         </div>
         <span className={cn('text-[22px] font-extrabold leading-7 tabular-nums tracking-[-0.02em]', unexplained ? 'text-danger-text' : 'text-fg')} title="Share of the page that changed">

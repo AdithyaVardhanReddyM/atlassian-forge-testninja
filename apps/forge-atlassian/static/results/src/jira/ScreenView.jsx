@@ -52,7 +52,7 @@ export default function ScreenView({ app, path, mapScreen, site, project, onClos
   const s = mapScreen || {};
   const openProblems = (data?.problems || []).filter((p) => p.state === 'open').length;
   const trigger = 'inline-flex items-center gap-1.5 border-0 border-b-2 border-solid border-transparent bg-transparent px-1 pb-2.5 pt-3 text-[13px] font-medium text-muted transition-colors hover:text-fg data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg focus-visible:rounded-md';
-  const count = (n) => <span className="rounded-full bg-muted-bg px-1.5 text-[11px] font-semibold tabular-nums text-fg-2">{n}</span>;
+  const count = (n) => (n > 0 ? <span className="rounded-full bg-muted-bg px-1.5 text-[11px] font-semibold tabular-nums text-fg-2">{n}</span> : null);
   return (
     <div role="dialog" aria-label={`Screen ${path}`} className="absolute inset-0 z-20 flex flex-col overflow-hidden rounded-[16px] border border-line bg-surface shadow-pop animate-pop-in">
       <div className="flex shrink-0 items-center gap-3 border-0 border-b border-solid border-line px-4 py-3">
@@ -133,7 +133,7 @@ function Pictures({ captures }) {
           options={groups.map((x) => ({ value: x.key, label: deviceLabel(x.c), icon: <DeviceIcon c={x.c} /> }))} />
       )}
       <a href={cur.url} onClick={(e) => openLink(e, cur.url)} title="Open the picture full size"
-        className={cn('relative flex min-h-[200px] flex-1 items-start justify-center overflow-hidden rounded-[12px]', tall ? '' : 'border border-line bg-surface')}>
+        className={cn('relative flex justify-center overflow-hidden rounded-[12px]', tall ? 'min-h-[200px] flex-1 items-start' : 'items-start border border-line bg-surface')}>
         <img src={cur.url} alt={`${deviceLabel(cur)} picture of the screen`} className={cn('block max-h-full', tall ? 'h-full w-auto rounded-[22px] border border-line object-contain shadow-card' : 'h-auto w-full object-contain object-top')} />
       </a>
       <div className="flex items-center gap-2 text-xs text-muted">
@@ -165,7 +165,7 @@ function Moves({ title, icon, moves, onSelect, empty }) {
               <button type="button" onClick={() => onSelect(m.path)} className="flex w-full items-center gap-2.5 rounded-lg border-0 bg-transparent px-1.5 py-1.5 text-left hover:bg-muted-bg">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-fg">{screenName(m)}</span>
-                  <span className="block truncate text-xs text-muted"><span className="font-mono">{m.path}</span>{m.via.length > 0 && <> by {m.via.map((v) => `“${v}”`).join(', ')}</>}</span>
+                  <span className="block truncate text-xs text-muted"><span className="font-mono">{m.path}</span>{m.via.length > 0 && <> · via {m.via.map((v) => `“${v}”`).join(', ')}</>}</span>
                 </span>
                 <span className="shrink-0 text-right text-[11px] leading-4 text-muted">{m.tests > 0 && <span className="block">{plural(m.tests, 'test')}</span>}{m.explores > 0 && <span className="block">{plural(m.explores, 'explorer')}</span>}</span>
               </button>
@@ -220,7 +220,7 @@ function PlatformsTab({ data, onUpdate }) {
       <div className="flex flex-col gap-3">
         <p className="m-0 text-[13px] leading-5 text-muted">Both phones reached this screen. TestNinja compares them when an exploration runs on both.</p>
         <Compare left={{ src: ios.url, width: ios.width, height: ios.height, label: deviceLabel(ios), icon: <ScreenLogo screen="ios" /> }}
-          right={{ src: android.url, width: android.width, height: android.height, label: deviceLabel(android), icon: <ScreenLogo screen="android" /> }} maxHeight={420} />
+          right={{ src: android.url, width: android.width, height: android.height, label: deviceLabel(android), icon: <ScreenLogo screen="android" /> }} maxHeight={560} />
       </div>
     );
   }

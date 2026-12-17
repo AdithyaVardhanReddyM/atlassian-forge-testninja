@@ -60,24 +60,32 @@ function Picture({ side, boxes, hover, onHover, className, right }) {
   );
 }
 
-function Chip({ side, align }) {
-  if (!side?.label) return null;
+// Which picture is which, above the frame, so nothing covers the pictures themselves.
+function Label({ side }) {
+  if (!side?.label) return <span />;
   return (
-    <span className={cn('pointer-events-none absolute top-2.5 z-[3] inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[11.5px] font-semibold text-fg shadow-card',
-      align === 'left' ? 'left-2.5' : 'right-2.5')}>
-      {side.icon && <span className="inline-flex [&_svg]:size-3.5">{side.icon}</span>}{side.label}
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-fg-2">
+      {side.icon && <span className="inline-flex shrink-0 [&_svg]:size-3.5">{side.icon}</span>}<span className="truncate">{side.label}</span>
     </span>
   );
 }
 
 // Is this a tall picture (a phone screen)? Phones are shown narrower, so they stay readable.
 export const isTall = (s) => Boolean(s?.width && s?.height && s.height / s.width > 1.4);
+const ratio = (s) => (s?.width && s?.height ? s.height / s.width : 0);
+/** A phone screen fits whole at `maxHeight` (narrower instead of scrolling inside the page);
+ * only a very long picture, a full desktop page, scrolls in its frame. */
+export const fitWidth = (sides, maxHeight) => {
+  const r = Math.max(...sides.map(ratio));
+  return r > 1.4 && r <= 2.6 ? Math.round(maxHeight / r) : null;
+};
 
 export function CompareSlider({ left, right, leftBoxes, rightBoxes, hover, onHover, maxHeight = 520, className, start = 50 }) {
   const [at, setAt] = useState(start);
   const frame = useRef(null);
   const dragging = useRef(false);
   const tall = isTall(left) || isTall(right);
+  const fit = fitWidth([left, right], maxHeight);
   const place = useCallback((clientX) => {
     const r = frame.current?.getBoundingClientRect();
     if (!r || !r.width) return;
@@ -96,11 +104,12 @@ export function CompareSlider({ left, right, leftBoxes, rightBoxes, hover, onHov
     else if (e.key === 'End') { e.preventDefault(); setAt(100); }
   };
   return (
-    <div className={cn('relative mx-auto w-full', tall ? 'max-w-[360px]' : '', className)}>
+    <div className={cn('relative mx-auto w-full', tall && !fit ? 'max-w-[360px]' : '', className)} style={fit ? { maxWidth: fit } : undefined}>
+      <div className="mb-1.5 flex items-center justify-between gap-3"><Label side={left} /><Label side={right} /></div>
       <div ref={frame} className="relative cursor-ew-resize touch-none select-none overflow-hidden rounded-[12px] border border-line bg-sunken"
         onPointerDown={(e) => { if (e.button !== 0) return; dragging.current = true; place(e.clientX); e.currentTarget.setPointerCapture?.(e.pointerId); }}
         onPointerMove={(e) => { if (dragging.current) place(e.clientX); }}>
-        <div className="max-h-[var(--tn-cmp-h)] overflow-y-auto overflow-x-hidden" style={{ '--tn-cmp-h': `${maxHeight}px` }}>
+        <div className={cn(!fit && 'max-h-[var(--tn-cmp-h)] overflow-y-auto overflow-x-hidden')} style={fit ? undefined : { '--tn-cmp-h': `${maxHeight}px` }}>
           {/* Both pictures in one grid cell, so the frame is as tall as the taller one: the
               right picture underneath, the left one on top, cut at the handle. */}
           <div className="grid">
@@ -110,8 +119,6 @@ export function CompareSlider({ left, right, leftBoxes, rightBoxes, hover, onHov
             </div>
           </div>
         </div>
-        <Chip side={left} align="left" />
-        <Chip side={right} align="right" />
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-[2] w-0.5 -translate-x-1/2 bg-accent" style={{ left: `${at}%` }} />
         <button type="button" role="slider" aria-label={`Wipe between ${left?.label || 'the left picture'} and ${right?.label || 'the right picture'}`}
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(at)} onKeyDown={key}
@@ -140,15 +147,19 @@ export function SideBySide({ left, right, leftBoxes, rightBoxes, hover, onHover,
     requestAnimationFrame(() => { syncing.current = false; });
   };
   const tall = isTall(left) || isTall(right);
-  const frame = 'relative overflow-y-auto rounded-[12px] border border-line bg-sunken';
+  // Two phone screens always stand next to each other, each whole; longer pictures scroll
+  // together in their frames.
+  const fit = fitWidth([left, right], maxHeight);
+  const frame = cn('relative rounded-[12px] border border-line bg-sunken', !fit && 'overflow-y-auto');
   return (
-    <div className={cn('grid gap-3 @lg:grid-cols-2', tall && 'mx-auto max-w-[680px]')}>
+    <div className={cn('grid gap-3', fit ? 'mx-auto w-full grid-cols-2' : '@lg:grid-cols-2', tall && !fit && 'mx-auto max-w-[680px]')}
+      style={fit ? { maxWidth: fit * 2 + 12 } : undefined}>
       {[[left, leftBoxes, a, b, 'left'], [right, rightBoxes, b, a, 'right']].map(([side, boxes, mine, other, align]) => (
         <figure key={align} className="relative m-0 min-w-0">
-          <div ref={mine} onScroll={sync(mine, other)} className={frame} style={{ maxHeight }}>
+          <div className="mb-1.5 flex"><Label side={side} /></div>
+          <div ref={mine} onScroll={sync(mine, other)} className={frame} style={fit ? undefined : { maxHeight }}>
             <Picture side={side} boxes={boxes} hover={hover} onHover={onHover} right={align === 'right'} />
           </div>
-          <Chip side={side} align="left" />
         </figure>
       ))}
     </div>

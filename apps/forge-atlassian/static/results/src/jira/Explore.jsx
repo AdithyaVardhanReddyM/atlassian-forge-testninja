@@ -17,7 +17,7 @@ import {
 import { getMapOptions, startExploration, stopExploration } from '../api.js';
 import { ago, cn, plural } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Field, Input, MultiSegmented, Switch, Textarea } from '@/components/ui/controls';
+import { Field, Input, Switch, Textarea } from '@/components/ui/controls';
 import { Select } from '@/components/ui/select';
 import { AndroidLogo, AppleLogo } from '@/components/brands';
 import { Message, Skeleton, StatusMark } from '@/components/kit';
@@ -35,6 +35,39 @@ const SCREEN_OPTIONS = [
   { value: 'ios', label: 'iPhone app', icon: <AppleLogo /> },
 ];
 const CUSTOM = '__other__';
+const APP_SCREENS = ['android', 'ios'];
+
+/** Browser screen sizes and app builds as two rows of the same toggles: either row may be
+ * empty, as long as something is picked. */
+function ScreenPicker({ value, onChange, apps }) {
+  const toggle = (v) => {
+    const next = value.includes(v) ? value.filter((x) => x !== v) : [...value, v];
+    if (next.length) onChange(SCREEN_OPTIONS.map((o) => o.value).filter((x) => next.includes(x)));
+  };
+  const group = (label, options) => options.length > 0 && (
+    <div className="flex items-center gap-3">
+      <span className="w-[52px] shrink-0 text-xs text-muted">{label}</span>
+      <div role="group" aria-label={label} className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] bg-muted-bg p-[3px]">
+        {options.map((o) => {
+          const on = value.includes(o.value);
+          return (
+            <button key={o.value} type="button" aria-pressed={on} onClick={() => toggle(o.value)}
+              className={cn('inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border-0 px-2.5 text-xs font-medium transition-colors duration-150 [&_svg]:size-3.5',
+                on ? 'bg-surface font-semibold text-fg shadow-[0_1px_2px_rgba(30,31,33,0.14)] dark:bg-line-strong' : 'bg-transparent text-muted hover:text-fg')}>
+              {o.icon}{o.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      {group('Browser', SCREEN_OPTIONS.filter((o) => !APP_SCREENS.includes(o.value)))}
+      {group('Apps', SCREEN_OPTIONS.filter((o) => apps.includes(o.value)))}
+    </div>
+  );
+}
 
 function Section({ icon, title, hint, children, className }) {
   return (
@@ -51,7 +84,8 @@ function Section({ icon, title, hint, children, className }) {
   );
 }
 
-export function ExploreForm({ app, appLabel, onCancel, onLaunched }) {
+/** `last`: the latest exploration of this app, whose setup the form starts from. */
+export function ExploreForm({ app, appLabel, last, onCancel, onLaunched }) {
   const [opts, setOpts] = useState(null);
   const [error, setError] = useState(null);
   const [address, setAddress] = useState('');
@@ -76,8 +110,22 @@ export function ExploreForm({ app, appLabel, onCancel, onLaunched }) {
       setAccount(o.accounts.find((a) => a.isDefault)?.id || o.accounts[0]?.id || 'none');
       setAvoid(o.defaults.avoid);
       setBuilds({ android: o.builds.android[0]?.id, ios: o.builds.ios[0]?.id });
+      if (last) {
+        // "Explore again" starts from the last exploration's setup.
+        const picked = (last.screens || []).filter((s) => !APP_SCREENS.includes(s) || o.builds[s]?.length);
+        if (picked.length) setScreens(picked);
+        const webExplorers = (last.explorers || []).filter((x) => !(x.screens || []).some((s) => APP_SCREENS.includes(s))).length;
+        if (webExplorers) setExplorers(Math.min(o.maxExplorers || 5, webExplorers));
+        if (last.minutes) setMinutes(String(last.minutes));
+        if (last.strategy) setStrategy(last.strategy);
+        if (last.focus) setFocus(last.focus);
+        if (last.address) {
+          if (o.addresses.some((a) => a.value === last.address)) setAddress(last.address);
+          else { setAddress(CUSTOM); setCustom(last.address); }
+        }
+      }
     }).catch((e) => setError(e.message));
-  }, [app]);
+  }, [app]); // eslint-disable-line react-hooks/exhaustive-deps
   const max = opts?.maxExplorers || 5;
   const phones = screens.filter((s) => s === 'android' || s === 'ios');
   const web = screens.filter((s) => !phones.includes(s));
@@ -120,8 +168,7 @@ export function ExploreForm({ app, appLabel, onCancel, onLaunched }) {
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-4">
         <Field label="Screens">
-          <MultiSegmented label="Screens to explore" value={screens} onChange={setScreens} size="sm" className="flex-wrap"
-            options={SCREEN_OPTIONS.filter((o) => !['android', 'ios'].includes(o.value) || opts.builds[o.value]?.length)} />
+          <ScreenPicker value={screens} onChange={setScreens} apps={APP_SCREENS.filter((p) => opts.builds[p]?.length)} />
         </Field>
         {web.length > 0 && (
           <Field label="Address" hint={address === CUSTOM ? 'Your staging site or a pull request’s preview' : undefined}>
@@ -184,7 +231,7 @@ export function ExploreForm({ app, appLabel, onCancel, onLaunched }) {
           </Field>
         )}
         <Field label="Never touch" hint="Explorers skip these, whatever they find.">
-          <Textarea rows={3} value={avoid} onChange={(e) => setAvoid(e.target.value)} />
+          <Textarea rows={4} value={avoid} onChange={(e) => setAvoid(e.target.value)} />
         </Field>
         <div className="flex flex-col gap-2.5 rounded-[14px] border border-line p-3.5">
           <label className="flex cursor-pointer items-start justify-between gap-3 text-[13px] text-fg-2">
