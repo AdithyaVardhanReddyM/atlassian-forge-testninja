@@ -24,8 +24,10 @@ export function StepIcon({ step, className }) {
 }
 
 // Steps grouped under the criterion they belong to (steps before the first criterion, such as
-// opening the page, sit at the top).
-export function StepList({ steps, results, current, onSeek, className, follow = false, live = false }) {
+// opening the page, sit at the top). A run on several screens checks every criterion on each, so
+// each screen's criteria get a heading (`screenOf` gives a screen's label and icon) and keep the
+// criterion's own number.
+export function StepList({ steps, results, current, onSeek, className, follow = false, live = false, screenOf }) {
   const list = useRef(null);
   const groups = useMemo(() => {
     // Steps of a criterion this list does not show (an exploring run has none) go at the top.
@@ -42,6 +44,17 @@ export function StepList({ steps, results, current, onSeek, className, follow = 
     if (follow && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [steps.length, follow]);
   const title = (r) => r.title || (r.criterion || '').split('\n')[0];
+  const several = !!screenOf && new Set(results.map((r) => r.screen)).size > 1;
+  const opening = groups.get(0)?.length > 0;
+  const heading = (r, i) => {
+    if (!several || (i > 0 && results[i - 1].screen === r.screen)) return null;
+    const { label, Icon } = screenOf(r.screen);
+    return (
+      <div key={`screen-${r.screen}`} className={cn('flex items-center gap-2 px-1 pb-1 text-xs font-semibold text-muted', i > 0 || opening ? 'border-t border-line pt-3' : 'pt-1')}>
+        {Icon && <Icon className="size-3.5 shrink-0" />}{label}
+      </div>
+    );
+  };
   return (
     <div ref={list} className={cn('flex flex-col overflow-auto', className)}>
       {groups.get(0)?.length > 0 && (
@@ -49,28 +62,38 @@ export function StepList({ steps, results, current, onSeek, className, follow = 
           {groups.get(0).map((s) => <Step key={s.seq} s={s} onSeek={onSeek} />)}
         </div>
       )}
-      {results.map((r) => {
+      {results.map((r, i) => {
         const mine = groups.get(r.position) || [];
         const now = live && r.position === current;
+        // The first criterion under a heading (or at the top) has no line above it.
+        const top = !!heading(r, i) || (i === 0 && !opening);
+        const line = top ? '' : 'border-t border-line';
+        const label = <>{r.number ?? r.position}. {title(r)}</>;
         if (!mine.length && !now && live && r.status === 'pending') {
           return (
-            <div key={r.position} className="flex items-start gap-2.5 border-t border-line px-1 py-2 text-[13px] text-muted">
-              <StatusMark tone="empty" size={18} className="mt-px" /><span className="line-clamp-1">{title(r)}</span>
-            </div>
+            <React.Fragment key={r.position}>
+              {heading(r, i)}
+              <div className={cn('flex items-start gap-2.5 px-1 py-2 text-[13px] leading-5 text-muted', line)}>
+                <StatusMark tone="empty" size={18} className="mt-px" /><span className="line-clamp-1 min-w-0">{label}</span>
+              </div>
+            </React.Fragment>
           );
         }
         return (
-          <div key={r.position} className="border-t border-line px-1 py-2 first:border-t-0">
-            <div className="mb-1 flex items-start gap-2.5 text-[13px] font-semibold leading-5">
-              {now
-                ? <span className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-accent border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
-                : <StatusMark tone={r.status === 'pending' ? 'empty' : STATUS[r.status]?.tone} size={18} className="mt-px" />}
-              <span className="min-w-0">{r.position}. {title(r)}</span>
+          <React.Fragment key={r.position}>
+            {heading(r, i)}
+            <div className={cn('px-1 py-2', line)}>
+              <div className="mb-1 flex items-start gap-2.5 text-[13px] font-semibold leading-5">
+                {now
+                  ? <span className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-accent border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
+                  : <StatusMark tone={r.status === 'pending' ? 'empty' : STATUS[r.status]?.tone} size={18} className="mt-px" />}
+                <span className="min-w-0">{label}</span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {mine.map((s) => <Step key={s.seq} s={s} onSeek={onSeek} />)}
+              </div>
             </div>
-            <div className="flex flex-col gap-0.5">
-              {mine.map((s) => <Step key={s.seq} s={s} onSeek={onSeek} />)}
-            </div>
-          </div>
+          </React.Fragment>
         );
       })}
     </div>
@@ -93,7 +116,7 @@ function Step({ s, onSeek }) {
   );
 }
 
-export default function LiveRun({ run }) {
+export default function LiveRun({ run, screenOf }) {
   const [steps, setSteps] = useState([]);
   const [info, setInfo] = useState(null);
   const [follow, setFollow] = useState(true);
@@ -118,28 +141,33 @@ export default function LiveRun({ run }) {
   }, [run.id]);
   const current = run.results.find((r) => r.status === 'pending')?.position;
   const last = steps[steps.length - 1];
+  const status = last ? last.text : 'Starting the browser…';
 
   return (
     <Card className="overflow-hidden shadow-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex h-6 items-center rounded-full border border-accent-ring px-2.5 text-xs font-semibold text-accent-text">Live</span>
-          <span className="truncate text-[13px] text-fg-2">{last ? last.text : 'Starting the browser…'}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-2">
+      {/* One row from @lg; below that the latest step takes its own line under Live and the controls. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 @lg:flex-nowrap @md:px-5">
+        <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-accent-ring px-2.5 text-xs font-semibold text-accent-text">Live</span>
+        <span className="order-last w-full min-w-0 truncate text-[13px] text-fg-2 @lg:order-none @lg:w-auto @lg:flex-1" title={status}>{status}</span>
+        <div className="ml-auto flex shrink-0 items-center gap-3 @lg:ml-0">
+          <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-[13px] text-fg-2">
             <Switch checked={follow} onCheckedChange={setFollow} />Follow the steps
           </label>
-          {info?.liveUrl && <Button size="sm" onClick={(e) => openLink(e, info.liveUrl)}><Maximize2 aria-hidden="true" />Open full screen</Button>}
+          {info?.liveUrl && (
+            <Button size="sm" onClick={(e) => openLink(e, info.liveUrl)} aria-label="Open full screen" title="Open full screen" className="@max-md:w-8 @max-md:px-0">
+              <Maximize2 aria-hidden="true" /><span className="hidden @md:inline">Open full screen</span>
+            </Button>
+          )}
         </div>
       </div>
       <div className="grid @3xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <StepList steps={steps} results={run.results} current={current} follow={follow} live
+        <StepList steps={steps} results={run.results} current={current} follow={follow} live screenOf={screenOf}
           className="max-h-[300px] px-4 py-3 @3xl:max-h-[440px] @3xl:border-r @3xl:border-line" />
-        <div className="border-t border-line bg-sunken p-3 @3xl:border-t-0">
+        {/* The screen page brings its own tabs, address bar and footer, so it sits here unframed. */}
+        <div className="min-w-0 border-t border-line @3xl:border-t-0">
           {info?.screenUrl
-            ? <iframe src={info.screenUrl} title="Live view of the screen TestNinja is testing" className="block aspect-[4/3] w-full rounded-[10px] border border-line bg-surface" />
-            : <div className="flex aspect-[4/3] items-center justify-center rounded-[10px] border border-line bg-surface text-[13px] text-muted">Starting the browser…</div>}
+            ? <iframe src={info.screenUrl} title="Live view of the screen TestNinja is testing" className="block aspect-[4/3] w-full border-0 bg-surface" />
+            : <div className="flex aspect-[4/3] items-center justify-center bg-sunken text-[13px] text-muted">Starting the browser…</div>}
         </div>
       </div>
     </Card>

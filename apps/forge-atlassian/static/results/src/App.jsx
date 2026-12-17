@@ -61,6 +61,13 @@ const APP_SCREENS = SCREENS.filter((s) => s.app);
 // Screens Chrome tests, together in the run's main recording.
 const isChrome = (screen) => ['desktop', 'tablet', 'phone'].includes(screen || 'desktop');
 const screenInfo = (v) => SCREENS.find((s) => s.value === v) || SCREENS[0];
+// A screen's heading in a run's step list: Chrome screens say Chrome, by size when there are several.
+const stepScreens = (run) => {
+  const chrome = runScreens(run).filter(isChrome).length;
+  return (v) => (isChrome(v)
+    ? { label: chrome > 1 ? `Chrome ${screenInfo(v).label.toLowerCase()}` : 'Chrome', Icon: ChromeLogo }
+    : screenInfo(v));
+};
 const isProblem = (r) => r.status === 'failed' || r.status === 'could_not_verify';
 // A run on several screens checks each criterion once per screen, so a result's position counts
 // checks. `number` is the criterion's own number (the same on every screen), and every result
@@ -482,7 +489,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
         done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
         onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null}
         presets={presets} onShare={() => setSharing(true)} readOnly={readOnly} />
-      {active && <LiveRun run={run} />}
+      {active && <LiveRun run={run} screenOf={stepScreens(run)} />}
       {sharing && <ShareCard run={run} issueKey={run.issueKey} onClose={() => setSharing(false)} />}
 
       {run.outdated && <Message tone="information" title="Outdated">A newer commit was pushed after this run. Its results no longer count for approval.</Message>}
@@ -542,7 +549,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       {run.impact && <Impact impact={run.impact} results={run.results} />}
       {!active && run.pageChecks && <Visual data={run.pageChecks} me={me} readOnly={readOnly} onChange={onChanged} />}
       {!active && run.pageChecks && <Accessibility data={run.pageChecks} readOnly={readOnly} />}
-      {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} />}
+      {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} screenOf={stepScreens(run)} />}
     </section>
   );
 }

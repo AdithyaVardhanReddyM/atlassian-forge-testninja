@@ -257,6 +257,8 @@ body.embed main{display:block;padding:0;height:100%}
 .list{overflow:auto;padding:0 8px 12px;flex:1}
 .crit{border-top:1px solid var(--line);padding:10px 8px 6px}
 .crit:first-child{border-top:0}
+.shead{display:flex;align-items:center;gap:7px;padding:12px 8px 2px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:600}
+.shead:first-child{border-top:0;padding-top:4px}.shead+.crit{border-top:0}.shead svg{width:14px;height:14px}
 .chead{display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:13px}
 .num{flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line2);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)}
 .num.passed{border-color:var(--ok);background:var(--ok);color:#fff}.num.failed{border-color:var(--bad);background:var(--bad);color:#fff}
@@ -269,18 +271,20 @@ body.embed main{display:block;padding:0;height:100%}
 .step.result{font-weight:600;color:var(--fg)}
 .step.screen{padding-left:8px;color:var(--muted);font-weight:600;font-size:12px;text-transform:none}
 .screen{display:flex;flex-direction:column;min-height:0}
-.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line)}
-.tab{font:600 13px Inter,sans-serif;border:0;background:none;padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;cursor:pointer}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tab{display:inline-flex;align-items:center;gap:7px;font:600 13px Inter,sans-serif;border:0;background:none;padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+.tab svg,.shead svg{flex:none;width:15px;height:15px}
 .tab[aria-selected=true]{color:var(--fg);border-color:var(--fg)}
 .bar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)}
 .url{flex:1;min-width:0;height:28px;display:flex;align-items:center;padding:0 10px;border-radius:8px;background:var(--bg);color:var(--fg2);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#f4f4f2;position:relative}
 .stage img,.stage video{max-width:100%;max-height:100%;display:block}
+.stage>div{height:100%;max-width:100%;display:flex;align-items:center;justify-content:center}
 .stage .phone img{max-height:calc(100vh - 220px);border-radius:28px;border:8px solid #1e1f21}
 body.embed .stage .phone img{max-height:520px}
 .empty{color:var(--muted);font-size:13px;text-align:center;padding:40px}
 .foot{padding:8px 12px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between}
-body.embed .card{border-radius:12px;height:100%}
+body.embed .card{border:0;border-radius:0;height:100%}
 @media (max-width:860px){main{grid-template-columns:1fr;height:auto}.screen{height:70vh}}
 </style></head>
 <body>
@@ -293,7 +297,18 @@ body.embed .card{border-radius:12px;height:100%}
 const RUN="__RUN__",KEY="__KEY__",EMBED=__EMBED__;
 if(EMBED){document.body.classList.add('embed');document.getElementById('hdr').remove();document.getElementById('stepsCard').remove()}
 const NAMES={chrome:'Chrome',desktop:'Desktop',tablet:'Tablet',phone:'Phone',firefox:'Firefox',edge:'Edge',android:'Android',ios:'iPhone',safari:'Safari on iPhone'};
-const PHONES=['android','ios','safari'];
+const PHONES=['android','ios','safari'],CHROME=['chrome','desktop','tablet','phone'];
+const grad=(id,stops,x1,y1,x2,y2)=>`<defs><linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops.map(([o,c])=>`<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient></defs>`;
+const svg=(body,box='0 0 24 24')=>`<svg viewBox="${box}" aria-hidden="true" focusable="false">${body}</svg>`;
+const CHROME_MARK=svg('<path fill="#EA4335" d="M24 13.99h19.59A22 22 0 0 0 5.54 12.04l9.79 16.97A10.01 10.01 0 0 1 24 13.99Z"/><path fill="#34A853" d="M15.33 29 5.54 12.04a22 22 0 0 0 17.33 33.93L32.67 29a10.01 10.01 0 0 1-17.34 0Z"/><path fill="#FBBC04" d="M32.67 29 22.87 45.97A22 22 0 0 0 43.59 13.99H24A10.01 10.01 0 0 1 32.67 29Z"/><circle cx="24" cy="24" r="10.01" fill="#fff"/><circle cx="24" cy="24" r="7.92" fill="#1A73E8"/>','0 0 48 48');
+const LOGO={
+  chrome:CHROME_MARK,desktop:CHROME_MARK,tablet:CHROME_MARK,phone:CHROME_MARK,
+  firefox:svg(grad('tn-ff',[[0,'#FFE226'],[.45,'#FF7139'],[1,'#E31587']],.8,.05,.2,.95)+'<path fill="url(#tn-ff)" d="M8.824 7.287c.008 0 .004 0 0 0zm-2.8-1.4c.006 0 .003 0 0 0zm16.754 2.161c-.505-1.215-1.53-2.528-2.333-2.943.654 1.283 1.033 2.57 1.177 3.53l.002.02c-1.314-3.278-3.544-4.6-5.366-7.477-.091-.147-.184-.292-.273-.446a3.545 3.545 0 01-.13-.24 2.118 2.118 0 01-.172-.46.03.03 0 00-.027-.03.038.038 0 00-.021 0l-.006.001a.037.037 0 00-.01.005L15.624 0c-2.585 1.515-3.657 4.168-3.932 5.856a6.197 6.197 0 00-2.305.587.297.297 0 00-.147.37c.057.162.24.24.396.17a5.622 5.622 0 012.008-.523l.067-.005a5.847 5.847 0 011.957.222l.095.03a5.816 5.816 0 01.616.228c.08.036.16.073.238.112l.107.055a5.835 5.835 0 01.368.211 5.953 5.953 0 012.034 2.104c-.62-.437-1.733-.868-2.803-.681 4.183 2.09 3.06 9.292-2.737 9.02a5.164 5.164 0 01-1.513-.292 4.42 4.42 0 01-.538-.232c-1.42-.735-2.593-2.121-2.74-3.806 0 0 .537-2 3.845-2 .357 0 1.38-.998 1.398-1.287-.005-.095-2.029-.9-2.817-1.677-.422-.416-.622-.616-.8-.767a3.47 3.47 0 00-.301-.227 5.388 5.388 0 01-.032-2.842c-1.195.544-2.124 1.403-2.8 2.163h-.006c-.46-.584-.428-2.51-.402-2.913-.006-.025-.343.176-.389.206-.406.29-.787.616-1.136.974-.397.403-.76.839-1.085 1.303a9.816 9.816 0 00-1.562 3.52c-.003.013-.11.487-.19 1.073-.013.09-.026.181-.037.272a7.8 7.8 0 00-.069.667l-.002.034-.023.387-.001.06C.386 18.795 5.593 24 12.016 24c5.752 0 10.527-4.176 11.463-9.661.02-.149.035-.298.052-.448.232-1.994-.025-4.09-.753-5.844z"/>'),
+  edge:svg(grad('tn-ed',[[0,'#0C59A4'],[.55,'#1B9DE2'],[1,'#54D88B']],.1,.95,.9,.05)+'<path fill="url(#tn-ed)" d="M21.86 17.86q.14 0 .25.12.1.13.1.25t-.11.33l-.32.46-.43.53-.44.5q-.21.25-.38.42l-.22.23q-.58.53-1.34 1.04-.76.51-1.6.91-.86.4-1.74.64t-1.67.24q-.9 0-1.69-.28-.8-.28-1.48-.78-.68-.5-1.22-1.17-.53-.66-.92-1.44-.38-.77-.58-1.6-.2-.83-.2-1.67 0-1 .32-1.96.33-.97.87-1.8.14.95.55 1.77.41.82 1.02 1.5.6.68 1.38 1.21.78.54 1.64.9.86.36 1.77.56.92.2 1.8.2 1.12 0 2.18-.24 1.06-.23 2.06-.72l.2-.1.2-.05zm-15.5-1.27q0 1.1.27 2.15.27 1.06.78 2.03.51.96 1.24 1.77.74.82 1.66 1.4-1.47-.2-2.8-.74-1.33-.55-2.48-1.37-1.15-.83-2.08-1.9-.92-1.07-1.58-2.33T.36 14.94Q0 13.54 0 12.06q0-.81.32-1.49.31-.68.83-1.23.53-.55 1.2-.96.66-.4 1.35-.66.74-.27 1.5-.39.78-.12 1.55-.12.7 0 1.42.1.72.12 1.4.35.68.23 1.32.57.63.35 1.16.83-.35 0-.7.07-.33.07-.65.23v-.02q-.63.28-1.2.74-.57.46-1.05 1.04-.48.58-.87 1.26-.38.67-.65 1.39-.27.71-.42 1.44-.15.72-.15 1.38zM11.96.06q1.7 0 3.33.39 1.63.38 3.07 1.15 1.43.77 2.62 1.93 1.18 1.16 1.98 2.7.49.94.76 1.96.28 1 .28 2.08 0 .89-.23 1.7-.24.8-.69 1.48-.45.68-1.1 1.22-.64.53-1.45.88-.54.24-1.11.36-.58.13-1.16.13-.42 0-.97-.03-.54-.03-1.1-.12-.55-.1-1.05-.28-.5-.19-.84-.5-.12-.09-.23-.24-.1-.16-.1-.33 0-.15.16-.35.16-.2.35-.5.2-.28.36-.68.16-.4.16-.95 0-1.06-.4-1.96-.4-.91-1.06-1.64-.66-.74-1.52-1.28-.86-.55-1.79-.89-.84-.3-1.72-.44-.87-.14-1.76-.14-1.55 0-3.06.45T.94 7.55q.71-1.74 1.81-3.13 1.1-1.38 2.52-2.35Q6.68 1.1 8.37.58q1.7-.52 3.58-.52Z"/>'),
+  safari:svg(grad('tn-sf',[[0,'#1E64F0'],[1,'#19D7FF']],.5,1,.5,0)+'<circle cx="12" cy="12" r="11.5" fill="url(#tn-sf)"/><circle cx="12" cy="12" r="9.4" fill="none" stroke="#fff" stroke-width="1.2" stroke-dasharray=".5 1.47" opacity=".9"/><path fill="#fff" d="m12 12-5.2 5.2 4.1-6.3z"/><path fill="#FF3B30" d="m12 12 5.2-5.2-4.1 6.3z"/>'),
+  ios:svg('<path fill="currentColor" d="M16.37 12.62c-.02-2.4 1.96-3.55 2.05-3.6-1.12-1.64-2.86-1.86-3.47-1.88-1.47-.15-2.88.87-3.63.87-.76 0-1.9-.85-3.13-.83a4.63 4.63 0 0 0-3.9 2.38c-1.68 2.9-.43 7.18 1.19 9.53.8 1.15 1.74 2.44 2.97 2.39 1.2-.05 1.65-.77 3.1-.77 1.43 0 1.85.77 3.11.75 1.29-.02 2.1-1.16 2.88-2.32a10.1 10.1 0 0 0 1.31-2.69 4.18 4.18 0 0 1-2.48-3.83ZM14 5.58A4.2 4.2 0 0 0 14.97 2.5a4.3 4.3 0 0 0-2.8 1.45 4 4 0 0 0-1 2.98A3.56 3.56 0 0 0 14 5.58Z"/>'),
+  android:svg('<path fill="#3DDC84" d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.86 3.22a11.4 11.4 0 0 0-9.84 0L5.22 5.92a.38.38 0 1 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/>'),
+};
 const ICON={action:'M5 3l14 9-6 1-3 6z',say:'M4 5h16v10H9l-5 4z',api:'M7 7h10M7 7l3-3M7 7l3 3M17 17H7m10 0l-3-3m3 3l-3 3',check:'M5 12l4 4L19 6',value:'M6 4h12v16l-6-4-6 4z',result:'M12 3a9 9 0 100 18 9 9 0 000-18z',screen:'M3 5h18v12H3zM8 21h8',page:'M6 3h9l4 4v14H6z',proposal:'M12 5v14M5 12h14',mismatch:'M12 4l9 16H3zM12 10v4M12 17v.5'};
 let after=0,data=null,steps=[],current=null,sources={},latest={},follow=true,video=null,timer=null;
 const $=id=>document.getElementById(id);
@@ -325,7 +340,7 @@ function render(){
   }
   const screens=screensOf(d);
   if(!current||!screens.includes(current))current=screens[0]||null;
-  $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${esc(NAMES[s]||s)}</button>`).join('');
+  $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${LOGO[s]||''}${esc(NAMES[s]||s)}</button>`).join('');
   $('tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{current=b.dataset.s;video=null;show()});
   $('tabs').style.display=screens.length>1?'flex':'none';
   connect(d);show();
@@ -334,12 +349,17 @@ function render(){
 function renderSteps(d){
   const by={};for(const s of steps){(by[s.position??0]=by[s.position??0]||[]).push(s)}
   const pending=d.results.find(r=>r.status==='pending');
-  const blocks=[];
+  const nums={};for(const r of d.results)if(!(r.criterion in nums))nums[r.criterion]=Object.keys(nums).length+1;
+  const first=(d.screens||[])[0]||'desktop',scr=r=>r.screen||first;
+  const several=new Set(d.results.map(scr)).size>1,chromes=(d.screens||[]).filter(s=>CHROME.includes(s)).length;
+  const head=s=>CHROME.includes(s)?CHROME_MARK+(chromes>1?'Chrome '+esc((NAMES[s]||s).toLowerCase()):'Chrome'):(LOGO[s]||'')+esc(NAMES[s]||s);
+  const blocks=[];let last=null;
   if(by[0])blocks.push(`<div class="crit">${by[0].map(stepHtml).join('')}</div>`);
   for(const r of d.results){
+    if(several&&scr(r)!==last){blocks.push(`<div class="shead">${head(scr(r))}</div>`);last=scr(r)}
     const now=d.active&&pending&&pending.position===r.position;
     const cls=r.status==='pending'?(now?'now':''):r.status;
-    blocks.push(`<div class="crit"><div class="chead"><span class="num ${cls}">${r.position}</span><span>${esc(r.criterion.split('\n')[0])}</span></div>${(by[r.position]||[]).map(stepHtml).join('')}</div>`);
+    blocks.push(`<div class="crit"><div class="chead"><span class="num ${cls}">${nums[r.criterion]}</span><span>${esc(r.criterion.split('\n')[0])}</span></div>${(by[r.position]||[]).map(stepHtml).join('')}</div>`);
   }
   const list=$('list');list.innerHTML=blocks.join('');
   list.querySelectorAll('.step.seek').forEach(el=>el.onclick=()=>seek(el.dataset.screen,+el.dataset.at));

@@ -24,7 +24,7 @@ const VITALS = [
 ];
 const vitalTone = (v, x) => (v == null ? 'neutral' : v <= x.good ? 'success' : v <= x.poor ? 'warning' : 'danger');
 
-export default function Logs({ run, ev, web = true, phones = [], onSeek }) {
+export default function Logs({ run, ev, web = true, phones = [], onSeek, screenOf }) {
   const network = ev.network || [];
   const console_ = ev.console || [];
   const vitals = ev.vitals || [];
@@ -76,7 +76,7 @@ export default function Logs({ run, ev, web = true, phones = [], onSeek }) {
           {tab === 'console' && <ConsoleLog messages={console_.length ? console_ : errors.map((e) => ({ level: e.kind === 'uncaught' ? 'uncaught' : 'error', text: e.text }))} onSeek={onSeek} />}
           {tab === 'network' && <NetworkLog run={run} rows={network.length ? network : failed} full={network.length > 0} onSeek={onSeek} />}
           {tab === 'vitals' && <Vitals vitals={vitals} />}
-          {tab === 'steps' && <AgentLog run={run} onSeek={onSeek} />}
+          {tab === 'steps' && <AgentLog run={run} onSeek={onSeek} screenOf={screenOf} />}
           {tab === 'app' && (problems.length
             ? <ul className="m-0 list-none divide-y divide-line p-0">{problems.map((x, i) => (
               <li key={i} className="flex gap-3 px-4 py-2.5 font-mono text-xs leading-5"><span className="shrink-0 font-semibold text-danger-text">{x.kind === 'crash' ? 'Crash' : 'Error'}</span><span className="min-w-0 break-words text-fg-2">{x.text}</span></li>))}</ul>
@@ -222,12 +222,12 @@ function Vitals({ vitals }) {
   );
 }
 
-function AgentLog({ run, onSeek }) {
+function AgentLog({ run, onSeek, screenOf }) {
   const [steps, setSteps] = useState(null);
   useEffect(() => {
     getLive(run.id, 0).then((res) => setSteps(res.steps || [])).catch(() => setSteps([]));
   }, [run.id]);
   if (!steps) return <p className="m-0 px-4 py-3 text-[13px] text-muted">Loading the steps…</p>;
   if (!steps.length) return <p className="m-0 px-4 py-3 text-[13px] text-muted">This run kept no step log.</p>;
-  return <StepList steps={steps} results={run.results} onSeek={onSeek} className="max-h-[460px] px-4 py-3" />;
+  return <StepList steps={steps} results={run.results} onSeek={onSeek} screenOf={screenOf} className="max-h-[460px] px-4 py-3" />;
 }
