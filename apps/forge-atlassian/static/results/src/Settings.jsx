@@ -50,13 +50,13 @@ export default function Settings() {
       extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
     { value: 'previews', label: 'Previews', Icon: Globe,
       extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
-    { value: 'mobile', label: 'Mobile apps', Icon: Smartphone },
+    { value: 'mobile', label: 'Mobile', Icon: Smartphone },
     { value: 'checks', label: 'Page checks', Icon: ScanEye },
     { value: 'rules', label: 'Rules', Icon: Scale },
     { value: 'presets', label: 'Presets', Icon: Palette },
     { value: 'agent', label: 'Agent', Icon: Bot },
     { value: 'confluence', label: 'Confluence', Icon: BookOpen },
-    { value: 'sample', label: 'Sample project', Icon: FlaskConical },
+    { value: 'sample', label: 'Sample', Icon: FlaskConical },
   ];
 
   return (
@@ -76,7 +76,7 @@ export default function Settings() {
             <Tabs.List aria-label="Settings sections" className="-mb-px mt-3.5 flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {tabs.map((t) => (
                 <Tabs.Trigger key={t.value} value={t.value}
-                  className={cn('inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
+                  className={cn('inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-2 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
                     'data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg [&>svg:first-child]:size-4')}>
                   <t.Icon aria-hidden="true" />{t.label}{t.extra}
                 </Tabs.Trigger>

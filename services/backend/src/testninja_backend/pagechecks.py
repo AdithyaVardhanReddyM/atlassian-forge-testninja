@@ -205,10 +205,12 @@ def summarise(pages: list[dict], compare_label: str | None) -> dict:
     flags = [page_flags(p) for p in pages]
     changed = [p for p, f in zip(pages, flags) if f["changed"]]
     reviewed = [p for p in changed if p.get("review")]
-    unexplained = sum((f["unexplained"] or 0) for f in flags if f["changed"])
+    # A change a reviewer accepted as the new look no longer needs explaining.
+    still_open = [f for p, f in zip(pages, flags) if f["changed"] and p.get("review") != "accepted"]
+    unexplained = sum((f["unexplained"] or 0) for f in still_open)
     # Changed pages the model could not read: nobody has said yet whether the work item
     # explains them.
-    unreviewed = sum(1 for f in flags if f["changed"] and f["unexplained"] is None)
+    unreviewed = sum(1 for f in still_open if f["unexplained"] is None)
     audited = [p for p in pages if p.get("a11y")]
     passes = sum((p["a11y"].get("passes") or 0) for p in audited)
     broken = sum(len(p["a11y"].get("rules") or []) for p in audited)
@@ -226,6 +228,7 @@ def summarise(pages: list[dict], compare_label: str | None) -> dict:
         "visual": {"pages": len(pages), "compared": len(compared), "changed": len(changed),
                    "unexplained": unexplained, "unreviewed": unreviewed,
                    "reviewed": len(reviewed),
+                   "accepted": sum(1 for p in changed if p.get("review") == "accepted"),
                    "rejected": sum(1 for p in changed if p.get("review") == "rejected")},
         "a11y": {"audited": len(audited), "issues": sum(by.values()),
                  "rules": len({r["id"] for p in audited for r in p["a11y"].get("rules") or []}),
@@ -273,7 +276,7 @@ async def for_run(conn, run_id: str, with_links: bool = True) -> dict | None:
 async def run_summary(conn, run_id: str) -> dict | None:
     """The totals alone (PR comment, report pages, the quality report)."""
     cur = await conn.execute(
-        """select path, screen, visual_state, triage, a11y, review, compare_label
+        """select path, screen, visual_state, triage, a11y, review, review_note, compare_label
            from page_checks where run_id = %s order by screen, seq""", (run_id,))
     cols = [c.name for c in cur.description]
     rows = [dict(zip(cols, r)) for r in await cur.fetchall()]
@@ -282,13 +285,28 @@ async def run_summary(conn, run_id: str) -> dict | None:
     out = summarise(rows, next((r["compare_label"] for r in rows if r["compare_label"]), None))
     out["unexplainedChanges"] = [
         {"path": r["path"], "screen": r["screen"], "what": c.get("what")}
-        for r in rows if r["visual_state"] == "changed" and r.get("review") != "accepted"
+        for r in rows if r["visual_state"] == "changed" and not r.get("review")
         for c in (r.get("triage") or {}).get("changes") or [] if not c.get("expected")][:5]
-    out["newIssues"] = [
-        {"path": r["path"], "rule": x.get("id"), "help": x.get("help"), "impact": x.get("impact"),
-         "count": x.get("newElements")}
-        for r in rows for x in ((r.get("a11y") or {}).get("rules") or [])
-        if x.get("newElements")][:8]
+    # What reviewers decided on the work item, so the developer reads it on the pull request.
+    out["reviews"] = [{"path": r["path"], "screen": r["screen"], "decision": r["review"],
+                       "note": r.get("review_note")}
+                      for r in rows if r["visual_state"] == "changed" and r.get("review")][:5]
+    # One line per rule, with every page it is on: the same broken button on two pages is one
+    # thing to fix, not two.
+    by_rule: dict[str, dict] = {}
+    for r in rows:
+        for x in (r.get("a11y") or {}).get("rules") or []:
+            if not x.get("newElements"):
+                continue
+            g = by_rule.setdefault(x.get("id"), {"rule": x.get("id"), "help": x.get("help"),
+                                                 "impact": x.get("impact"), "count": 0,
+                                                 "paths": []})
+            g["count"] += x["newElements"]
+            if r["path"] not in g["paths"]:
+                g["paths"].append(r["path"])
+    order = {s: i for i, s in enumerate(SEVERITIES)}
+    out["newIssues"] = sorted(by_rule.values(),
+                              key=lambda g: (order.get(g["impact"], 9), -g["count"]))[:8]
     return out
 
 

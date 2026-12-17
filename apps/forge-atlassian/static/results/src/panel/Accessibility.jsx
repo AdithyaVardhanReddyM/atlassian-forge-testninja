@@ -16,6 +16,8 @@ import { Select } from '@/components/ui/select';
 import { CopyButton, StatusMark } from '@/components/kit';
 
 const SCREEN_ICON = { desktop: Monitor, tablet: Tablet, phone: Smartphone };
+const SCREEN_NAME = { desktop: 'Desktop', laptop: 'Laptop', tablet: 'Tablet', phone: 'Phone' };
+
 export const SEVERITY = {
   critical: { label: 'Critical', color: 'var(--tn-sev-critical)', shape: 'triangle' },
   serious: { label: 'Serious', color: 'var(--tn-sev-serious)', shape: 'square' },
@@ -96,7 +98,7 @@ export default function Accessibility({ data, readOnly }) {
         {a.issues > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-2.5">
             <Segmented size="sm" label="Show" value={filter} onChange={setFilter}
-              options={[{ value: 'all', label: 'All issues' }, ...(knowNew ? [{ value: 'new', label: 'New in this change' }] : []), { value: 'serious', label: 'Critical and serious' }]} />
+              options={[{ value: 'all', label: <>All<span className="hidden @md:inline">&nbsp;issues</span></> }, ...(knowNew ? [{ value: 'new', label: <>New<span className="hidden @md:inline">&nbsp;in this change</span></> }] : []), { value: 'serious', label: 'Critical and serious' }]} />
           </div>
         )}
         <ul className="m-0 list-none divide-y divide-line border-t border-line p-0">
@@ -118,8 +120,12 @@ function PageRow({ page, readOnly, knowNew }) {
         className={cn('flex w-full items-center gap-3 border-0 bg-transparent px-5 py-3 text-left', total ? 'cursor-pointer hover:bg-muted-bg' : 'cursor-default')}>
         {total ? <ChevronDown className={cn('size-4 shrink-0 text-muted transition-transform', !open && '-rotate-90')} aria-hidden="true" /> : <StatusMark tone="success" size={16} />}
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-mono text-[13px] text-fg">{page.url}</span>
-          <span className="flex items-center gap-1.5 text-xs text-muted"><Icon className="size-3" aria-hidden="true" />{page.screen}{page.title ? ` · ${page.title}` : ''}{page.a11y.score != null ? ` · ${page.a11y.score}% of rules pass` : ''}</span>
+          <span className="block truncate font-mono text-[13px] text-fg" title={page.url}>{page.path || page.url}</span>
+          <span className="flex flex-wrap items-center gap-x-3 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5"><Icon className="size-3" aria-hidden="true" />{SCREEN_NAME[page.screen] || page.screen}</span>
+            {page.title && <span className="truncate">{page.title}</span>}
+            {page.a11y.score != null && <span>{page.a11y.score}% of rules pass</span>}
+          </span>
         </span>
         {knowNew && fresh > 0 && <Badge tone="danger" size="sm">{fresh} new</Badge>}
         <span className="shrink-0 text-[13px] text-muted">{total ? plural(total, 'issue') : 'No issues'}</span>
@@ -142,16 +148,16 @@ function Rule({ rule, page, readOnly, knowNew }) {
     <li className="overflow-hidden rounded-[12px] border border-line">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
         className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-0 bg-transparent px-3.5 py-2.5 text-left hover:bg-muted-bg">
-        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span className="flex min-w-[13rem] flex-1 items-center gap-2.5">
           <SeverityMark impact={rule.impact} />
           <span className="min-w-0">
             <span className="block text-[13px] font-semibold leading-5 text-fg">{rule.help}</span>
             <span className="block text-xs leading-4 text-muted">
-              {sev.label} · {rule.wcag?.length ? rule.wcag.map((c) => `${c}${SC[c] ? ` ${SC[c]}` : ''}`).join(', ') : 'Best practice'}{rule.level ? ` · Level ${rule.level}` : ''}
+              {sev.label}, {rule.wcag?.length ? `WCAG ${rule.wcag.map((c) => `${c}${SC[c] ? ` ${SC[c]}` : ''}`).join(', ')}` : 'best practice'}{rule.level ? ` (level ${rule.level})` : ''}
             </span>
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="flex shrink-0 items-center gap-2 pl-[22px] @md:pl-0">
           {knowNew && rule.newElements > 0 && <Badge tone="danger" size="sm">New</Badge>}
           <span className="text-xs text-muted">{plural(rule.elements, 'element')}</span>
           <ChevronDown className={cn('size-4 text-muted transition-transform', open && 'rotate-180')} aria-hidden="true" />
@@ -168,7 +174,7 @@ function Rule({ rule, page, readOnly, knowNew }) {
                   {knowNew && n.new && <Badge tone="danger" size="sm">New in this change</Badge>}
                 </div>
                 <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-sunken px-2.5 py-1.5 font-mono text-[11.5px] leading-[18px] text-fg-2">{n.html}</pre>
-                {n.summary && <p className="m-0 whitespace-pre-line text-xs leading-[18px] text-fg-2">{n.summary.replace(/^Fix any of the following:\s*/i, 'To fix it, do one of these:\n• ').replace(/^Fix all of the following:\s*/i, 'To fix it, do all of these:\n• ').replace(/\n\s+/g, '\n• ')}</p>}
+                {n.summary && <p className="m-0 whitespace-pre-line text-xs leading-[18px] text-fg-2">{n.summary.replace(/^Fix any of the following:\s*/i, 'What axe looked for and did not find (any one of these fixes it):\n• ').replace(/^Fix all of the following:\s*/i, 'What axe found wrong (fix all of these):\n• ').replace(/\n\s+/g, '\n• ')}</p>}
               </li>
             ))}
           </ol>

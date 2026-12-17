@@ -547,10 +547,35 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, isLates
       </ol>
 
       {run.impact && <Impact impact={run.impact} results={run.results} />}
-      {!active && run.pageChecks && <Visual data={run.pageChecks} me={me} readOnly={readOnly} onChange={onChanged} />}
-      {!active && run.pageChecks && <Accessibility data={run.pageChecks} readOnly={readOnly} />}
+      {!active && run.pageChecks && (
+        <div id="tn-page-checks" className="flex scroll-mt-4 flex-col gap-4">
+          <Visual data={run.pageChecks} me={me} readOnly={readOnly} onChange={onChanged} />
+          <Accessibility data={run.pageChecks} readOnly={readOnly} />
+        </div>
+      )}
       {!active && <Logs run={run} ev={ev} web={runScreens(run).some((v) => !onDevice(v))} phones={runScreens(run).filter(isPhone)} onSeek={seek} screenOf={stepScreens(run)} />}
     </section>
+  );
+}
+
+// Under the verdict: what the page checks found that a reviewer should look at, even when every
+// criterion passed. Quiet text, the counts in the danger colour, a link down to the sections.
+function PageCheckNote({ summary }) {
+  const a = summary?.a11y || {};
+  const v = summary?.visual || {};
+  const fresh = a.new || 0;
+  const bad = (a.newBySeverity?.critical || 0) + (a.newBySeverity?.serious || 0);
+  const looks = (v.unexplained || 0) + (v.unreviewed || 0) + (v.rejected || 0);
+  if (!fresh && !looks) return null;
+  const go = () => document.getElementById('tn-page-checks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return (
+    <p className="m-0 text-[13px] leading-5 text-fg-2">
+      {fresh > 0 && <><strong className="font-semibold text-danger-text">{plural(fresh, 'new accessibility issue')}</strong>{bad ? ` (${bad} critical or serious)` : ''}</>}
+      {fresh > 0 && looks > 0 && ' and '}
+      {looks > 0 && <><strong className="font-semibold text-danger-text">{plural(looks, 'visual change')}</strong> to look at</>}
+      {' '}in this change.{' '}
+      <button type="button" onClick={go} className="border-0 bg-transparent p-0 font-semibold text-link hover:underline">Show them</button>
+    </p>
   );
 }
 
@@ -601,6 +626,7 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
                   ))}
                 </div>
               )}
+              {!active && <PageCheckNote summary={run.pageChecks?.summary} />}
               {!active && onJump && (
                 <button type="button" onClick={onJump}
                   className={cn('mt-1 inline-flex items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[13px] font-semibold hover:underline', TONE_TEXT[verdict.tone])}>
@@ -732,17 +758,17 @@ function PullRequestCard({ pr, me, onReviewed }) {
 
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center gap-3 px-[18px] py-4">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-line text-info-text">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-[18px] py-4">
+        <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl border border-line text-info-text @sm:flex">
           <GitPullRequest className="size-[19px]" aria-hidden="true" />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[13rem] flex-1">
           <a href={pr.url || '#'} onClick={(e) => pr.url && openLink(e, pr.url)} className="text-[15px] font-semibold text-fg">
             <span className="font-medium text-faint">#{pr.number}</span> {pr.title}
           </a>
           <div className="mt-px flex flex-wrap gap-x-3 text-xs leading-[18px] text-muted">
-            <span className="inline-flex items-center gap-1"><GitBranch className="size-3" aria-hidden="true" />{pr.branch}</span>
-            <span className="inline-flex items-center gap-1"><HostLogo host={pr.host === 'github' ? 'github' : 'bitbucket'} className="size-3" />{pr.host === 'github' ? 'GitHub' : 'Bitbucket'}, {pr.repo}</span>
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1"><GitBranch className="size-3 shrink-0" aria-hidden="true" /><span className="truncate">{pr.branch}</span></span>
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1"><HostLogo host={pr.host === 'github' ? 'github' : 'bitbucket'} className="size-3 shrink-0" /><span className="truncate">{pr.host === 'github' ? 'GitHub' : 'Bitbucket'}, {pr.repo}</span></span>
             {pr.authorName && <span>by {pr.authorName}</span>}
             {pr.fromFork && <span>from a fork</span>}
           </div>
@@ -782,7 +808,7 @@ function PullRequestCard({ pr, me, onReviewed }) {
       {mode && (
         <div className="flex flex-col gap-3 border-t border-line px-[18px] py-4">
           <Field label={mode === 'approved' ? 'Note for the record' : 'What needs to change'} error={error}
-            hint={mode === 'approved' ? 'Required when a failure is new in this pull request.' : undefined}>
+            hint={mode === 'approved' ? 'Required when this pull request brings in a new failure, or a new serious accessibility issue if your settings ask for a reason.' : undefined}>
             <Textarea rows={2} value={reason} autoFocus onChange={(e) => setReason(e.target.value)}
               placeholder={mode === 'approved' ? 'Why this is fine to merge' : 'For example: search must ignore case'} />
           </Field>
@@ -1045,7 +1071,7 @@ function RunBars({ counts }) {
   const total = BAR_ORDER.reduce((n, k) => n + (counts[k] || 0), 0);
   if (total > 10) {
     return (
-      <span className="flex h-5 w-[64px] shrink-0 items-end gap-[3px]" aria-hidden="true">
+      <span className="flex h-5 w-[64px] shrink-0 items-end gap-[3px] @md:w-[87px]" aria-hidden="true">
         {BAR_ORDER.filter((k) => counts[k]).map((k) => (
           <i key={k} className="h-5 min-w-1.5 rounded-[3px]" style={{ flexGrow: counts[k], background: TONE_FILL[STATUS[k].tone] }} />
         ))}
@@ -1053,7 +1079,8 @@ function RunBars({ counts }) {
     );
   }
   return (
-    <span className="flex h-5 shrink-0 items-end gap-[3px]" aria-hidden="true">
+    // A fixed width (ten bars), so the verdicts beside it line up from row to row.
+    <span className="flex h-5 shrink-0 items-end gap-[3px] @md:w-[87px]" aria-hidden="true">
       {BAR_ORDER.flatMap((k) => Array.from({ length: counts[k] || 0 }, (_, i) => <i key={`${k}${i}`} className="h-5 w-1.5 rounded-[3px]" style={{ background: TONE_FILL[STATUS[k].tone] }} />))}
     </span>
   );

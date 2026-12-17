@@ -50,7 +50,7 @@ function View({ config }) {
   return (
     <div className="bg-surface p-1 text-fg">
       <div className="mb-3 flex items-center gap-2 text-[13px] text-muted">
-        <NinjaMark size={20} /><span>TestNinja quality report · {config.project || 'every project'} · last {days} days · live</span>
+        <NinjaMark size={20} /><span>TestNinja quality report for {config.project || 'every project'}, the last {days} days, kept up to date</span>
       </div>
       <Report data={data} />
     </div>

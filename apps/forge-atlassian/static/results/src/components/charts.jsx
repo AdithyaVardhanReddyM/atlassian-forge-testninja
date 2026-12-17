@@ -12,12 +12,17 @@ import { cn } from '@/lib/utils';
 // slot that never changes when filters change.
 export const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `var(--tn-series-${n})`);
 
+// The top of a count axis: the next round number above the largest value (10, 12, 16, 20, 24,
+// 30, 40, 50, 60, 80, 100...), even, so the half-way gridline is a whole number too.
 const niceMax = (v) => {
   if (v <= 4) return 4;
   const pow = 10 ** Math.floor(Math.log10(v));
-  const step = [1, 2, 2.5, 5, 10].find((s) => s * pow * 4 >= v) * pow;
-  return step * 4;
+  const top = [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find((m) => m * pow >= v) * pow;
+  return top % 2 ? top + 1 : top;
 };
+// Which axis labels to draw: every `every`-th one, and always the last, but not a regular one
+// so close to the last that the two would overlap.
+const showTick = (i, n, every) => i === n - 1 || (i % every === 0 && n - 1 - i >= Math.max(1, every * 0.6));
 const fmt = (n) => (n == null ? '–' : n >= 10000 ? `${(n / 1000).toFixed(1)}K` : n.toLocaleString());
 
 // The chart's own width in CSS pixels, so the SVG is drawn at 1:1 and its text stays at the
@@ -134,7 +139,7 @@ export function StackBars({ bars, series, height = 168, label, onPick, showEvery
                 className={cn('outline-none', onPick && 'cursor-pointer')} aria-label={`${b.title || b.label}: ${series.map((s) => `${b.values[s.key] || 0} ${s.label.toLowerCase()}`).join(', ')}`}
                 onMouseEnter={(e) => show(e, tipContent)} onFocus={(e) => show(e, tipContent)} onBlur={hide}
                 onClick={() => onPick?.(b)} />
-              {(i % every === 0 || i === bars.length - 1) && (
+              {showTick(i, bars.length, every) && (
                 <text x={cx} y={height - 6} textAnchor="middle" className="fill-muted text-[10px]">{b.label}</text>
               )}
             </g>
@@ -210,7 +215,7 @@ export function TrendLine({ points, height = 168, label, unit = '', color = 'var
             <text x={Math.min(x(lastIdx), width - pad.r - 2)} y={y(points[lastIdx].value) - 10} textAnchor="end" className="fill-fg text-[11px] font-semibold">{fmt(points[lastIdx].value)}{unit}</text>
           </>
         )}
-        {points.map((p, i) => ((i % every === 0 || i === points.length - 1) ? (
+        {points.map((p, i) => (showTick(i, points.length, every) ? (
           <text key={i} x={x(i)} y={height - 6} textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'} className="fill-muted text-[10px]">{p.label}</text>
         ) : null))}
       </svg>

@@ -124,6 +124,6 @@ def test_page_summary():
               "triage": None, "a11y": {"rules": [], "passes": 10, "newElements": 0}}]
     s = summarise(pages, "main")
     assert s["visual"] == {"pages": 2, "compared": 2, "changed": 1, "unexplained": 1,
-                           "unreviewed": 0,
+                           "unreviewed": 0, "accepted": 0,
                            "reviewed": 0, "rejected": 0}
     assert s["a11y"]["issues"] == 3 and s["a11y"]["new"] == 2 and s["a11y"]["score"] == 95

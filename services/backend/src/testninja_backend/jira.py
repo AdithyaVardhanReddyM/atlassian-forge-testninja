@@ -50,7 +50,8 @@ class JiraClient:
             raise HTTPException(502 if r.status_code >= 500 else r.status_code,
                                 {"error": f"Jira answered {r.status_code}",
                                  "detail": r.text[:500]})
-        return r.json()
+        # Some writes answer 201 or 204 with no body (issue links, for one).
+        return r.json() if r.content.strip() else {}
 
     async def search(self, jql: str, fields: str = "summary,status",
                      limit: int = 200) -> list[dict]:

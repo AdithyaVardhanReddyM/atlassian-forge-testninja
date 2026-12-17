@@ -527,8 +527,12 @@ def page_lines(pages: dict | None, branch: str) -> list[str]:
         if v.get("changed"):
             line = (f"👁️ **Visual changes:** {v['changed']} of {_n(v['compared'], 'page')} "
                     f"{'looks' if v['changed'] == 1 else 'look'} different from {where}")
-            if v.get("unexplained"):
+            if v.get("rejected"):
+                line += f"; {_n(v['rejected'], 'page')} rejected on the work item."
+            elif v.get("unexplained"):
                 line += f"; {_n(v['unexplained'], 'change')} the work item does not explain."
+            elif v.get("accepted") and v["accepted"] >= v["changed"]:
+                line += "; accepted as the new look on the work item."
             elif v.get("unreviewed"):
                 line += ("; look at it on the work item to accept or reject it."
                          if v["changed"] == 1 else
@@ -538,6 +542,13 @@ def page_lines(pages: dict | None, branch: str) -> list[str]:
             out += [line]
             for c in pages.get("unexplainedChanges") or []:
                 out.append(f"- `{cell(c['path'])}` ({c['screen']}): {cell(c.get('what'))}")
+            for r in pages.get("reviews") or []:
+                if r["decision"] != "rejected" and not r.get("note"):
+                    continue   # the line above already says it was accepted
+                said = f": {cell(r['note'])}" if r.get("note") else ""
+                out.append(f"- `{cell(r['path'])}` ({r['screen']}): "
+                           + ("rejected by a reviewer" if r["decision"] == "rejected"
+                              else "accepted as the new look") + said)
         else:
             out += [f"👁️ **Visual changes:** none, {_n(v['compared'], 'page')} look the same as "
                     f"{where}."]
@@ -562,8 +573,11 @@ def page_lines(pages: dict | None, branch: str) -> list[str]:
             line += f" Score {a['score']}%."
         out.append(line)
         for x in pages.get("newIssues") or []:
-            out.append(f"- {x['impact']}: {cell(x.get('help'))} on `{cell(x['path'])}` "
-                       f"({_n(x['count'], 'element')})")
+            paths = x.get("paths") or [x.get("path") or "/"]
+            where_on = " and ".join(f"`{cell(p)}`" for p in paths[:3]) + (
+                f" and {len(paths) - 3} more pages" if len(paths) > 3 else "")
+            out.append(f"- {x['impact']}: {cell(x.get('help'))} ({_n(x['count'], 'element')} "
+                       f"on {where_on})")
         out.append("")
     return out
 

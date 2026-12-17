@@ -52,7 +52,7 @@ export function Segmented({ value, onChange, options, label, size = 'md', classN
         const on = o.value === value;
         return (
           <button key={o.value} type="button" role="radio" aria-checked={on} title={o.title} onClick={() => onChange(o.value)}
-            className={cn('inline-flex items-center gap-1.5 rounded-lg border-0 font-medium transition-colors duration-150 [&_svg]:size-3.5',
+            className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border-0 font-medium transition-colors duration-150 [&_svg]:size-3.5',
               size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-[30px] px-3 text-[13px]',
               on ? 'bg-surface text-fg font-semibold shadow-[0_1px_2px_rgba(30,31,33,0.14)] dark:bg-line-strong' : 'bg-transparent text-muted hover:text-fg')}>
             {o.icon}{o.label}
@@ -75,7 +75,7 @@ export function MultiSegmented({ value, onChange, options, label, size = 'md', c
         const on = value.includes(o.value);
         return (
           <button key={o.value} type="button" aria-pressed={on} title={o.title} onClick={() => toggle(o.value)}
-            className={cn('inline-flex items-center gap-1.5 rounded-lg border-0 font-medium transition-colors duration-150 [&_svg]:size-3.5',
+            className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border-0 font-medium transition-colors duration-150 [&_svg]:size-3.5',
               size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-[30px] px-3 text-[13px]',
               on ? 'bg-surface text-fg font-semibold shadow-[0_1px_2px_rgba(30,31,33,0.14)] dark:bg-line-strong' : 'bg-transparent text-muted hover:text-fg')}>
             {o.icon}{o.label}

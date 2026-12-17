@@ -9,7 +9,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Columns2, ExternalLink, Eye, Maximize2, Monitor, Smartphone, SplitSquareHorizontal, Tablet, X, ZoomIn } from 'lucide-react';
 import { reviewPage } from '../api.js';
-import { ago, cn, openLink } from '@/lib/utils';
+import { ago, cn, openLink, plural } from '@/lib/utils';
 import { useUserNames } from '@/lib/users';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Segmented, Textarea } from '@/components/ui/controls';
@@ -38,15 +38,17 @@ const pct = (p) => (p == null ? '' : p > 0 && p < 0.1 ? '<0.1%' : `${p >= 10 ? M
 
 export default function Visual({ data, me, readOnly, onChange }) {
   const [pages, setPages] = useState(data.pages);
-  useEffect(() => setPages(data.pages), [data.pages]);
-  const s = data.summary?.visual || {};
-  const label = data.summary?.compareLabel;
+  const [summary, setSummary] = useState(data.summary);
+  useEffect(() => { setPages(data.pages); setSummary(data.summary); }, [data.pages, data.summary]);
+  const s = summary?.visual || {};
+  const label = summary?.compareLabel;
   const changed = pages.filter((p) => p.visual?.state === 'changed');
   const rest = pages.filter((p) => p.visual?.state !== 'changed' && p.visual?.state);
   if (!changed.length && !rest.length) return null;
   const review = async (pageId, decision, note) => {
     const res = await reviewPage(pageId, decision, note);
     if (res?.pages) setPages(res.pages);
+    if (res?.summary) setSummary(res.summary);
     onChange?.();
   };
   return (
@@ -56,8 +58,9 @@ export default function Visual({ data, me, readOnly, onChange }) {
         <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
           {s.compared ? (
             <>
-              <span>{s.changed ? `${s.changed} of ${s.compared} pages changed` : `${s.compared} ${s.compared === 1 ? 'page' : 'pages'}, no changes`}{label ? ` from ${label}` : ''}</span>
-              {s.unexplained > 0 && <span className="font-semibold text-danger-text">{s.unexplained} not explained</span>}
+              <span>{s.changed ? `${s.changed} of ${plural(s.compared, 'page')} changed` : `${plural(s.compared, 'page')}, no changes`}{label ? ` from ${label}` : ''}</span>
+              {s.rejected > 0 ? <span className="font-semibold text-danger-text">{s.rejected} rejected</span>
+                : s.unexplained > 0 && <span className="font-semibold text-danger-text">{s.unexplained} not explained</span>}
             </>
           ) : <span>Nothing to compare with</span>}
         </span>
@@ -71,7 +74,7 @@ export default function Visual({ data, me, readOnly, onChange }) {
             return (
               <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
                 <StatusMark tone={same ? 'success' : 'neutral'} size={16} />
-                <span className="min-w-0 flex-1 truncate"><span className="font-mono text-xs text-fg">{p.path}</span>{p.title && <span className="text-muted"> · {p.title}</span>}</span>
+                <span className="min-w-0 flex-1 truncate"><span className="font-mono text-xs text-fg">{p.path}</span>{p.title && <span className="ml-2 text-muted">{p.title}</span>}</span>
                 <span className="flex items-center gap-1.5 text-xs text-muted"><Icon className="size-3.5" aria-hidden="true" />{p.screen}</span>
                 <span className="text-xs text-muted">
                   {same ? `Same as ${p.compareLabel || label || 'before'}` : p.visual.note || (p.visual.state === 'no_compare' ? 'No address to compare with' : 'Not compared')}

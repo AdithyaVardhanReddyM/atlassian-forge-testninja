@@ -54,7 +54,7 @@ export default function Report({ data, compact = false }) {
       <div className={cn('grid gap-4', !compact && '@4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')}>
         <ChartCard title="Run history" note={`The last ${data.runHistory.length} runs, one column each`}>
           <StackBars label="Checks per run by result" series={RESULT_SERIES}
-            bars={data.runHistory.map((r, i) => ({ key: r.id, label: `#${i + 1}`, title: `${r.key || r.suite || 'Run'}${r.pr ? `, pull request #${r.pr}` : ''} · ${new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`, values: r }))}
+            bars={data.runHistory.map((r, i) => ({ key: r.id, label: `#${i + 1}`, title: `${r.key || r.suite || 'Run'}${r.pr ? `, pull request #${r.pr}` : ''}, ${new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`, values: r }))}
             onPick={(b) => { const r = data.runHistory.find((x) => x.id === b.key); if (r?.key && site) openLink(null, `${site}/browse/${r.key}`); }} />
           <Legend items={RESULT_SERIES} className="mt-2" />
         </ChartCard>
@@ -78,7 +78,7 @@ export default function Report({ data, compact = false }) {
             <ChartCard title="Screens and devices" note="Checks, and where they failed">
               <Donut label="Checks by screen" totalLabel="checks"
                 parts={[...data.screens].sort((a, b) => SCREEN_ORDER.indexOf(a.screen) - SCREEN_ORDER.indexOf(b.screen))
-                  .map((s) => ({ label: `${SCREEN_WORD[s.screen] || s.screen}${s.failed ? ` · ${s.failed} failed` : ''}`, value: s.checks, color: SERIES[SCREEN_ORDER.indexOf(s.screen) % 8] }))} />
+                  .map((s) => ({ label: `${SCREEN_WORD[s.screen] || s.screen}${s.failed ? `, ${s.failed} failed` : ''}`, value: s.checks, color: SERIES[SCREEN_ORDER.indexOf(s.screen) % 8] }))} />
             </ChartCard>
             <ChartCard title="Error types" note="From the failure analysis">
               {data.errorTypes.length ? (
@@ -259,7 +259,7 @@ function TopFailing({ items, site }) {
                   {x.key && site ? <a href={`${site}/browse/${x.key}`} onClick={(e) => openLink(e, `${site}/browse/${x.key}`)}>{x.key}</a> : (x.key || x.suite || 'Suite')}
                 </span>
                 <span className="order-3 col-span-2 min-w-0 truncate text-[13px] text-fg-2 @2xl:order-none @2xl:col-span-1" title={x.criterion}>
-                  {x.criterion}{x.screen && x.screen !== 'desktop' ? <span className="text-muted"> · {SCREEN_WORD[x.screen] || x.screen}</span> : null}
+                  {x.criterion}{x.screen && x.screen !== 'desktop' ? <span className="ml-1.5 text-muted">({SCREEN_WORD[x.screen] || x.screen})</span> : null}
                 </span>
                 <ResultStrip results={x.results} className="hidden @2xl:inline-flex" />
                 <span className="text-right text-[13px] tabular-nums"><strong className="font-semibold text-danger-text">{x.failed}</strong><span className="text-muted"> of {x.runs}</span></span>
@@ -285,7 +285,7 @@ function A11yRules({ a }) {
                 <span className="block truncate text-[13px] font-medium text-fg">
                   {r.helpUrl ? <a href={r.helpUrl} onClick={(e) => openLink(e, r.helpUrl)} className="text-fg">{r.help || r.id}</a> : (r.help || r.id)}
                 </span>
-                <span className="block text-xs text-muted">{SEVERITY[r.impact]?.label || r.impact}{r.wcag?.length ? ` · WCAG ${r.wcag.join(', ')}` : ' · Best practice'}</span>
+                <span className="block text-xs text-muted">{SEVERITY[r.impact]?.label || r.impact}{r.wcag?.length ? `, WCAG ${r.wcag.join(', ')}` : ', best practice'}</span>
               </span>
               <span className="shrink-0 text-right text-xs text-muted"><strong className="text-[13px] font-semibold tabular-nums text-fg">{r.elements}</strong> elements<br />{r.pages} {r.pages === 1 ? 'page' : 'pages'}</span>
             </li>

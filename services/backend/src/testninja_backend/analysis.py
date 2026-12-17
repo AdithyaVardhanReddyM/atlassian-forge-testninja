@@ -22,6 +22,7 @@ import json
 import logging
 import re
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -128,10 +129,15 @@ def events_for(position: int, steps: list[dict], console: list[dict], network: l
         status = r.get("status") or 0
         if status and status < 400 and not r.get("error"):
             continue
+        # The path reads at a glance; the full address goes with the answer under "Show".
+        url = r.get("url") or ""
+        parts = urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         out.append({"at": r.get("at"), "kind": "request", "index": i,
-                    "title": f"{r.get('method')} {_short(r.get('url'), 120)} "
+                    "title": f"{r.get('method')} {_short(path if parts.netloc else url, 90)} "
                              f"{'answered ' + str(status) if status else 'failed'}",
-                    "detail": _short(r.get("error") or r.get("resBody"), 600)})
+                    "detail": "\n".join(x for x in (url, _short(r.get("error") or r.get("resBody"),
+                                                                  600)) if x)})
     for c in (api or {}).get("checks") or []:
         if c.get("passed") is False:
             out.append({"at": None, "kind": "check",

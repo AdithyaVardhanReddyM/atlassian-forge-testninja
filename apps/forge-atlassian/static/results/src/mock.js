@@ -441,7 +441,7 @@ export const mockAnalysis = () => ({
   trend: { results: ['passed', 'passed', 'failed', 'passed', 'failed', 'failed'], failed: 3, runs: 6, flips: 3 },
   events: [
     { id: 'E1', at: 40.2, kind: 'action', title: 'Click Toggle Todo for "Buy milk"', role: null },
-    { id: 'E2', at: 40.9, kind: 'request', title: 'PATCH https://ninja-tasks-git-kan-9.vercel.app/api/todos/7 answered 200', role: null, detail: '{"id":7,"completed":true}' },
+    { id: 'E2', at: 40.9, kind: 'request', title: 'PATCH /api/todos/7 answered 200', role: null, detail: '{"id":7,"completed":true}' },
     { id: 'E3', at: 41.3, kind: 'console', level: 'warn', title: 'Console warning: Each child in a list should have a unique "key" prop.', role: null, detail: 'Warning: Each child in a list should have a unique "key" prop.\n\nCheck the render method of `TodoList`.' },
     { id: 'E4', at: 43.0, kind: 'action', title: 'Read the list: "Buy milk" still shown, struck through', role: 'cause' },
     { id: 'E5', at: 51.6, kind: 'action', title: 'Second attempt from a fresh page: same result', role: 'effect' },

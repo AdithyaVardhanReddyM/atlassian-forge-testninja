@@ -425,9 +425,12 @@ async def quality_in_confluence(body: QualityRequest,
 def macro_node(installation_env: str | None, project: str | None, days: int) -> dict | None:
     """The "TestNinja quality report" macro as an ADF node, so the page carries live charts."""
     app = os.environ.get("FORGE_APP_ID", "").strip().split("/")[-1]
-    if not app or not installation_env:
+    # Installations keep the environment as an ARI (ari:cloud:ecosystem::environment/<app>/<id>);
+    # the macro's key takes the id alone.
+    env = (installation_env or "").strip().split("/")[-1]
+    if not app or not env:
         return None
-    key = f"{app}/{installation_env}/static/testninja-cf-quality"
+    key = f"{app}/{env}/static/testninja-cf-quality"
     local = str(uuid.uuid4())
     return {"type": "extension", "attrs": {
         "extensionType": "com.atlassian.ecosystem", "extensionKey": key,
