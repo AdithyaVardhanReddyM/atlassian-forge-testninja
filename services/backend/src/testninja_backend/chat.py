@@ -46,8 +46,45 @@ Rules:
   "what do our tests never do on checkout"): call coverage_gaps, with screen paths when the
   person names screens. Say the figure is "up to" a share of interactions, list the gaps that
   matter most first, and link the coverage map.
+- Questions about how testing is going over time (pass rate, failures by day, "are we getting
+  better"): call quality_chart. Put the chart it returns on its own line as a Markdown image,
+  exactly as given (![...](...)), then two or three sentences with the numbers.
+- Questions about who approved what, approvals with failing checks, overrides, merges without
+  approval, or audit evidence: call approvals_log.
+- "Has this failed before?", "how did we fix this last time?": call seen_before with the work
+  item key.
+- "What's waiting for me?", "what should I review?": call my_reviews.
 - If you are asked something unrelated to testing, say what you can help with.
 """
+
+# Follow-up questions offered under an answer, by the tool the answer used (the first that
+# matches); the general ones otherwise.
+FOLLOW_UPS = {
+    "failed_work_items": ["Has this failure happened before?", "Show our pass rate as a chart",
+                          "Which work items are waiting for approval?"],
+    "waiting_for_approval": ["What's waiting for me?", "Who approved changes with failing "
+                             "checks this month?", "What failed in this sprint?"],
+    "work_item_results": ["Has this failure happened before?", "Test it again on a phone",
+                          "What do our tests never cover?"],
+    "quality_chart": ["Which checks fail most?", "What failed in this sprint?",
+                      "Who approved changes with failing checks this month?"],
+    "approvals_log": ["Which pull requests were merged without approval?",
+                      "Show our pass rate as a chart", "What's waiting for me?"],
+    "seen_before": ["What failed in this sprint?", "Show our pass rate as a chart",
+                    "What do our tests never cover?"],
+    "my_reviews": ["What failed in this sprint?", "Show our pass rate as a chart",
+                   "What do our tests never cover?"],
+    "coverage_gaps": ["What problems did the explorers find?", "Explore the app",
+                      "Show our pass rate as a chart"],
+}
+GENERAL = ["What failed in this sprint?", "Show our pass rate as a chart",
+           "What's waiting for me?"]
+
+
+def with_follow_ups(reply: str, used: list[str]) -> str:
+    asks = next((FOLLOW_UPS[t] for t in used if t in FOLLOW_UPS), GENERAL)
+    return reply.rstrip() + "\n\n**You could also ask:**\n" + "\n".join(f"- {a}" for a in asks)
+
 
 MAX_CALLS = 8
 TIMEOUT_S = 45
@@ -255,10 +292,75 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
         return res["content"][0]["text"] + (f"\n\nWatch it on the app map: {hub}/map"
                                             if hub and not res.get("isError") else "")
 
+    async def quality_chart(project_key: str = "", days: int = 14) -> str:
+        """Pass rate and checks by day as a chart picture, with the numbers. project_key:
+        optional Jira project key; days: 7, 14 or 30."""
+        from . import charts, quality
+        days = 30 if days > 14 else 14 if days > 7 else 7
+        report = await quality.report_for(installation, project_key.strip().upper() or None,
+                                          days, jira)
+        series = report.get("days") or []
+        if not report.get("hasData"):
+            return "No test runs in that period."
+        labels = [d["date"][5:].replace("-", "/") for d in series]
+        url = charts.chart_url("stack", {
+            "title": f"Checks by day, last {days} days"
+                     + (f" ({project_key.upper()})" if project_key else ""),
+            "labels": labels, "passed": [d["passed"] for d in series],
+            "failed": [d["failed"] + d["couldNotVerify"] for d in series]})
+        t = report["tiles"]
+        return json.dumps({"chartMarkdown": f"![Checks by day]({url})",
+                           "passRate": t["passRate"], "runs": t["runs"],
+                           "newFailures": t["newFailures"], "flaky": t["flaky"],
+                           "topFailing": report.get("topFailing", [])[:3]}, default=str)
+
+    async def approvals_log(project_key: str = "", days: int = 30, kind: str = "") -> str:
+        """The approvals and overrides log: approvals (and approvals with failing checks, with
+        the reason given), change requests, accepted known issues, checks done by hand, merges
+        without approval. kind: optional, one of approved, approved_anyway,
+        changes_requested, accepted, checked_by_hand, merged_without_approval."""
+        from . import audit
+        rows = await audit.entries(installation, days=max(1, min(days, 365)),
+                                   project=project_key or None, kind=kind or None)
+        if jira:
+            seen = await insights.visible(jira, [r["issueKey"] for r in rows if r["issueKey"]
+                                                 and not r["issueKey"].startswith("page:")])
+            rows = [r for r in rows if r["issueKey"] in seen]
+        hub = f"{(site or '').rstrip('/')}"
+        return json.dumps({"site": hub, "entries": [
+            {k: r[k] for k in ("at", "kindLabel", "issueKey", "who", "detail", "evidence",
+                               "pullRequest")} for r in rows[:25]],
+            "total": len(rows)}, default=str)
+
+    async def seen_before(issue_key: str) -> str:
+        """Whether the latest failures of a work item happened before on this site, and what
+        fixed them then (the pull request and the files it changed)."""
+        key = issue_key.strip().upper()
+        if jira and not await insights.visible(jira, [key]):
+            return f"{key} does not exist or you cannot see it."
+        from .analysis import seen_before_for
+        found = await seen_before_for(installation, key)
+        if not found:
+            return f"{key} has no analysed failures on its latest run."
+        return json.dumps({"site": site, "failures": found}, default=str)
+
+    async def my_reviews() -> str:
+        """What waits for the person asking: questions TestNinja asked them, checks to do by
+        hand, pull requests to review (theirs first) and their work items' results."""
+        from . import personchecks, questions
+        me = ctx.account_id
+        async with db.pool.connection() as conn:
+            asked = await questions.asked_of(conn, installation, me) if me else []
+            checks = await personchecks.waiting_for(conn, installation, me) if me else []
+        waiting = await insights.awaiting_approval(installation)
+        return json.dumps({"site": site, "questionsForYou": asked, "checksForYou": checks,
+                           "waitingForAReviewer": waiting[:10]}, default=str)
+
     agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
                             test_work_item, create_test_suite, run_test_suite, suite_results,
-                            coverage_gaps, app_problems, explore_the_app])
+                            coverage_gaps, app_problems, explore_the_app, quality_chart,
+                            approvals_log, seen_before, my_reviews])
     runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
     session = await runner.session_service.create_session(app_name="testninja-chat",
                                                           user_id="rovo")
@@ -267,14 +369,18 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
     message = (f"Jira site: {site}\n\n{history}Question: {text}" if history
                else f"Jira site: {site}\n\nQuestion: {text}")
     reply = ""
+    used: list[str] = []
     async for event in runner.run_async(
             user_id="rovo", session_id=session.id,
             new_message=types.Content(role="user", parts=[types.Part(text=message)]),
             run_config=RunConfig(max_llm_calls=MAX_CALLS)):
         for part in (event.content.parts if event.content else []):
             if part.function_call:
+                used.append(part.function_call.name)
                 log.info("chat -> %s(%s)", part.function_call.name,
                          json.dumps(dict(part.function_call.args or {}))[:200])
             elif part.text and not part.thought and event.author == "testninja_chat":
                 reply = part.text
-    return reply.strip() or "I could not find an answer to that."
+    if not reply.strip():
+        return "I could not find an answer to that."
+    return with_follow_ups(reply.strip(), used)

@@ -27,6 +27,8 @@ export function verdictOf(run) {
   if (run.state === 'cancelled') return { label: 'Stopped', tone: 'neutral' };
   const c = run.counts || {};
   if (c.failed) return { label: 'Needs work', tone: 'danger' };
+  const byHand = (run.results || []).filter((r) => r.byPerson && r.status === 'could_not_verify').length;
+  if (c.could_not_verify && byHand === c.could_not_verify) return { label: 'Waiting for a person', tone: 'warning' };
   if (c.could_not_verify) return { label: 'Blocked', tone: 'warning' };
   const ok = (c.passed || 0) + (c.overridden || 0);
   const total = Object.values(c).reduce((a, b) => a + b, 0);

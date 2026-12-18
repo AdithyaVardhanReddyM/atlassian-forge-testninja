@@ -2,7 +2,7 @@
 // outside Jira, add them to a Confluence page, copy them as Markdown (for Slack, a pull request
 // or a document), download them as a PDF or a spreadsheet (CSV).
 import React, { useEffect, useState } from 'react';
-import { BookOpen, ClipboardCopy, Download, FileSpreadsheet, Link2, MoreHorizontal, Palette, Search, X } from 'lucide-react';
+import { BookOpen, ClipboardCopy, Download, FileSpreadsheet, Link2, MoreHorizontal, Palette, Search, X, BookOpenCheck } from 'lucide-react';
 import { addToPage, createShare, exportRun, findPages, listShares, revokeShare } from '../api.js';
 import { ago, cn, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -31,7 +31,7 @@ export function resultsMarkdown(run, site) {
   return lines.join('\n');
 }
 
-export function RunMenu({ run, presets = [], busy, onRun, onShare, onAddToPage, site }) {
+export function RunMenu({ run, presets = [], busy, onRun, onShare, onAddToPage, site, onCheckSpec }) {
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const copyMarkdown = async () => {
@@ -62,6 +62,7 @@ export function RunMenu({ run, presets = [], busy, onRun, onShare, onAddToPage, 
           )}
           <MenuItem icon={<Link2 />} onSelect={onShare}>Share with a link</MenuItem>
           {onAddToPage && run.state === 'finished' && <MenuItem icon={<BookOpen />} onSelect={onAddToPage}>Add to a Confluence page</MenuItem>}
+          {onCheckSpec && run.state === 'finished' && <MenuItem icon={<BookOpenCheck />} onSelect={onCheckSpec}>Check linked spec pages</MenuItem>}
           <MenuItem icon={<ClipboardCopy />} onSelect={copyMarkdown}>Copy as Markdown</MenuItem>
           <MenuItem icon={<Download />} onSelect={() => download('pdf')}>Download PDF report</MenuItem>
           <MenuItem icon={<FileSpreadsheet />} onSelect={() => download('csv')}>Download as CSV</MenuItem>

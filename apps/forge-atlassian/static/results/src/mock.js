@@ -709,3 +709,30 @@ export const mockChatHooks = (save, deleteId) => {
   }
   return { hooks: chatHooks, events: ['failed', 'awaiting', 'approved', 'changes'] };
 };
+
+// ---------------------------------------------------------------- the winners round
+const hoursAgo = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+export function mockForYou() {
+  return {
+    me: 'u1', today: new Date().toISOString(), site: 'https://example.atlassian.net',
+    questions: [{ id: 'q1', kind: 'criteria', issueKey: 'KAN-9', summary: 'Show how many tasks are still open', createdAt: hoursAgo(2), draft: { criteria: ['a', 'b'] } }],
+    checks: [{ issueKey: 'KAN-10', runId: 'r1', position: 3, criterion: 'The plan change confirmation email arrives within a minute.', since: hoursAgo(1) }],
+    reviews: [
+      { key: 'KAN-6', pullRequest: 3, summary: 'Clear the search with one click', yours: true, waitingSince: hoursAgo(17) },
+      { key: 'KAN-3', pullRequest: 2, summary: 'Search tasks by title', yours: false, waitingSince: hoursAgo(41) },
+    ],
+    workItems: [{ key: 'KAN-2', summary: 'Add tasks with a priority', status: 'Failed', approval: 'Awaiting approval' }],
+    replies: [{ requestKey: 'CLSD-10', bug: 'DESIGN-14', since: hoursAgo(3) }],
+  };
+}
+export function mockAudit() {
+  return {
+    site: 'https://example.atlassian.net',
+    kinds: { approved: 'Approved', approved_anyway: 'Approved with problems', changes_requested: 'Changes requested', accepted: 'Accepted as known issue', checked_by_hand: 'Checked by hand', disputed: 'Result disputed', merged_without_approval: 'Merged without approval', criteria_confirmed: 'Criteria confirmed', share_viewed: 'Share link opened' },
+    counts: { approved: 4, approved_anyway: 1, merged_without_approval: 0, checked_by_hand: 1 },
+    entries: [
+      { at: hoursAgo(1), kind: 'checked_by_hand', kindLabel: 'Checked by hand', issueKey: 'KAN-10', who: 'u1', detail: 'Checked by hand: it works.', evidence: 'Criterion 3: The confirmation email arrives.', pullRequest: null, prUrl: null, commit: '' },
+      { at: hoursAgo(5), kind: 'approved_anyway', kindLabel: 'Approved with problems', issueKey: 'KAN-2', who: 'u2', detail: 'The open count is fixed in KAN-11, shipping together.', evidence: '4 of 6 passed, 2 failed', pullRequest: '#2', prUrl: '#', commit: '8160222' },
+    ],
+  };
+}

@@ -9,12 +9,13 @@
 // Forms open in place under the card (no modals: Jira's tall iframe can put them out of view).
 import React, { useState } from 'react';
 import {
-  Bot, Bug, Check, ClipboardCopy, Flag, Link2, MessageSquare, MoreHorizontal, Pin, ShieldCheck, X,
+  Bot, Bug, Check, ClipboardCopy, Flag, Hand, Link2, MessageSquare, MonitorPlay, MoreHorizontal, Pin, ShieldCheck, X,
   ChevronRight,
 } from 'lucide-react';
 import {
-  acceptKnownIssue, addCriterionNote, addStandingCheck, bugDraft, createBug, fixPrompt, handOff,
+  acceptKnownIssue, addCriterionNote, addStandingCheck, bugDraft, createBug, fixPrompt, handOff, releasePersonCheck,
 } from '../api.js';
+import { HandForm } from './PersonCheck.jsx';
 import RichText from '../RichText.jsx';
 import { ago, cn, openLink } from '@/lib/utils';
 import { useUserNames } from '@/lib/users';
@@ -24,10 +25,11 @@ import { Select } from '@/components/ui/select';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/overlays';
 import { copyText, Message } from '@/components/kit';
 
-const NOTE_LABEL = { comment: 'Comment', wrong: 'Says the result is wrong', known_issue: 'Accepted as a known issue' };
+const NOTE_LABEL = { comment: 'Comment', wrong: 'Says the result is wrong', known_issue: 'Accepted as a known issue', checked: 'Checked by hand' };
 
 export function CriterionNotes({ r, me }) {
-  const notes = r.notes || [];
+  // A check by hand shows its own answer (PersonCheck), so its note is not repeated here.
+  const notes = (r.notes || []).filter((n) => !(n.kind === 'checked' && r.checkedBy));
   const names = useUserNames(notes.map((n) => n.accountId));
   if (!notes.length) return null;
   return (
@@ -36,6 +38,7 @@ export function CriterionNotes({ r, me }) {
         <li key={i} className="flex gap-2.5 rounded-[10px] border border-line px-3.5 py-2.5 text-[13px] leading-5">
           {n.kind === 'wrong' ? <Flag className="mt-0.5 size-3.5 shrink-0 text-warning-text" aria-hidden="true" />
             : n.kind === 'known_issue' ? <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-discovery-text" aria-hidden="true" />
+              : n.kind === 'checked' ? <Hand className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
               : <MessageSquare className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />}
           <span className="min-w-0 flex-1">
             <span className="block text-xs text-muted">
@@ -95,7 +98,7 @@ export default function CriterionActions({ r, run, isLatest, codingAgent, site, 
           <Button size="sm" onClick={() => { setMode(mode === 'bug' ? null : 'bug'); setDone(null); }}
             aria-expanded={mode === 'bug'}><Bug aria-hidden="true" />Create bug</Button>
         )}
-        {problem && <Button size="sm" loading={busy && !mode} onClick={copyPrompt}><ClipboardCopy aria-hidden="true" />Copy fix prompt</Button>}
+        {problem && !r.byPerson && <Button size="sm" loading={busy && !mode} onClick={copyPrompt}><ClipboardCopy aria-hidden="true" />Copy fix prompt</Button>}
         {(r.bugs || []).map((key) => (
           <a key={key} href={`${site}/browse/${key}`} onClick={(e) => openLink(e, `${site}/browse/${key}`)}
             className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line px-2.5 text-[13px] text-fg hover:bg-muted-bg hover:no-underline">
@@ -112,7 +115,14 @@ export default function CriterionActions({ r, run, isLatest, codingAgent, site, 
                 Ask {codingAgent} to fix it
               </MenuItem>
             )}
-            {problem && isLatest && <MenuItem icon={<ShieldCheck />} onSelect={() => setMode('accept')}>Accept as a known issue</MenuItem>}
+            {problem && isLatest && !r.byPerson && <MenuItem icon={<ShieldCheck />} onSelect={() => setMode('accept')}>Accept as a known issue</MenuItem>}
+            {(problem || r.status === 'not_tested') && isLatest && !r.byPerson && (
+              <MenuItem icon={<Hand />} onSelect={() => { setMode('hand'); setDone(null); }}>Hand to a person to check</MenuItem>
+            )}
+            {r.byPerson && (
+              <MenuItem icon={<MonitorPlay />} onSelect={() => act(() => releasePersonCheck(run.issueKey, r.criterion),
+                'From the next run on, the browser checks this again.')}>Give back to the browser</MenuItem>
+            )}
             {passed && !r.standing && (
               <MenuItem icon={<Pin />} onSelect={() => act(async () => {
                 const res = await addStandingCheck(run.id, r.position);
@@ -145,6 +155,10 @@ export default function CriterionActions({ r, run, isLatest, codingAgent, site, 
             ? act(() => acceptKnownIssue(run.id, r.position, text), 'Accepted. It no longer blocks approval or Done.')
             : act(() => addCriterionNote(run.id, r.position, mode, text),
               mode === 'wrong' ? 'Thanks. Marked as a wrong result, so the tester’s accuracy can be checked.' : 'Comment added.'))} />
+      )}
+      {mode === 'hand' && (
+        <HandForm issueKey={run.issueKey} runId={run.id} position={r.position} onCancel={() => setMode(null)}
+          onDone={(name) => { setMode(null); setDone(name ? `Handed to ${name}. TestNinja mentioned them on the work item.` : 'Waiting for anyone on the team to check it by hand.'); onChanged?.(); }} />
       )}
       {mode === 'bug' && (
         <BugForm run={run} r={r} site={site} onCancel={() => setMode(null)}

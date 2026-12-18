@@ -37,6 +37,16 @@ def plain(text: str | None, limit: int = 400) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def label(r: dict) -> str:
+    """The result's word; a check waiting for a person (personchecks.py) says so."""
+    if r.get("status") == "could_not_verify" and (r.get("byPerson") or str(
+            r.get("blocker") or "").startswith("Waiting for a person")):
+        return "Waiting for a person"
+    if r.get("checkedBy") and r.get("status") in ("passed", "failed"):
+        return "Passed, checked by hand" if r["status"] == "passed" else "Failed, checked by hand"
+    return LABEL.get(r["status"], r["status"])
+
+
 def several_screens(run: dict) -> bool:
     return len(run.get("screens") or []) > 1
 
@@ -86,11 +96,12 @@ def markdown(run: dict, *, watch: str | None = None, panel: str | None = None,
     if state == "error" and run.get("error"):
         out.append(plain(run["error"]))
     rows = [f"- {ICON.get(r['status'], '')} {r['position']}. {check_name(r, run)}: "
-            f"{LABEL.get(r['status'], r['status'])}" for r in run.get("results") or []]
+            f"{label(r)}" for r in run.get("results") or []]
     if rows:
         out.append("\n".join(rows))
     problems = [r for r in run.get("results") or []
-                if r["status"] in ("failed", "could_not_verify")]
+                if r["status"] in ("failed", "could_not_verify")
+                and not (r.get("byPerson") and r["status"] == "could_not_verify")]
     for r in problems[:max_failures]:
         lines = [f"**{r['position']}. {check_name(r, run)}**"]
         if r["status"] == "could_not_verify":
@@ -151,10 +162,11 @@ def adf(run: dict, *, watch: str | None = None, asked_by: str | None = None,
             {"type": "listItem", "content": [_para(
                 _text(f"{ICON.get(r['status'], '')} "),
                 _text(f"{r['position']}. {check_name(r, run)}: "),
-                _text(LABEL.get(r["status"], r["status"]),
+                _text(label(r),
                       *(("strong",) if r["status"] in ("failed", "could_not_verify") else ())),
             )]} for r in results]})
-    problems = [r for r in results if r["status"] in ("failed", "could_not_verify")]
+    problems = [r for r in results if r["status"] in ("failed", "could_not_verify")
+                and not (r.get("byPerson") and r["status"] == "could_not_verify")]
     for r in problems[:max_failures]:
         content.append({"type": "heading", "attrs": {"level": 4}, "content": [
             _text(f"{ICON[r['status']]} {r['position']}. {plain(check_name(r, run), 200)}")]})

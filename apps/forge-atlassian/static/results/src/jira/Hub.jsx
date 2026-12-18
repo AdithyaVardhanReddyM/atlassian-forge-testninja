@@ -1,4 +1,6 @@
 // The TestNinja page in Jira (jira:globalPage, also opened from the command palette).
+//   For you      what waits for the person looking: questions TestNinja asked them, checks to
+//                do by hand, pull requests to review, their work items (ForYou.jsx)
 //   Overview     what needs a reviewer, what is failing in the open sprint, what was merged
 //                without a run or approval, and the latest runs
 //   Report       the quality report: every run of a period in charts (Report.jsx), which can be
@@ -6,29 +8,36 @@
 //   App map      every screen of the app with its picture and the moves between screens, what
 //                the tests cover, what explorer agents found, designs and platforms (AppMap.jsx)
 //   Test suites  lasting tests proposed from documents and the app
+//   Approvals    who let which change through, on what evidence; CSV for audits (Audit.jsx)
+// On a new site a welcome card offers the ways in (Welcome.jsx).
 // One project or all; on a project's own TestNinja tab, that project. The view is in the address (…/map, or …/coverage from older links), so a
 // link can open it.
 import React, { useEffect, useRef, useState } from 'react';
 import { view } from '@forge/bridge';
 import { BookOpen, ExternalLink, FolderKanban, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
-import { getDashboard, getQuality, publishQuality } from '../api.js';
+import { getDashboard, getQuality, getWelcome, publishQuality } from '../api.js';
 import { ago, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input, Segmented } from '@/components/ui/controls';
 import Suites from '../suites/Suites.jsx';
 import AppMap from './AppMap.jsx';
 import Report from './Report.jsx';
+import ForYou from './ForYou.jsx';
+import Audit from './Audit.jsx';
+import Welcome from './Welcome.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
 
-const TABS = ['overview', 'report', 'map', 'suites'];
+const TABS = ['foryou', 'overview', 'report', 'map', 'suites', 'approvals'];
 // Older links (pull request comments, Confluence pages) open the map as /coverage.
 const ALIAS = { coverage: 'map' };
 const viewOf = (path) => { const first = (path || '').split('/').filter(Boolean)[0]; return ALIAS[first] || first; };
 
 export default function Hub({ fixedProject = null }) {
-  const [tab, setTabState] = useState('overview');
+  const [tab, setTabState] = useState('foryou');
+  const [welcome, setWelcome] = useState(null);
+  useEffect(() => { getWelcome().then(setWelcome).catch(() => setWelcome(null)); }, []);
   const [suiteOpen, setSuiteOpen] = useState(null);
   const history = useRef(null);
   useEffect(() => {
@@ -86,6 +95,8 @@ export default function Hub({ fixedProject = null }) {
     </form>
   );
   const SUBTITLE = {
+    foryou: 'What waits for you, and your work in progress',
+    approvals: 'Who let which change through, on what evidence',
     overview: 'What needs a reviewer, what is failing, and what slipped through',
     report: 'Every run rolled up: pass rate, why checks fail, accessibility and visual changes',
     suites: 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app',
@@ -105,9 +116,12 @@ export default function Hub({ fixedProject = null }) {
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">{fixedProject ? `TestNinja in ${fixedProject}` : 'TestNinja'}</h1>
               <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }]} />
+            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'foryou', label: 'For you' }, { value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }, { value: 'approvals', label: 'Approvals' }]} />
           </header>
-          {tab !== 'suites' && tab !== 'map' && (
+          {welcome?.show && <Welcome state={welcome} onClose={() => setWelcome({ ...welcome, show: false })} />}
+          {tab === 'foryou' && <ForYou project={applied || null} site={site} />}
+          {tab === 'approvals' && <Audit project={applied || null} filter={projectFilter} />}
+          {tab !== 'suites' && tab !== 'map' && tab !== 'foryou' && tab !== 'approvals' && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 {projectFilter}

@@ -10,9 +10,10 @@
 // The analysis arrives a few seconds after the run ends (analysis.py); until then a quiet
 // placeholder shows.
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Code2, Eye, FileCode2, Globe, MousePointerClick, RotateCw, Search, Terminal, ThumbsDown, ThumbsUp, Wrench } from 'lucide-react';
+import { view } from '@forge/bridge';
+import { ChevronDown, ChevronRight, Code2, Eye, FileCode2, GitMerge, Globe, History, MousePointerClick, RotateCw, Search, Terminal, ThumbsDown, ThumbsUp, Wrench } from 'lucide-react';
 import { analysisFeedback, getAnalysis, refreshAnalysis } from '../api.js';
-import { clock, cn } from '@/lib/utils';
+import { clock, cn, openLink } from '@/lib/utils';
 import RichText from '../RichText.jsx';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/controls';
@@ -109,11 +110,52 @@ export default function Analysis({ r, runId, pending, canAct, onSeek }) {
         )}
       </div>
 
+      {a.seenBefore && <SeenBefore seen={a.seenBefore} />}
       {a.events?.length > 0 && <Timeline events={a.events} onSeek={onSeek} screen={r.screen} />}
       {a.code?.lines?.length > 0 && <CodeCut code={a.code} />}
 
       {canAct && <Helpful runId={runId} position={r.position} initial={a.helpful} />}
     </section>
+  );
+}
+
+// The same failure earlier on this site, and what fixed it then (analysis.seen_before): the pull
+// request whose run first passed the check afterwards, with the files it changed.
+function SeenBefore({ seen }) {
+  const [site, setSite] = useState('');
+  React.useEffect(() => {
+    view.getContext().then((c) => setSite((c?.siteUrl || '').replace(/\/$/, ''))).catch(() => {});
+  }, []);
+  const fix = seen.fixedBy;
+  const when = new Date(seen.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const item = seen.sameItem ? 'on this work item' : 'on';
+  return (
+    <div className="flex flex-col gap-2 rounded-[10px] border border-line px-3.5 py-3">
+      <span className="flex items-center gap-1.5 text-xs font-bold leading-4 text-fg-2"><History className="size-3.5" aria-hidden="true" />Seen before</span>
+      <p className="m-0 text-[13px] leading-5 text-fg-2">
+        The same failure happened {item}{' '}
+        {!seen.sameItem && (
+          <a href={site ? `${site}/browse/${seen.issueKey}` : '#'} onClick={(e) => openLink(e, site ? `${site}/browse/${seen.issueKey}` : null)} className="font-semibold">{seen.issueKey}</a>
+        )}
+        {' '}on {when}{seen.times > 1 ? `, ${seen.times} times` : ''}{seen.criterion && !seen.sameItem ? `: “${seen.criterion}”` : '.'}
+      </p>
+      {fix ? (
+        <div className="flex flex-col gap-1.5 text-[13px] leading-5">
+          <span className="flex flex-wrap items-center gap-1.5 text-fg">
+            <GitMerge className="size-3.5 text-success-text" aria-hidden="true" />
+            Fixed {fix.number ? (
+              <>by <a href={fix.url || '#'} onClick={(e) => openLink(e, fix.url)} className="font-semibold">pull request #{fix.number}</a>{fix.title ? `, “${fix.title}”` : ''}</>
+            ) : <>in commit <code className="font-mono text-xs">{fix.commit}</code></>}
+          </span>
+          {fix.files?.length > 0 && (
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted">It changed</span>
+              {fix.files.map((f) => <Badge key={f} tone="outline" size="sm" className="font-mono font-normal">{f.split('/').slice(-2).join('/')}</Badge>)}
+            </span>
+          )}
+        </div>
+      ) : <span className="text-[13px] text-muted">It was not fixed then either.</span>}
+    </div>
   );
 }
 

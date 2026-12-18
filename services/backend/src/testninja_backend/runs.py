@@ -54,9 +54,19 @@ async def read_ticket_with(cloud_id: str, token: str, issue_key: str) -> dict:
     issue = await JiraClient(cloud_id, token).issue(issue_key)
     fields = issue.get("fields") or {}
     parsed = parse_description(fields.get("description"))
+    project = fields.get("project") or {}
+
+    def person(p):
+        return {"accountId": p.get("accountId"), "name": p.get("displayName")} \
+            if isinstance(p, dict) and p.get("accountId") else None
+
     return {"id": issue.get("id"), "key": issue.get("key", issue_key),
             "summary": fields.get("summary"),
             "type": (fields.get("issuetype") or {}).get("name"),
+            "projectType": project.get("projectTypeKey"),
+            "status": (fields.get("status") or {}).get("name"),
+            "reporter": person(fields.get("reporter")),
+            "assignee": person(fields.get("assignee")),
             **parsed.to_dict()}
 
 
@@ -120,7 +130,8 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
             if r["position"] in found:
                 r["analysis"] = found[r["position"]]
         # Analysis arrives a few seconds after the run ends: the panel looks again meanwhile.
-        problems = [r for r in out["results"] if r["status"] in ("failed", "could_not_verify")]
+        problems = [r for r in out["results"] if r["status"] in ("failed", "could_not_verify")
+                    and not r.get("byPerson")]
         finished = run.get("finished_at")
         out["analysisPending"] = bool(
             problems and run["purpose"] == "test" and finished
@@ -169,6 +180,10 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
             "api": r.get("api") or None,
             "testId": str(r["test_id"]) if r.get("test_id") else None,
             "place": r.get("place"),
+            "byPerson": bool(r.get("by_person")),
+            "checkedBy": r.get("checked_by"),
+            "checkedAt": r["checked_at"].isoformat() if r.get("checked_at") else None,
+            "checkNote": r.get("check_note"),
         })
     state = run["state"]
     out = {
@@ -293,9 +308,20 @@ async def issue_state(body: IssueRequest,
     accounts = [{"id": a["id"], "label": a["label"], "username": a["username"],
                  "isDefault": a["isDefault"], "lastLoginOkAt": a["lastLoginOkAt"]}
                 for a in await list_accounts(ctx.installation_id)]
+    from . import customers, personchecks, questions, specdrift
+    async with db.pool.connection() as conn:
+        question = await questions.for_issue(conn, ctx.installation_id, body.issueKey)
+        person = await personchecks.for_issue(conn, ctx.installation_id, body.issueKey)
+        spec = await specdrift.for_issue(conn, ctx.installation_id, body.issueKey)
+        customer = await customers.for_issue(conn, ctx.installation_id, body.issueKey,
+                                             ticket) if ticket.get("projectType") \
+            == "service_desk" else None
+        bug_of = await customers.request_for_bug(conn, ctx.installation_id, body.issueKey)
     return {"ticket": ticket, "latestRun": latest, "history": history, "accounts": accounts,
             "pullRequests": pull_requests, "presets": presets, "codingAgent": agent,
-            "standingChecks": standing, "places": places,
+            "standingChecks": standing, "places": places, "question": question,
+            "personChecks": person, "specFindings": spec, "customerReport": customer,
+            "customerRequest": bug_of,
             "site": ctx.site_url, "accountId": ctx.account_id}
 
 
@@ -327,6 +353,10 @@ class StartRunRequest(BaseModel):
 
 class CannotStart(Exception):
     """A run could not start; the message says why, in words for the person who asked."""
+
+
+class NoCriteria(CannotStart):
+    """The work item has no acceptance criteria (questions.py asks for them)."""
 
 
 @router.post("/forge/jira/runs")
@@ -408,9 +438,9 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
         if not criteria:
             raise CannotStart("Nothing failed in the last run.")
     if not criteria:
-        raise CannotStart("No acceptance criteria found on this work item. Add an "
-                          "\"Acceptance criteria\" heading with a list under it, or type the "
-                          "criteria in the panel.")
+        raise NoCriteria("No acceptance criteria found on this work item. Add an "
+                         "\"Acceptance criteria\" heading with a list under it, or type the "
+                         "criteria in the panel.")
     criteria = criteria[:MAX_CRITERIA]
     preset = None
     if body.presetId:
@@ -586,6 +616,14 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
     from .places import plan as place_plan
     rows = place_plan(checks, places, screen_sizes.PLACED)
     used = [p for p in dict.fromkeys(r[2] for r in rows) if p]
+    # Checks a person does (personchecks.py): kept out of the browser, waiting for them.
+    manual: set[str] = set()
+    if purpose == "test":
+        from .personchecks import manual_criteria
+        manual = await manual_criteria(conn, installation_id, issue_key,
+                                       ticket.get("byHand") or [])
+    from .criteria import norm_criterion
+    by_person = [norm_criterion(r[0]) in manual for r in rows]
     async with conn.transaction():
         run_id = (await (await conn.execute(
             """insert into runs (installation_id, issue_key, issue_id, preview_url, trigger,
@@ -612,15 +650,32 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
              json.dumps(devices) if devices else None, suite_id, impact_id, exploration_id,
              explorer, app, used or None))).fetchone())[0]
         for i, (c, screen, place) in enumerate(rows, 1):
+            hand = by_person[i - 1]
             await conn.execute(
                 """insert into criterion_results (run_id, position, criterion, screen,
-                                                  standing_check_id, place)
-                   values (%s, %s, %s, %s, %s, %s)""",
-                (run_id, i, c, screen, (standing or {}).get(c), place))
+                                                  standing_check_id, place, by_person, status,
+                                                  blocker)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (run_id, i, c, screen, (standing or {}).get(c), place, hand,
+                 "could_not_verify" if hand else "pending",
+                 WAITING_FOR_PERSON if hand else None))
         await conn.execute(
             "insert into run_evidence (run_id, not_tested) values (%s, %s)",
             (run_id, json.dumps([{"what": o, "why": "Listed as out of scope on the work item"}
                                  for o in ticket.get("outOfScope", [])])))
+    if rows and all(by_person):
+        # Nothing for the browser: every check is a person's. The run is done until they are.
+        from .summary import summary_sentence
+        await conn.execute(
+            """update runs set state = 'finished', started_at = now(), finished_at = now(),
+                      summary = %s where id = %s""",
+            (summary_sentence([{"status": "could_not_verify", "blocker": WAITING_FOR_PERSON,
+                                "observed": None, "screen": r[1]} for r in rows], "finished"),
+             run_id))
+        if purpose == "test":
+            from . import workitems
+            workitems.later(installation_id, issue_key)
+        return str(run_id)
     try:
         execution = await launcher.launch(str(run_id))
         await conn.execute("update runs set job_execution = %s where id = %s",
@@ -635,6 +690,9 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
         workitems.later(installation_id, issue_key)
         devpanel.later(str(run_id))
     return str(run_id)
+
+
+WAITING_FOR_PERSON = "Waiting for a person to check this by hand"
 
 
 class RunRef(BaseModel):
@@ -705,7 +763,7 @@ async def runner_inputs(run_id: Annotated[str, Depends(runner_auth)]) -> dict:
             raise HTTPException(404, {"error": "run not found"})
         crit = await (await conn.execute(
             "select position, criterion, screen, place, after_position from criterion_results "
-            "where run_id = %s order by position", (run_id,))).fetchall()
+            "where run_id = %s and not by_person order by position", (run_id,))).fetchall()
         from .places import runner_places
         places = await runner_places(conn, row[5], row[19])
         ev = await (await conn.execute(
@@ -1007,6 +1065,9 @@ async def runner_event(event: RunnerEvent,
         in_background(suites.on_run_finished(run_id))
         from . import aichecks
         in_background(aichecks.after_test_run(run_id))
+        from . import customers, questions
+        in_background(questions.after_run(run_id))
+        in_background(customers.after_run(run_id))
         from . import appmap, coverage
         in_background(coverage.on_run_finished(run_id))
         in_background(appmap.on_run_finished(run_id))

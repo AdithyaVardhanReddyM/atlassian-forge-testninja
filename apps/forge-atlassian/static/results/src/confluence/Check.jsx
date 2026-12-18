@@ -4,8 +4,8 @@
 // with its screenshot and recording. No work item is needed.
 import React, { useEffect, useState } from 'react';
 import { view } from '@forge/bridge';
-import { Monitor, Play, Smartphone, Tablet } from 'lucide-react';
-import { checkOptions, getCheck, startCheck } from '../api.js';
+import { MessageSquarePlus, Monitor, Play, Smartphone, Tablet } from 'lucide-react';
+import { checkOptions, commentOnSentence, getCheck, startCheck } from '../api.js';
 import RichText from '../RichText.jsx';
 import { clock, openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,16 @@ export default function Check({ context }) {
   const [run, setRun] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // A failed check: leave an inline comment on the sentence it came from (backend specdrift.py).
+  const [commenting, setCommenting] = useState(false);
+  const [commented, setCommented] = useState(false);
+  const comment = async () => {
+    setCommenting(true);
+    try {
+      await commentOnSentence(String(ext.content?.id || ''), (ext.selectedText || '').trim(), run.id);
+      setCommented(true); setError(null);
+    } catch (e) { setError(e.message); } finally { setCommenting(false); }
+  };
 
   useEffect(() => {
     checkOptions().then((o) => { setOpts(o); setAddress(o.default || o.recent[0] || ''); }).catch((e) => setError(e.message));
@@ -102,6 +112,11 @@ export default function Check({ context }) {
               {result?.screenshotUrl && <img src={result.screenshotUrl} alt="The app when the check was judged" className="h-[120px] w-[192px] rounded-[10px] border border-line object-cover object-top" />}
               {run.evidence?.recordingUrl && (
                 <Button size="sm" onClick={(e) => openLink(e, run.evidence.recordingUrl)}><Play className="fill-current" aria-hidden="true" />Recording{result?.startedAt != null ? ` from ${clock(result.startedAt)}` : ''}</Button>
+              )}
+              {result?.status === 'failed' && (ext.selectedText || '').trim() && (
+                commented ? <span className="text-[13px] text-success-text">Commented on the sentence. It shows on the page.</span> : (
+                  <Button size="sm" loading={commenting} onClick={comment}>{!commenting && <MessageSquarePlus aria-hidden="true" />}Comment on this sentence</Button>
+                )
               )}
             </div>
           )}

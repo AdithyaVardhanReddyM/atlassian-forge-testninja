@@ -123,9 +123,17 @@ class LoadSample(BaseModel):
 @router.post("/forge/settings/sample/load")
 async def load_sample(body: LoadSample, ctx: Annotated[ForgeContext, Depends(forge_context)],
                       tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
-    require_settings(ctx)
+    # From settings, or from the TestNinja page's first-open welcome (foryou.py) while the site
+    # has never run a test.
+    require_settings(ctx, also=("testninja-page", "testninja-project"))
     from .runs import upsert_installation
     await upsert_installation(ctx)
+    if ctx.module_key and not ctx.module_key.endswith("testninja-settings"):
+        from .foryou import welcome_state
+        async with db.pool.connection() as conn:
+            if (await welcome_state(conn, ctx.installation_id))["hasRuns"]:
+                raise HTTPException(403, {"error": "Load the sample project from TestNinja "
+                                                   "settings, under Sample."})
     jira = JiraClient(ctx.cloud_id, tokens.system or tokens.user)
 
     # 1. The demo app's test account (once per site).

@@ -13,12 +13,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { view } from '@forge/bridge';
 import {
   ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
-  Bot, Footprints, Globe, History as HistoryIcon, Layers, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw,
+  Bot, Footprints, Globe, Hand, History as HistoryIcon, Layers, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw, Sparkles, UserRoundCheck,
   MonitorSmartphone, Smartphone, Square, SlidersHorizontal, Tablet, Target, User, Users,
 } from 'lucide-react';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo, SafariLogo } from '@/components/brands';
 import { Flag, PlacePicker, PlaceTag, placeIn, slotOf, splitSlot } from '@/components/places';
-import { cancelRun, getIssueState, getRun, githubSignIn, listBuilds, reviewPullRequest, startRun } from './api.js';
+import { askForCriteria, cancelRun, checkSpecPages, draftCriteria, getIssueState, getRun, githubSignIn, listBuilds, reviewPullRequest, startRun } from './api.js';
+import Question from './panel/Question.jsx';
+import CustomerReport from './panel/CustomerReport.jsx';
+import SpecDrift from './panel/SpecDrift.jsx';
+import { PersonCheck } from './panel/PersonCheck.jsx';
 import {
   AndroidGlyph, AppleGlyph, BuildPicker, DevicePlayer, DeviceSelect, PLATFORMS, ResultsMatrix, buildName, deviceName, isPhone, onDevice,
 } from './mobile/parts.jsx';
@@ -196,6 +200,21 @@ export default function App() {
     );
   }
 
+  const site = (data.site || '').replace(/\/$/, '');
+  // A Jira Service Management request: the customer report loop instead of acceptance criteria.
+  if (data.customerReport) {
+    return (
+      <Shell>
+        {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+        <CustomerReport data={data.customerReport} ticket={data.ticket} issueKey={issueKey} site={site} me={data.accountId}
+          onChanged={() => load(issueKey)}
+          renderRun={(run) => (
+            <Run key={run.id} run={run} runNumber={1} runCount={1} ticket={data.ticket} accounts={[]} isLatest busy={false}
+              onRun={() => {}} onCancel={() => cancelRun(run.id).then(() => load(issueKey))} site={site} me={data.accountId} readOnly />
+          )} />
+      </Shell>
+    );
+  }
   const shown = pinned || latest;
   const runs = [...(latest ? [latest] : []), ...(data.history || [])];
   const pullRequests = (data.pullRequests || []).map((pr) => (
@@ -212,12 +231,19 @@ export default function App() {
           <Button variant="subtle" size="sm" onClick={() => setPinned(null)}>Back to latest</Button>
         </div>
       )}
+      {data.question && <Question key={data.question.id} question={data.question} me={data.accountId} onDone={() => load(issueKey)} />}
+      {data.customerRequest && (
+        <Message tone="information" title={`Reported by a customer in ${data.customerRequest.requestKey}`}>
+          When this bug’s pull request is tested, approved and merged, TestNinja notes it on the request and drafts the reply to the customer.
+        </Message>
+      )}
       {shown
         ? <Run key={shown.id} run={shown} runNumber={runs.length - runs.findIndex((r) => r.id === shown.id)} runCount={runs.length}
             ticket={data.ticket} accounts={data.accounts || []} places={data.places || []} isLatest={!pinned} busy={busy} onRun={start} onCancel={cancel} pullRequests={pullRequests}
-            presets={data.presets || []} codingAgent={data.codingAgent} site={(data.site || '').replace(/\/$/, '')} me={data.accountId}
+            presets={data.presets || []} codingAgent={data.codingAgent} site={site} me={data.accountId}
+            personChecks={data.personChecks || []} specFindings={data.specFindings || []}
             prOpen={(data.pullRequests || []).some((pr) => pr.state === 'open')} onChanged={() => load(issueKey)} />
-        : <>{pullRequests}<Ready ticket={data.ticket} accounts={data.accounts || []} places={data.places || []} busy={busy} onRun={start} /></>}
+        : <>{pullRequests}{!data.question && <Ready ticket={data.ticket} accounts={data.accounts || []} places={data.places || []} busy={busy} onRun={start} onAsked={() => load(issueKey)} />}</>}
       {issueKey && <AiChecks issueKey={issueKey} previewUrl={shown?.previewUrl || data.ticket?.previewUrl} />}
       {runs.length > 1 && <History runs={runs} current={shown?.id} onOpen={openRun} />}
     </Shell>
@@ -254,7 +280,7 @@ function SectionTitle({ title, children }) {
 
 // ------------------------------------------------------------------ ready
 
-function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens, initialBuilds, initialDevices, places = [], initialPlaces }) {
+function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, initialAccount, initialScreens, initialBuilds, initialDevices, places = [], initialPlaces, onAsked }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(ticket.criteria.join('\n'));
   const [preview, setPreview] = useState(ticket.previewUrl || '');
@@ -355,6 +381,8 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
           <Textarea rows={Math.max(4, draft.split('\n').length + 1)} value={draft} aria-label="Acceptance criteria, one per line"
             placeholder="One criterion per line" onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
         )}
+        {ticket.source === 'none' && !inline && <SuggestCriteria ticket={ticket} draft={criteria}
+          onDraft={(list) => { setDraft(list.join('\n')); setEditing(true); }} onAsked={onAsked} />}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {criteria.length > 0 && (
             <Button variant="link" size="sm" onClick={() => setEditing(!editing)}>
@@ -448,6 +476,35 @@ function Ready({ ticket, accounts = [], busy, onRun, inline = false, onClose, in
 }
 
 // Pill toggles like MultiSegmented, but every option may be off (a run can be web or phones only).
+// No acceptance criteria: let TestNinja draft them from the work item and its linked pages, or
+// post the draft on the work item for the assignee to confirm (the run starts on their answer).
+function SuggestCriteria({ ticket, draft, onDraft, onAsked }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const [asked, setAsked] = useState(false);
+  const who = ticket.assignee?.name || ticket.reporter?.name;
+  const act = async (name, fn) => {
+    setBusy(name);
+    try { await fn(); setError(null); } catch (e) { setError(e.message); } finally { setBusy(null); }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" loading={busy === 'draft'} onClick={() => act('draft', async () => onDraft((await draftCriteria(ticket.key)).criteria))}>
+          {busy !== 'draft' && <Sparkles aria-hidden="true" />}Suggest criteria
+        </Button>
+        {who && (
+          <Button size="sm" variant="subtle" loading={busy === 'ask'} disabled={asked}
+            onClick={() => act('ask', async () => { await askForCriteria(ticket.key, draft.length ? draft : null); setAsked(true); onAsked?.(); })}>
+            {busy !== 'ask' && <UserRoundCheck aria-hidden="true" />}{asked ? `Asked ${who}` : `Ask ${who} to confirm`}
+          </Button>
+        )}
+      </div>
+      {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
+    </div>
+  );
+}
+
 function ToggleRow({ label, value, onChange, options }) {
   return (
     <div role="group" aria-label={label} className="inline-flex gap-0.5 self-start rounded-[10px] bg-muted-bg p-[3px]">
@@ -468,8 +525,26 @@ function ToggleRow({ label, value, onChange, options }) {
 
 // ------------------------------------------------------------------ run
 
-export function Run({ run: given, runNumber, runCount, ticket, accounts, places = [], isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged, readOnly = false }) {
+const normText = (t) => (t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+export function Run({ run: given, runNumber, runCount, ticket, accounts, places = [], isLatest, busy, onRun, onCancel, pullRequests, presets, codingAgent, site, me, prOpen, onChanged, readOnly = false, personChecks = [], specFindings = [] }) {
   const run = useMemo(() => withNumbers(given), [given]);
+  const waitingForPerson = run.results.filter((r) => r.byPerson && r.status === 'could_not_verify').length;
+  const assigneeOf = (r) => personChecks.find((pc) => normText(pc.criterion) === normText(r.criterion))?.assignee || null;
+  const [specChecking, setSpecChecking] = useState(false);
+  const checkSpec = async () => {
+    setSpecChecking(true);
+    try {
+      await checkSpecPages(run.id);
+      // The pages are read in the background: look again while it works.
+      for (const wait of [15000, 15000, 20000]) {
+        await new Promise((ok) => { setTimeout(ok, wait); });
+        onChanged?.();
+      }
+    } catch (e) {
+      window.alert?.(e.message);
+    } finally { setSpecChecking(false); }
+  };
   const [sharing, setSharing] = useState(false);
   const [addingPage, setAddingPage] = useState(false);
   const active = ACTIVE.includes(run.state);
@@ -536,7 +611,8 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, places 
       <RunHero run={run} runNumber={runNumber} runCount={runCount} isLatest={isLatest} busy={busy} current={current}
         done={done} passed={passed} total={total} setup={setup} onSetup={() => setSetup(!setup)}
         onRun={onRun} onCancel={onCancel} onPick={jump} onJump={firstProblem ? () => jump(firstProblem) : null}
-        presets={presets} onShare={() => setSharing(true)} onAddToPage={() => setAddingPage(true)} site={site} readOnly={readOnly} />
+        presets={presets} onShare={() => setSharing(true)} onAddToPage={() => setAddingPage(true)} site={site} readOnly={readOnly}
+        onCheckSpec={!readOnly && isLatest ? checkSpec : null} />
       {active && <LiveRun run={run} screenOf={stepScreens(run)} />}
       {sharing && <ShareCard run={run} issueKey={run.issueKey} onClose={() => setSharing(false)} />}
       {addingPage && <AddToPageCard run={run} issueKey={run.issueKey} onClose={() => setAddingPage(false)} />}
@@ -589,14 +665,15 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, places 
           <>
             {passed > 0 && <span className="font-semibold text-success-text">{passed} passed</span>}
             {run.counts.failed > 0 && <span className="font-semibold text-danger-text">{run.counts.failed} failed</span>}
-            {run.counts.could_not_verify > 0 && <span className="font-semibold text-warning-text">{run.counts.could_not_verify} could not verify</span>}
+            {run.counts.could_not_verify - waitingForPerson > 0 && <span className="font-semibold text-warning-text">{run.counts.could_not_verify - waitingForPerson} could not verify</span>}
+            {waitingForPerson > 0 && <span className="font-semibold text-warning-text">{waitingForPerson} waiting for a person</span>}
           </>
         )}
       </SectionTitle>
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {ordered.map((r) => (
           <Criterion key={r.position} r={r} live={active} current={r.position === current} branch={run.mainCheck?.branch}
-            runId={run.id} analysisPending={Boolean(run.analysisPending)} onSeek={seek}
+            runId={run.id} analysisPending={Boolean(run.analysisPending)} onSeek={seek} assignee={assigneeOf(r)}
             run={readOnly ? null : { ...run, prOpen }} isLatest={isLatest} codingAgent={codingAgent} site={site} me={me} onChanged={onChanged}
             showScreen={runScreens(run).length > 1 || runScreens(run)[0] !== 'desktop'}
             highlighted={r.position === playing || r.position === focus}
@@ -605,6 +682,7 @@ export function Run({ run: given, runNumber, runCount, ticket, accounts, places 
         ))}
       </ol>
 
+      {!active && <SpecDrift findings={specFindings} checking={specChecking} readOnly={readOnly} onChanged={onChanged} />}
       {run.impact && <Impact impact={run.impact} results={run.results} />}
       {!active && run.coverage && <RunCoverage coverage={run.coverage} />}
       {!active && run.pageChecks && (
@@ -643,7 +721,7 @@ function PageCheckNote({ summary }) {
   );
 }
 
-function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare, onAddToPage, site, readOnly }) {
+function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, passed, total, setup, onSetup, onRun, onCancel, onPick, onJump, presets, onShare, onAddToPage, site, readOnly, onCheckSpec }) {
   const active = ACTIVE.includes(run.state);
   const verdict = verdictOf(run);
   const problems = run.counts.failed + run.counts.could_not_verify;
@@ -757,12 +835,12 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
             <span className="text-[13px] text-muted">{ago(run.createdAt)}</span>
           </div>
           {!isLatest && !active && !readOnly && (
-            <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} />
+            <RunMenu run={run} presets={[]} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} onCheckSpec={onCheckSpec} />
           )}
           {readOnly && active && onCancel && <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>}
           {isLatest && !readOnly && (
             <div className="flex items-center gap-2">
-              {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} />}
+              {!active && <RunMenu run={run} presets={presets} busy={busy} onRun={onRun} onShare={onShare} onAddToPage={onAddToPage} site={site} onCheckSpec={onCheckSpec} />}
               {active ? (
                 <Button disabled={busy} onClick={onCancel}><Square className="fill-current" aria-hidden="true" />Stop</Button>
               ) : (
@@ -1058,15 +1136,17 @@ function MainCheck({ check, results }) {
   return <Message tone="information" title={title}>{`This pull request did not cause ${them}, so approving needs no reason for ${them}.${rest}`}</Message>;
 }
 
-function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen, run, isLatest, codingAgent, site, me, onChanged, runId, analysisPending, onSeek }) {
+function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showScreen, run, isLatest, codingAgent, site, me, onChanged, runId, analysisPending, onSeek, assignee }) {
   const s = STATUS[r.status] || STATUS.pending;
   const problem = isProblem(r);
   const pending = r.status === 'pending';
   const [expanded, setExpanded] = useState(problem);
   useEffect(() => { if (problem) setExpanded(true); }, [problem]);
   const testing = live && current && pending;
+  const byHandWaiting = r.byPerson && r.status === 'could_not_verify';
   const label = pending ? (testing ? 'Testing now' : live ? 'Up next' : 'Waiting')
-    : problem ? `Criterion ${r.number ?? r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.number ?? r.position}`;
+    : byHandWaiting ? `Criterion ${r.number ?? r.position}: waiting for a person to check it`
+      : problem ? `Criterion ${r.number ?? r.position} ${r.status === 'failed' ? 'failed' : 'could not be verified'}` : `Criterion ${r.number ?? r.position}`;
   const tone = pending ? (testing ? 'information' : 'neutral') : s.tone;
   const canOpen = !pending && !live;
 
@@ -1092,19 +1172,24 @@ function Criterion({ r, live, current, highlighted, onJump, refFn, branch, showS
           {r.standing && <Badge tone="outline" size="sm" title="Checked on every run in this project"><Pin aria-hidden="true" />Standing check</Badge>}
           {r.testId && r.group && <Badge tone="outline" size="sm" title="A test from the team's suite"><Layers aria-hidden="true" />{r.group}</Badge>}
           {r.disputed && <Badge tone="warning" size="sm">Disputed</Badge>}
+          {r.byPerson && <Badge tone="outline" size="sm" title="A person checks this by hand"><Hand aria-hidden="true" />By hand</Badge>}
           {r.status === 'not_tested' && <Badge tone="neutral" size="sm">Not tested</Badge>}
           {!problem && r.startedAt != null && <span className="font-mono text-xs text-muted">{clock(r.startedAt)}</span>}
         </span>
       </button>
       {expanded && canOpen && (
         <div className="flex flex-col gap-3.5 px-4 pb-4 @md:pl-[54px]">
-          <div className="grid gap-2.5 @lg:grid-cols-2">
-            {r.expected && <Finding icon={<Target />} label="Expected" text={r.expected} />}
-            <Finding icon={<Eye />} label={r.status === 'could_not_verify' ? 'What blocked it' : 'What happened'} tone={problem ? tone : undefined}
-              text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
-          </div>
+          {r.byPerson ? (
+            <PersonCheck r={r} runId={runId} assignee={assignee} me={me} isLatest={isLatest && Boolean(run)} onChanged={onChanged} />
+          ) : (
+            <div className="grid gap-2.5 @lg:grid-cols-2">
+              {r.expected && <Finding icon={<Target />} label="Expected" text={r.expected} />}
+              <Finding icon={<Eye />} label={r.status === 'could_not_verify' ? 'What blocked it' : 'What happened'} tone={problem ? tone : undefined}
+                text={r.status === 'could_not_verify' ? (r.observed || r.blocker) : r.observed} />
+            </div>
+          )}
           {r.overrideReason && <Finding icon={<Check />} label="Accepted because" text={r.overrideReason} />}
-          {problem && <Analysis r={r} runId={runId} pending={analysisPending} canAct={Boolean(run)} onSeek={onSeek} />}
+          {problem && !r.byPerson && <Analysis r={r} runId={runId} pending={analysisPending} canAct={Boolean(run)} onSeek={onSeek} />}
           {r.plannedSteps?.length > 0 && !r.steps?.length && (
             <Finding icon={<Footprints />} label="The test’s steps" text={r.plannedSteps.map((x, i) => `${i + 1}. ${x}`).join('\n')} />
           )}

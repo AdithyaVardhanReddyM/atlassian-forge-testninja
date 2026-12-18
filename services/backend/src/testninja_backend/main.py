@@ -55,11 +55,18 @@ from .activity import router as activity_router
 from .bbcard import router as bbcard_router
 from .pageadd import router as pageadd_router
 from .notify import router as notify_router
+from .questions import router as questions_router
+from .personchecks import router as personchecks_router
+from .specdrift import router as specdrift_router
+from .customers import router as customers_router
+from .audit import router as audit_router
+from .foryou import router as foryou_router
+from .charts import router as charts_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.17.0"
+VERSION = "0.18.3"
 
 
 @asynccontextmanager
@@ -114,6 +121,13 @@ app.include_router(activity_router)
 app.include_router(bbcard_router)
 app.include_router(pageadd_router)
 app.include_router(notify_router)
+app.include_router(questions_router)
+app.include_router(personchecks_router)
+app.include_router(specdrift_router)
+app.include_router(customers_router)
+app.include_router(audit_router)
+app.include_router(foryou_router)
+app.include_router(charts_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

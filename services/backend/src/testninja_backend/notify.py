@@ -35,7 +35,7 @@ from .secrets_box import seal, unseal
 log = logging.getLogger("testninja.notify")
 router = APIRouter()
 
-EVENTS = ("failed", "awaiting", "approved", "changes")
+EVENTS = ("failed", "awaiting", "approved", "changes", "question", "customer")
 # Webhook hosts per chat service. Teams' Workflows webhooks live on Power Automate's hosts.
 HOSTS = {
     "slack": (re.compile(r"^hooks\.slack\.com$"),),
@@ -92,6 +92,8 @@ HEADLINE = {
     "awaiting": "👀 {key} passed and waits for a reviewer",
     "approved": "✅ {key} is approved",
     "changes": "✋ Changes requested on {key}",
+    "question": "❓ TestNinja needs an answer on {key}",
+    "customer": "📣 A customer's problem is fixed: {key}",
 }
 
 
@@ -152,6 +154,26 @@ async def on_change(installation_id: str, issue_key: str, prev: dict | None, now
     event = event_of(prev, now)
     if not event:
         return
+    await send(installation_id, issue_key, event, now)
+
+
+async def question_asked(installation_id: str, q: dict) -> None:
+    """TestNinja asked someone on a work item (questions.py)."""
+    lines = {"criteria": "It has no acceptance criteria; TestNinja drafted some to confirm.",
+             "preview": "TestNinja can't find where the pull request is running.",
+             "sign_in": "Checks need a sign-in TestNinja doesn't have; a one-time form is "
+                        "linked on the work item."}
+    await send(installation_id, q["issue_key"], "question", {},
+               extra={"sentence": lines.get(q["kind"])})
+
+
+async def customer_fixed(installation_id: str, request_key: str, sentence: str) -> None:
+    """A customer's reported problem was fixed, tested and merged (customers.py)."""
+    await send(installation_id, request_key, "customer", {}, extra={"sentence": sentence})
+
+
+async def send(installation_id: str, issue_key: str, event: str, now: dict,
+               extra: dict | None = None) -> None:
     project = issue_key.split("-")[0]
     async with db.pool.connection() as conn:
         rows = await (await conn.execute(
@@ -160,7 +182,7 @@ async def on_change(installation_id: str, issue_key: str, prev: dict | None, now
             (installation_id, event, project))).fetchall()
         if not rows:
             return
-        item = await details(conn, installation_id, issue_key, now)
+        item = {**await details(conn, installation_id, issue_key, now), **(extra or {})}
     for hook_id, kind, sealed in rows:
         try:
             problem = await post(kind, unseal(installation_id, sealed), message(kind, event, item))
@@ -213,7 +235,7 @@ class Hook(BaseModel):
     id: str | None = None
     label: str = Field(min_length=1, max_length=80)
     url: str | None = Field(default=None, max_length=1000)
-    events: list[str] = Field(default_factory=lambda: list(EVENTS), max_length=4)
+    events: list[str] = Field(default_factory=lambda: list(EVENTS), max_length=len(EVENTS))
     projects: list[str] = Field(default_factory=list, max_length=30)
 
 

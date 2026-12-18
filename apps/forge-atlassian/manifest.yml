@@ -47,8 +47,8 @@ modules:
       icon: resource:icon;testninja-icon.svg
       conversationStarters:
         - What failed in this sprint?
-        - Which work items are waiting for approval?
-        - What do our tests never cover?
+        - What's waiting for me?
+        - Show our pass rate as a chart
       productContexts:
         - jira
       protocols:
@@ -705,6 +705,8 @@ permissions:
     - read:attachment:confluence
     - write:attachment:confluence
     - read:content-details:confluence
+    # Inline comments on spec sentences the tested app no longer matches (specdrift.py).
+    - write:comment:confluence
   content:
     styles:
       - unsafe-inline

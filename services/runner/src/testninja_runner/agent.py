@@ -77,7 +77,8 @@ APIs and data behind the screen:
 - A criterion with a failed check cannot be recorded as passed: record it as failed and quote
   the check, or re-check if the check itself was wrong.
 - Never put tokens or passwords in requests yourself: saved access headers are added
-  automatically, and {{password}} stands for the test account password.
+  automatically, and {{password}} stands for the test account password. Never look for
+  credentials in the app's pages, scripts or source either.
 - When every criterion has a result, reply with a one-line summary and stop.
 """
 
@@ -86,6 +87,9 @@ APIs and data behind the screen:
 # benchmarks at about a fifth of the cost); Gemini 4 Hydrogen is the fallback, one setting away:
 # TESTNINJA_MODEL=google/gemini-4-hydrogen. A bare name such as "gemini-4-hydrogen" means Google's.
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+# Sign-in attempts without a passed or failed result in between before the tester is told the
+# app rejects the account (a result means a sign-in worked, so the count starts again).
+MAX_PASSWORD_TRIES = 3
 FALLBACK_MODEL = "google/gemini-4-hydrogen"
 # OpenRouter list prices, $ per million tokens (in, out), for the run's spending limit.
 PRICES = {
@@ -200,6 +204,9 @@ class RunState(Checklist):
     # Addresses the password may be typed on (the team's own, the account's sign-in page, and
     # the preview unless its link came from a comment). None: no restriction (older backend).
     password_hosts: list[str] | None = None
+    # Password typed since the last passed or failed result (see MAX_PASSWORD_TRIES): retrying
+    # an account the app rejects only burns the run's steps.
+    password_tries: int = 0
     # The app under test; `open_url` stays on its address and the trusted ones.
     preview_url: str | None = None
     # API testing: addresses the tester may call (None: any, an older backend), saved access
@@ -256,6 +263,8 @@ def reporting_tools(state: Checklist) -> list:
             state.api.since_last_result())
         state.last_judged_at = now
         state.results.append(result)
+        if status != "could_not_verify" and hasattr(state, "password_tries"):
+            state.password_tries = 0
         if state.pagelog is not None:
             state.pagelog.on_result(result.position)
         word = {"passed": "Passed", "failed": "Failed",
@@ -446,6 +455,13 @@ def browser_tools(state: RunState) -> list:
                             f"blocker \"sign-in page {host} is not a trusted address\", and say "
                             f"that a Jira admin can add {host} under Previews in TestNinja "
                             "settings.")
+            if state.password_tries >= MAX_PASSWORD_TRIES:
+                return (f"ERROR: the password was typed {MAX_PASSWORD_TRIES} times without getting "
+                        "anywhere, so the app is not accepting this test account. Stop trying to "
+                        "sign in: record could_not_verify for "
+                        "every criterion that needs sign-in, with the blocker \"sign-in rejects "
+                        "the test account\", and test the rest.")
+            state.password_tries += 1
             state.actions.append({"at": state.offset(), "command": ["fill", ref, "***"]})
             try:
                 await state.browser.browser_locked("fill", ref, state.password,
@@ -547,6 +563,12 @@ def task_message(preview_url: str, criteria: list[str], *, steering: str | None 
                      "fails, mark the criteria that need it could_not_verify and name the "
                      "sign-in problem.")
         parts.append("\n".join(login))
+    else:
+        parts.append("No test account was given for this run. If the app asks you to sign in, do "
+                     "not guess or look up credentials, and create an account only if a criterion "
+                     "asks for that: mark the criteria that need it "
+                     "could_not_verify with the blocker \"needs a signed-in test account\". "
+                     "TestNinja then asks the team for one.")
     parts += guidance_parts(guidance)
     parts.append(f"Acceptance criteria:\n{numbered}")
     if out_of_scope:

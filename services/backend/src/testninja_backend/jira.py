@@ -71,4 +71,5 @@ class JiraClient:
 
     async def issue(self, key: str) -> dict:
         return await self.get(f"/rest/api/3/issue/{key}",
-                              fields="summary,description,issuetype,status,project")
+                              fields="summary,description,issuetype,status,project,reporter,"
+                                     "assignee")

@@ -25,6 +25,8 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+import regex
+
 from .access import host_allowed
 from .capture import mask_headers, masker
 
@@ -40,6 +42,9 @@ FETCH_JS = (
 OPERATORS = ("equals", "not_equals", "contains", "not_contains", "exists", "not_exists",
              "greater_than", "less_than", "at_least", "at_most", "matches", "is_type",
              "length_equals")
+# "matches" checks: at most this much of the value, for at most this long.
+MATCH_LIMIT = 2_000_000
+MATCH_SECONDS = 2.0
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 VALUE = re.compile(r"\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}")
 
@@ -151,9 +156,12 @@ def compare(found: bool, actual, operator: str, expected: str) -> bool:
         return {"greater_than": a > e, "less_than": a < e, "at_least": a >= e,
                 "at_most": a <= e}[operator]
     if operator == "matches":
+        # The pattern comes from the model: give it a time limit, or a pattern such as
+        # "[\s\S]*x[\s\S]*" on a large script stalls the whole run (quadratic backtracking).
         try:
-            return re.search(str(exp), str(actual)) is not None
-        except re.error:
+            return regex.search(str(exp), str(actual)[:MATCH_LIMIT], timeout=MATCH_SECONDS) \
+                is not None
+        except (regex.error, TimeoutError):
             return False
     if operator == "is_type":
         kinds = {"string": str, "number": (int, float), "boolean": bool, "array": list,

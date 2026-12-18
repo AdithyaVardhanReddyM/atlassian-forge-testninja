@@ -46,6 +46,16 @@ def test_operators():
     assert check("body.missing", "not_exists", "")
 
 
+def test_a_slow_pattern_cannot_stall_the_run():
+    import time
+    from testninja_runner.apitools import compare
+    script = "var a=1;" * 40_000  # a 320 KB bundle without the word
+    start = time.monotonic()
+    assert not compare(True, script, "matches", r"[\s\S]*riley[\s\S]*")
+    assert time.monotonic() - start < 5
+    assert compare(True, script + "riley", "matches", r"[\s\S]*riley[\s\S]*")
+
+
 def test_masking_and_words():
     mask = masker(["s3cret-pass"])
     assert mask("password=s3cret-pass&x=1") == "password=•••&x=1"

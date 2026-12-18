@@ -1614,6 +1614,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pillow" },
     { name = "python-dotenv" },
+    { name = "regex" },
 ]
 
 [package.metadata]
@@ -1626,6 +1627,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "python-dotenv" },
+    { name = "regex", specifier = ">=2024.4" },
 ]
 
 [[package]]

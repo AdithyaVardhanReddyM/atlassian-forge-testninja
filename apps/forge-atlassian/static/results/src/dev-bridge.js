@@ -41,3 +41,4 @@ export const router = { open: async (url) => { window.open(url, '_blank', 'noope
 export const events = { on: async () => ({ unsubscribe: () => {} }) };
 export const invokeRemote = async () => { throw new Error('invokeRemote is not available in dev'); };
 export const requestJira = async (path) => ({ ok: true, json: async () => ({ displayName: path.includes('acct-me') ? 'You' : 'Priya Sharma' }) });
+// Rovo chat (the TestNinja page's "Ask TestNinja in Rovo").

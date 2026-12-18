@@ -242,3 +242,32 @@ export const getDesignSettings = async () => (DEV ? (await mapMock).mockDesignSe
 export const saveDesignSettings = async (s) => (DEV ? (await mapMock).mockDesignSettings(s) : call('/forge/settings/design/save', s));
 export const connectFigma = async (token) => (DEV ? (await mapMock).mockDesignSettings({ figma: { connected: true, user: 'design@ninja-tasks.app' } }) : call('/forge/settings/design/figma', { token }));
 export const disconnectFigma = async () => (DEV ? (await mapMock).mockDesignSettings({ figma: { connected: false, user: null } }) : call('/forge/settings/design/figma/remove', {}));
+
+// ---------------------------------------------------------------- ideas from the 2025 winners
+// Questions TestNinja asks when it is stuck (questions.py): answer, dismiss, draft, ask.
+export const answerQuestion = async (questionId, payload) => (DEV ? { ok: true, said: 'Testing 4 acceptance criteria of KAN-9 on the preview.' } : call('/forge/jira/questions/answer', { questionId, ...payload }));
+export const dismissQuestion = async (questionId) => (DEV ? { ok: true } : call('/forge/jira/questions/dismiss', { questionId }));
+export const draftCriteria = async (issueKey) => (DEV ? { criteria: ['Adding a task with a priority shows the priority as a coloured label on the task.', 'Sorting by priority puts High tasks first.', 'A task without a priority shows no label.'] } : call('/forge/jira/questions/draft', { issueKey }));
+export const askForCriteria = async (issueKey, criteria) => (DEV ? { question: (await mock).mockQuestion?.() } : call('/forge/jira/questions/ask', { issueKey, criteria }));
+// Checks for a person (personchecks.py).
+export const handToPerson = async (runId, position, assignee) => (DEV ? { ok: true } : call('/forge/jira/person-checks/hand', { runId, position, assignee: assignee || null }));
+export const checkedByHand = async (runId, position, outcome, note) => (DEV ? { ok: true } : call('/forge/jira/person-checks/done', { runId, position, outcome, note }));
+export const releasePersonCheck = async (issueKey, criterion) => (DEV ? { ok: true } : call('/forge/jira/person-checks/release', { issueKey, criterion }));
+export const searchUsers = async (issueKey, query) => (DEV ? { users: [{ accountId: 'u1', name: 'Riley Chen' }, { accountId: 'u2', name: 'Sam Patel' }] } : call('/forge/jira/users/search', { issueKey, query }));
+// Spec pages that no longer match the app (specdrift.py).
+export const checkSpecPages = async (runId) => (DEV ? { started: true } : call('/forge/jira/spec/check', { runId }));
+export const dismissSpecFinding = async (id) => (DEV ? { ok: true } : call('/forge/jira/spec/dismiss', { id }));
+export const commentOnSentence = async (pageId, sentence, runId) => (DEV ? { ok: true, commentUrl: 'https://example.atlassian.net/wiki' } : call('/forge/confluence/check/comment', { pageId, sentence, runId }));
+// Customer reports from Jira Service Management (customers.py).
+export const planCustomerReport = async (issueKey) => (DEV ? (await mock).mockCustomerPlan?.() : call('/forge/jira/customer/plan', { issueKey }));
+export const reproduceCustomerReport = async (payload) => (DEV ? (await mock).mockCustomerRun?.() : call('/forge/jira/customer/reproduce', payload));
+export const customerProjects = async () => (DEV ? { projects: [{ key: 'KAN', name: 'First' }], default: 'KAN' } : call('/forge/jira/customer/projects', {}));
+export const fileCustomerBug = async (issueKey, projectKey, summary) => (DEV ? { bugKey: 'KAN-12', url: '#' } : call('/forge/jira/customer/bug', { issueKey, projectKey, summary }));
+export const replyToCustomer = async (issueKey, text) => (DEV ? { report: null } : call('/forge/jira/customer/reply', { issueKey, text }));
+export const setLiveAddress = async (address) => (DEV ? { address } : call('/forge/settings/live-address', { address }));
+// The TestNinja page: For you, the approvals log, the welcome.
+export const getForYou = async (project) => (DEV ? (await mock).mockForYou?.() : call('/forge/jira/for-you', { project: project || null }));
+export const getAudit = async (query) => (DEV ? (await mock).mockAudit?.() : call('/forge/jira/audit', query));
+export const auditExport = async (query) => (DEV ? { url: '#' } : call('/forge/jira/audit/export', query));
+export const getWelcome = async () => (DEV ? { show: true, bitbucket: false, github: false, hasRuns: false } : call('/forge/jira/welcome', {}));
+export const welcomeDone = async () => (DEV ? { show: false } : call('/forge/jira/welcome/done', {}));

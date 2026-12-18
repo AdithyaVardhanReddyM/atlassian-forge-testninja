@@ -15,6 +15,8 @@ const EVENTS = [
   { value: 'awaiting', label: 'Waiting for review', title: 'A pull request’s current commit passed and needs an approval' },
   { value: 'approved', label: 'Approved', title: 'A work item’s pull requests are approved' },
   { value: 'changes', label: 'Changes requested', title: 'Someone asked for changes' },
+  { value: 'question', label: 'Needs an answer', title: 'TestNinja asked someone on a work item: criteria to confirm, an address, a sign-in' },
+  { value: 'customer', label: 'Customer fixed', title: 'A customer’s reported problem is fixed, tested and merged' },
 ];
 
 export default function Notifications() {
@@ -34,7 +36,7 @@ export default function Notifications() {
   return (
     <div className="flex flex-col gap-5">
       <SectionHead title="Notifications" action={!editing && data && <Button variant="primary" onClick={() => setEditing('new')}><MessagesSquare aria-hidden="true" />Add a channel</Button>}>
-        Post to a Slack, Microsoft Teams or Google Chat channel when a work item fails testing, waits for a reviewer, is approved or gets a change request. Once per change, not on every run.
+        Post to a Slack, Microsoft Teams or Google Chat channel when a work item fails testing, waits for a reviewer, is approved or gets a change request, when TestNinja needs an answer, and when a customer’s problem is fixed. Once per change, not on every run.
       </SectionHead>
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
       {note && <Message tone={note.tone} onClose={() => setNote(null)}>{note.text}</Message>}

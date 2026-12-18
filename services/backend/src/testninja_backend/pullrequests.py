@@ -468,6 +468,9 @@ async def upsert_pr(*, host: str, host_installation: str, jira_installation: str
     found for the old one, and makes its runs outdated (approvals are per commit already)."""
     issue_key = find_issue_key(branch, title, projects=await jira_projects(jira_installation))
     async with db.pool.connection() as conn:
+        before = await (await conn.execute(
+            "select state from pull_requests where host = %s and repo_uuid = %s and pr_number = %s",
+            (host, repo_uuid, number))).fetchone()
         row = await (await conn.execute(
             """insert into pull_requests (host, host_installation, jira_installation,
                                           workspace_uuid, repo_uuid, repo_slug, repo_full_name,
@@ -508,7 +511,24 @@ async def upsert_pr(*, host: str, host_installation: str, jira_installation: str
             """update runs set outdated = true
                where pull_request_id = %s and coalesce(commit_sha, '') <> %s""",
             (pr_id, head or ""))
+    if state == "merged" and (not before or before[0] != "merged") and jira_installation:
+        in_background(on_merged(pr_id))
     return pr_id
+
+
+async def on_merged(pr_id: str) -> None:
+    """A pull request merged: spec pages that no longer match the app (specdrift.py), and a
+    customer's report whose fix this was (customers.py)."""
+    async with db.pool.connection() as conn:
+        pr = await load_pr(conn, pr_id)
+    if not pr or not pr.get("issue_key"):
+        return
+    from . import customers, specdrift
+    for step in (customers.on_merged, specdrift.on_merged):
+        try:
+            await step(pr)
+        except Exception:  # noqa: BLE001  (one follow-up failing must not stop the other)
+            log.exception("after merging %s", pr_id)
 
 
 # ---------------------------------------------------------------- Forge routes: Bitbucket app
@@ -524,6 +544,8 @@ async def token_refresh(ctx: Annotated[ForgeContext, Depends(forge_context)],
         in_background(previews.resync_waiting(ctx.installation_id, limit=10))
         from .suites import run_due
         in_background(run_due(ctx.installation_id))
+        from .questions import ask_for_previews
+        in_background(ask_for_previews(ctx.installation_id))
     return {"ok": True}
 
 
@@ -758,7 +780,12 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
         log.warning("could not read %s: %s", pr["issue_key"], err)
         return None, f"Could not read {pr['issue_key']} from Jira"
     if not ticket["criteria"]:
-        return None, f"{pr['issue_key']} has no acceptance criteria"
+        # Ask on the work item (questions.py); the answer starts this pull request's run.
+        from . import questions
+        in_background(questions.ask(pr["jira_installation"], pr["issue_key"], "criteria",
+                                    ticket=ticket, resume={"via": "pr", "prId": str(pr["id"])}))
+        return None, (f"{pr['issue_key']} has no acceptance criteria yet. TestNinja drafted "
+                      "some and asked on the work item; testing starts once they're confirmed")
     # What to test: the preview on web screens, and the head commit's app builds on phones.
     from . import builds as app_builds
     from . import screens as screen_sizes

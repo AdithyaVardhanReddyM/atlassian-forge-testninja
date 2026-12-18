@@ -27,6 +27,19 @@ GWT_LINE = re.compile(r"^\s*(scenario|given|when|then|and|but)\b", re.I)
 TEXT_LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)]|\[[ xX]?\])\s+(.*\S)\s*$")
 URL = re.compile(r"https?://[^\s<>()\"']+")
 LOOM = re.compile(r"https?://(?:www\.)?loom\.com/(?:share|embed)/[0-9a-f]{20,}", re.I)
+# A check a person does, not the browser: "[by hand] The confirmation email arrives".
+BY_HAND = re.compile(r"^\s*(?:\[\s*(?:by\s+hand|manual|manually)\s*\]|\(\s*(?:by\s+hand|manual|"
+                     r"manually)\s*\))\s*[:\-–]?\s*", re.I)
+
+
+def by_hand(text: str) -> tuple[str, bool]:
+    """A criterion without its "[by hand]" mark, and whether it had one."""
+    m = BY_HAND.match(text or "")
+    return ((text[m.end():].strip(), True) if m and text[m.end():].strip() else (text, False))
+
+
+def norm_criterion(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
 @dataclass
@@ -46,11 +59,12 @@ class ParsedTicket:
     loom_links: list[str]
     guessed: bool                    # True when the reviewer should confirm the list
     context: str = ""                # the rest of the description, for the agent
+    by_hand: list[str] = field(default_factory=list)   # criteria a person checks
 
     def to_dict(self) -> dict:
         return {"criteria": self.criteria, "source": self.source, "previewUrl": self.preview_url,
                 "outOfScope": self.out_of_scope, "loomLinks": self.loom_links,
-                "guessed": self.guessed, "context": self.context}
+                "guessed": self.guessed, "context": self.context, "byHand": self.by_hand}
 
 
 # ---------------------------------------------------------------- ADF flattening
@@ -267,8 +281,14 @@ def parse_description(description) -> ParsedTicket:
     context = "\n".join(("## " if b.kind == "heading" else "- " if b.kind == "item" else "")
                         + b.text for i, b in enumerate(blocks) if i not in skip and b.text)[:2000]
 
+    marked: list[str] = []
+    for i, c in enumerate(criteria):
+        text, hand = by_hand(c)
+        criteria[i] = text
+        if hand:
+            marked.append(text)
     all_links = [u for b in blocks for u in b.links] + [m for b in blocks for m in URL.findall(b.text)]
     looms = list(dict.fromkeys(u for u in all_links if LOOM.match(u)))
     return ParsedTicket(criteria=criteria, source=source, preview_url=_preview_url(blocks),
                         out_of_scope=out_of_scope, loom_links=looms, guessed=guessed,
-                        context=context)
+                        context=context, by_hand=marked)

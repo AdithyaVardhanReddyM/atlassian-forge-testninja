@@ -30,7 +30,8 @@ from . import db, reports
 from .asks import Ask, parse_ask
 from .forge_auth import ForgeContext, forge_context
 from .jira import ForgeTokens, forge_tokens
-from .runs import CannotStart, StartRunRequest, begin_run, load_run, read_ticket_with
+from .runs import (CannotStart, NoCriteria, StartRunRequest, begin_run, load_run,
+                   read_ticket_with)
 
 log = logging.getLogger("testninja.agent")
 router = APIRouter()
@@ -150,6 +151,8 @@ async def work_item_request(ctx: ForgeContext, tokens: ForgeTokens, key: str, as
         run_id, reply = await start_for_work_item(
             ctx.installation_id, key, ask, asked_by=asked_by, asked=asked, trigger="agent",
             task_id=task_id, cloud_id=ctx.cloud_id, token=tokens.system)
+    except AskedInstead as err:
+        return "completed", str(err), None
     except CannotStart as err:
         # The answer in Jira's agent panel is private to the person; the comment is not.
         await reports.post_comment(ctx.installation_id, key,
@@ -161,7 +164,8 @@ async def work_item_request(ctx: ForgeContext, tokens: ForgeTokens, key: str, as
 async def start_for_work_item(installation_id: str, key: str, ask: Ask, *,
                               asked_by: str | None, asked: str, trigger: str,
                               task_id: str | None = None, cloud_id: str | None = None,
-                              token: str | None = None) -> tuple[str, str]:
+                              token: str | None = None, test_account_id: str | None = None,
+                              preview: str | None = None) -> tuple[str, str]:
     """Start a run that ends with a results comment on the work item. Returns (run id, a
     sentence saying what is being tested). Raises CannotStart."""
     if cloud_id and token:
@@ -183,7 +187,35 @@ async def start_for_work_item(installation_id: str, key: str, ask: Ask, *,
         report["task"] = task_id
     body = StartRunRequest(issueKey=key, mode="rerun_failed" if ask.failed_only else "run",
                            steering=ask.steering, screens=ask.screens or None,
-                           places=ask.places or None)
+                           places=ask.places or None, testAccountId=test_account_id,
+                           previewUrl=preview)
+    try:
+        return await _begin_for_work_item(installation_id, key, ticket, body, ask, row, report,
+                                          asked_by=asked_by, trigger=trigger)
+    except NoCriteria:
+        # Ask for criteria on the work item instead of stopping; the run starts on the answer.
+        from . import questions
+        q = await questions.ask(
+            installation_id, key, "criteria", ticket=ticket, started_by=asked_by,
+            resume={"via": "work_item", "askedBy": asked_by, "asked": asked,
+                    "trigger": trigger, "numbers": ask.numbers, "screens": ask.screens,
+                    "places": ask.places, "steering": ask.steering,
+                    "failedOnly": ask.failed_only})
+        if not q:
+            raise
+        raise AskedInstead(f"{key} has no acceptance criteria yet. I drafted some and asked on "
+                           "the work item; I'll start testing as soon as they're confirmed.") \
+            from None
+
+
+class AskedInstead(CannotStart):
+    """TestNinja asked a question on the work item instead of starting (the message says so);
+    the question's own comment is the answer on the work item, so no notice is posted."""
+
+
+async def _begin_for_work_item(installation_id: str, key: str, ticket: dict,
+                               body: StartRunRequest, ask: Ask, row, report: dict, *,
+                               asked_by: str | None, trigger: str) -> tuple[str, str]:
     run, already = await begin_run(installation_id, ticket, body, triggered_by=asked_by,
                                    trigger=trigger, numbers=ask.numbers or None,
                                    report_to=report,
@@ -298,10 +330,14 @@ async def jira_event(request: Request, ctx: Annotated[ForgeContext, Depends(forg
         comment = event.get("comment") or {}
         text = adf_text(comment.get("body"))
         from .pullrequests import COMMAND
+        author = (comment.get("author") or {}).get("accountId")
         if COMMAND.search(text or "") and not comment_edited(comment):
-            author = (comment.get("author") or {}).get("accountId")
             command_text = COMMAND.search(text).group(1)
             in_background(on_comment_command(ctx.installation_id, key, command_text, author))
+        elif text and not comment_edited(comment):
+            # A reply to a question TestNinja asked on this work item (questions.py).
+            from . import questions
+            in_background(questions.on_reply(ctx.installation_id, key, text, author))
     return {"ok": True}
 
 
@@ -341,6 +377,8 @@ async def on_status_change(installation_id: str, key: str, moved: dict,
     try:
         await start_for_work_item(installation_id, key, Ask(), asked_by=actor,
                                   asked=f"Moved to {to_name} by ", trigger="workflow")
+    except AskedInstead:
+        pass
     except CannotStart as err:
         await reports.post_comment(installation_id, key, reports.notice_adf(
             f"{key} moved to {to_name}, but TestNinja could not start testing: {err}", actor))
@@ -370,6 +408,8 @@ async def on_comment_command(installation_id: str, key: str, command: str,
     try:
         await start_for_work_item(installation_id, key, ask, asked_by=author,
                                   asked="Asked by ", trigger="comment")
+    except AskedInstead:
+        pass
     except CannotStart as err:
         await reports.post_comment(installation_id, key, reports.notice_adf(
             f"Could not start testing: {err}", author))

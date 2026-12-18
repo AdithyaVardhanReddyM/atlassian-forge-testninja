@@ -284,7 +284,7 @@ async def analyse_run(run_id: str, positions: list[int] | None = None) -> int:
         cur = await conn.execute(
             """select position, criterion, status, expected, observed, blocker, steps, screen,
                       attempts, main_status, judged_at_s, api
-               from criterion_results where run_id = %s
+               from criterion_results where run_id = %s and not by_person
                  and status in ('failed', 'could_not_verify') order by position""", (run_id,))
         cols = [c.name for c in cur.description]
         problems = [dict(zip(cols, r)) for r in await cur.fetchall()]
@@ -367,6 +367,12 @@ async def analyse_run(run_id: str, positions: list[int] | None = None) -> int:
             "events": events, "code": cut, "trend": hist,
             "newInPr": p.get("main_status") in ("passed", "absent"),
         }
+        try:
+            async with db.pool.connection() as conn:
+                result["seenBefore"] = await seen_before(
+                    conn, installation_id, run_id, issue_key, p["criterion"], result)
+        except Exception as err:  # noqa: BLE001  (the analysis stands without it)
+            log.info("seen-before lookup for %s/%s: %s", run_id, p["position"], err)
         async with db.pool.connection() as conn:
             await conn.execute(
                 """insert into failure_analyses (run_id, position, analysis, category)
@@ -377,6 +383,104 @@ async def analyse_run(run_id: str, positions: list[int] | None = None) -> int:
                 (run_id, p["position"], json.dumps(result), category))
         done += 1
     return done
+
+
+# ---------------------------------------------------------------- seen before
+
+_NOISE = re.compile(r"https?://\S+|\b[0-9a-f]{7,}\b|\d+|[\"'“”‘’`]")
+
+
+def _signature(text: str | None) -> str:
+    return re.sub(r"\s+", " ", _NOISE.sub(" ", (text or "").lower())).strip()
+
+
+def _similar(a: str, b: str) -> float:
+    from difflib import SequenceMatcher
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def _files(diff: str, limit: int = 6) -> list[str]:
+    out = []
+    for m in re.finditer(r"^diff --git a/(\S+) b/(\S+)", diff or "", re.M):
+        if m.group(2) not in out:
+            out.append(m.group(2))
+    return out[:limit]
+
+
+async def seen_before(conn, installation_id: str, run_id: str, issue_key: str, criterion: str,
+                      result: dict) -> dict | None:
+    """The same failure earlier on this site (the same kind of error with a similar key error,
+    or the same check failing the same way), and what fixed it: the pull request whose run
+    first passed that check afterwards, with the files it changed."""
+    rows = await (await conn.execute(
+        """select f.run_id, f.position, f.analysis, r.issue_key, r.created_at, c.criterion
+           from failure_analyses f join runs r on r.id = f.run_id
+           join criterion_results c on c.run_id = f.run_id and c.position = f.position
+           where r.installation_id = %s and r.purpose = 'test' and f.run_id <> %s
+             and r.created_at < (select created_at from runs where id = %s)
+             and r.created_at > now() - interval '180 days'
+           order by r.created_at desc limit 300""",
+        (installation_id, run_id, run_id))).fetchall()
+    head = _signature(result.get("headline"))
+    kind = (result.get("errorType") or "").lower()
+    crit = _signature(criterion)
+    best, score = None, 0.0
+    for prev_run, pos, a, key, at, prev_crit in rows:
+        a = a or {}
+        same_kind = kind and (a.get("errorType") or "").lower() == kind
+        s_head = _similar(head, _signature(a.get("headline")))
+        s_crit = _similar(crit, _signature(prev_crit))
+        sc = max(s_head * (1.0 if same_kind else 0.75), s_crit * 0.9 if s_head > 0.35 else 0)
+        if key == issue_key and s_crit > 0.9:
+            sc = max(sc, 0.8)                          # the same check failing again
+        if sc > score:
+            best, score = (prev_run, pos, a, key, at, prev_crit), sc
+    if not best or score < 0.62:
+        return None
+    prev_run, pos, a, key, at, prev_crit = best
+    count = sum(1 for r in rows if r[3] == key and _similar(_signature(r[5]), _signature(prev_crit)) > 0.9)
+    out = {"issueKey": key, "at": at.isoformat(), "criterion": prev_crit,
+           "headline": a.get("headline"), "category": a.get("categoryLabel"),
+           "sameItem": key == issue_key, "times": max(count, 1), "fixedBy": None}
+    # What fixed it: the first later run of that work item where the same check passed.
+    fix = await (await conn.execute(
+        """select r.id, r.created_at, r.pull_request_id, r.commit_sha
+           from runs r join criterion_results c on c.run_id = r.id
+           where r.installation_id = %s and r.issue_key = %s and r.purpose = 'test'
+             and r.created_at > %s and c.status = 'passed' and lower(c.criterion) = lower(%s)
+           order by r.created_at limit 1""",
+        (installation_id, key, at, prev_crit))).fetchone()
+    if fix and fix[2]:
+        pr = await (await conn.execute(
+            """select host, repo_full_name, pr_number, title, html_url, state, updated_at
+               from pull_requests where id = %s""", (fix[2],))).fetchone()
+        if pr:
+            diff = await _diff(conn, fix[2])
+            url = pr[4] or (f"https://github.com/{pr[1]}/pull/{pr[2]}" if pr[0] == "github"
+                            else f"https://bitbucket.org/{pr[1]}/pull-requests/{pr[2]}")
+            out["fixedBy"] = {"host": pr[0], "repo": pr[1], "number": pr[2], "title": pr[3],
+                              "url": url, "state": pr[5], "commit": (fix[3] or "")[:7],
+                              "at": fix[1].isoformat(), "files": _files(diff)}
+    elif fix:
+        out["fixedBy"] = {"at": fix[1].isoformat(), "commit": (fix[3] or "")[:7], "url": None,
+                          "files": []}
+    return out
+
+
+async def seen_before_for(installation_id: str, issue_key: str) -> list[dict]:
+    """For Rovo chat: the latest run's failures on this work item that happened before."""
+    async with db.pool.connection() as conn:
+        rows = await (await conn.execute(
+            """select f.position, c.criterion, f.analysis from failure_analyses f
+               join criterion_results c on c.run_id = f.run_id and c.position = f.position
+               where f.run_id = (select id from runs where installation_id = %s
+                                   and issue_key = %s and purpose = 'test'
+                                 order by created_at desc limit 1)
+               order by f.position""", (installation_id, issue_key))).fetchall()
+    return [{"position": p, "criterion": c, "headline": (a or {}).get("headline"),
+             "seenBefore": (a or {}).get("seenBefore")} for p, c, a in rows]
 
 
 async def for_run(conn, run_id: str) -> dict[int, dict]:

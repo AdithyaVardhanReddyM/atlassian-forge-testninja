@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 STATUSES = ("passed", "failed", "could_not_verify", "not_tested", "overridden")
+WAITING_PREFIX = "Waiting for a person"
 
 
 def _plural(n: int, word: str) -> str:
@@ -44,13 +45,25 @@ def summary_sentence(results: list[dict], state: str = "finished") -> str:
     if state == "error":
         return "The run could not finish."
     tested = c["passed"] + c["failed"] + c["overridden"]
-    if total == 0 or tested == 0 and c["could_not_verify"] == 0:
+    # Checks a person does by hand and has not done yet (personchecks.py).
+    waiting = sum(1 for r in results if r.get("status") == "could_not_verify"
+                  and (r.get("blocker") or "").startswith(WAITING_PREFIX))
+    if waiting:
+        c["could_not_verify"] -= waiting
+        results = [r for r in results if not (r.get("status") == "could_not_verify" and
+                                              (r.get("blocker") or "").startswith(WAITING_PREFIX))
+                   ] + [r for r in results if r.get("status") == "could_not_verify" and
+                        (r.get("blocker") or "").startswith(WAITING_PREFIX)]
+    person = f"{waiting} waiting for a person to check by hand" if waiting else ""
+    if total == 0 or tested == 0 and c["could_not_verify"] == 0 and not waiting:
         return "Nothing tested."
+    if tested == 0 and not c["could_not_verify"]:
+        return person[0].upper() + person[1:] + "."
     if tested == 0:
         blocker = next((r.get("blocker") or r.get("observed") for r in results
                         if r.get("status") == "could_not_verify"), None)
         tail = f" ({_short(blocker)})" if blocker else ""
-        return f"Nothing could be verified{tail}."
+        return f"Nothing could be verified{tail}" + (f", {person}." if person else ".")
     parts = [f"{c['passed']} of {_plural(total, unit)} passed"]
     if c["overridden"]:
         parts.append(f"{c['overridden']} accepted by a reviewer")
@@ -63,6 +76,8 @@ def summary_sentence(results: list[dict], state: str = "finished") -> str:
         parts.append(f"{c['could_not_verify']} could not be verified{tail}")
     if c["not_tested"]:
         parts.append(f"{c['not_tested']} not tested")
+    if person:
+        parts.append(person)
     return ", ".join(parts) + "."
 
 

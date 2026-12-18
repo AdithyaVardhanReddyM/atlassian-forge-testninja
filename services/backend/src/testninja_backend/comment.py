@@ -423,6 +423,11 @@ def result_label(r: dict, run: dict | None, branch: str) -> str:
                                                                   "**Failed**")
     if r["status"] == "pending":
         return "Testing" if run and run["state"] in ("queued", "running") else "Waiting"
+    if r["status"] == "could_not_verify" and (r.get("by_person") or str(
+            r.get("blocker") or "").startswith("Waiting for a person")):
+        return "Waiting for a person"
+    if r.get("checked_by") and r["status"] == "passed":
+        return "Passed, checked by hand"
     return {"passed": "Passed", "could_not_verify": "Could not verify",
             "not_tested": "Not tested", "overridden": "Accepted"}.get(r["status"], r["status"])
 

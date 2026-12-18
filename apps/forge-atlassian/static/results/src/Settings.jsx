@@ -8,6 +8,7 @@
 // Each tab loads its own data, so a slow call on one tab never holds up another.
 import React, { useEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
+import { view } from '@forge/bridge';
 import {
   Bell, BookOpen, Bot, Earth, FlaskConical, MessagesSquare, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
 } from 'lucide-react';
@@ -38,6 +39,17 @@ export default function Settings() {
   const [hostsOk, setHostsOk] = useState(null);
   const [previewProblems, setPreviewProblems] = useState(null);
   const [checkRequest, setCheckRequest] = useState(0);
+
+  // A tab in the page's address (/hosts, /sample…) opens it: the TestNinja page's welcome links
+  // here.
+  useEffect(() => {
+    try {
+      view.createHistory?.().then((h) => {
+        const first = (h.location?.pathname || '').split('/').filter(Boolean)[0];
+        if (first) setTab(first);
+      }).catch(() => {});
+    } catch { /* outside Jira */ }
+  }, []);
 
   // Small status marks on the tabs: account count, whether a workspace is connected.
   useEffect(() => {
