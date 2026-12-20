@@ -368,6 +368,8 @@ async def analyse_run(run_id: str, positions: list[int] | None = None) -> int:
             "newInPr": p.get("main_status") in ("passed", "absent"),
         }
         try:
+            if p["status"] != "failed":       # a check that could not run has no failure to match
+                raise LookupError("not a failure")
             async with db.pool.connection() as conn:
                 result["seenBefore"] = await seen_before(
                     conn, installation_id, run_id, issue_key, p["criterion"], result)
@@ -401,12 +403,35 @@ def _similar(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def _cause(analysis: dict) -> str:
+    """The signature of the event an analysis marked as the cause, for a request or an error
+    (not a tester's note, which is free text)."""
+    for e in analysis.get("events") or []:
+        if e.get("role") == "cause" and e.get("kind") in ("request", "console", "error", "api"):
+            title = re.sub(r"https?://[^/\s]+", "", (e.get("title") or "").lower())
+            title = re.sub(r"\b[0-9a-f]{7,}\b|\b\d{4,}\b|[\"'“”‘’`]", " ", title)
+            return f"{e.get('kind')}: " + re.sub(r"\s+", " ", title).strip()
+    return ""
+
+
 def _files(diff: str, limit: int = 6) -> list[str]:
     out = []
     for m in re.finditer(r"^diff --git a/(\S+) b/(\S+)", diff or "", re.M):
         if m.group(2) not in out:
             out.append(m.group(2))
     return out[:limit]
+
+
+async def _fix_for(conn, installation_id: str, key: str, at, criterion: str):
+    """What fixed an earlier failure: the first later run of that work item where the same
+    check passed (run id, time, pull request id, commit), or None."""
+    return await (await conn.execute(
+        """select r.id, r.created_at, r.pull_request_id, r.commit_sha
+           from runs r join criterion_results c on c.run_id = r.id
+           where r.installation_id = %s and r.issue_key = %s and r.purpose = 'test'
+             and r.created_at > %s and c.status = 'passed' and lower(c.criterion) = lower(%s)
+           order by r.created_at limit 1""",
+        (installation_id, key, at, criterion))).fetchone()
 
 
 async def seen_before(conn, installation_id: str, run_id: str, issue_key: str, criterion: str,
@@ -419,6 +444,7 @@ async def seen_before(conn, installation_id: str, run_id: str, issue_key: str, c
            from failure_analyses f join runs r on r.id = f.run_id
            join criterion_results c on c.run_id = f.run_id and c.position = f.position
            where r.installation_id = %s and r.purpose = 'test' and f.run_id <> %s
+             and c.status = 'failed'
              and r.created_at < (select created_at from runs where id = %s)
              and r.created_at > now() - interval '180 days'
            order by r.created_at desc limit 300""",
@@ -426,32 +452,42 @@ async def seen_before(conn, installation_id: str, run_id: str, issue_key: str, c
     head = _signature(result.get("headline"))
     kind = (result.get("errorType") or "").lower()
     crit = _signature(criterion)
-    best, score = None, 0.0
+    cause = _cause(result)
+    by_item: dict[str, tuple[float, tuple]] = {}
     for prev_run, pos, a, key, at, prev_crit in rows:
         a = a or {}
         same_kind = kind and (a.get("errorType") or "").lower() == kind
         s_head = _similar(head, _signature(a.get("headline")))
         s_crit = _similar(crit, _signature(prev_crit))
-        sc = max(s_head * (1.0 if same_kind else 0.75), s_crit * 0.9 if s_head > 0.35 else 0)
+        # The event the analysis marked as the cause ("POST /api/x answered 500") is the
+        # steadiest signature: headlines are written afresh each time and word it differently.
+        prev_cause = _cause(a)
+        same_cause = bool(cause) and cause == prev_cause
+        sc = max(s_head * (1.0 if same_kind else 0.75), s_crit * 0.9 if s_head > 0.35 else 0,
+                 (0.95 if same_kind else 0.7) if same_cause else 0)
         if key == issue_key and s_crit > 0.9:
             sc = max(sc, 0.8)                          # the same check failing again
-        if sc > score:
-            best, score = (prev_run, pos, a, key, at, prev_crit), sc
-    if not best or score < 0.62:
+        if sc >= 0.62 and sc > by_item.get(key, (0.0, None))[0]:
+            by_item[key] = (sc, (prev_run, pos, a, key, at, prev_crit))
+    if not by_item:
         return None
+    # Of the close matches (one per work item), show one that was fixed when there is one:
+    # what fixed it last time is the useful part. Otherwise the closest match.
+    ranked = sorted(by_item.values(), key=lambda m: -m[0])
+    top = ranked[0][0]
+    best, fix = ranked[0][1], None
+    for sc, cand in ranked[:5]:
+        if sc < top - 0.1:
+            break
+        found = await _fix_for(conn, installation_id, cand[3], cand[4], cand[5])
+        if found:
+            best, fix = cand, found
+            break
     prev_run, pos, a, key, at, prev_crit = best
     count = sum(1 for r in rows if r[3] == key and _similar(_signature(r[5]), _signature(prev_crit)) > 0.9)
     out = {"issueKey": key, "at": at.isoformat(), "criterion": prev_crit,
            "headline": a.get("headline"), "category": a.get("categoryLabel"),
            "sameItem": key == issue_key, "times": max(count, 1), "fixedBy": None}
-    # What fixed it: the first later run of that work item where the same check passed.
-    fix = await (await conn.execute(
-        """select r.id, r.created_at, r.pull_request_id, r.commit_sha
-           from runs r join criterion_results c on c.run_id = r.id
-           where r.installation_id = %s and r.issue_key = %s and r.purpose = 'test'
-             and r.created_at > %s and c.status = 'passed' and lower(c.criterion) = lower(%s)
-           order by r.created_at limit 1""",
-        (installation_id, key, at, prev_crit))).fetchone()
     if fix and fix[2]:
         pr = await (await conn.execute(
             """select host, repo_full_name, pr_number, title, html_url, state, updated_at

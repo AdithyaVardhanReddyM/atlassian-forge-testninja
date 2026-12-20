@@ -581,7 +581,7 @@ async def test_web(backend: Backend, inputs: dict, criteria: list[dict], usage: 
                           + (f" from {place['name']}" if place else ""),
                           screen=slot(screen), at=video_at)
             completed = await within(run_agent_pass(state, task_message(
-                preview, criteria, viewport=screen, **common), 12 * len(criteria) + 8, usage),
+                preview, criteria, viewport=screen, **common), max(16 * len(criteria) + 10, 45), usage),
                 remaining - 30, usage)
             results += state.results
 

@@ -633,8 +633,9 @@ async def insert_and_launch(conn, *, installation_id: str, issue_key: str, ticke
     manual: set[str] = set()
     if purpose == "test":
         from .personchecks import manual_criteria
+        owner = (ticket.get("assignee") or ticket.get("reporter") or {}).get("accountId")
         manual = await manual_criteria(conn, installation_id, issue_key,
-                                       ticket.get("byHand") or [])
+                                       ticket.get("byHand") or [], owner)
     from .criteria import norm_criterion
     by_person = [norm_criterion(r[0]) in manual for r in rows]
     async with conn.transaction():

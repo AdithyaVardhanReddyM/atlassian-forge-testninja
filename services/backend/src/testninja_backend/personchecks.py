@@ -32,14 +32,19 @@ router = APIRouter()
 
 
 async def manual_criteria(conn, installation_id: str, issue_key: str,
-                          marked: list[str]) -> set[str]:
+                          marked: list[str], owner: str | None = None) -> set[str]:
     """The work item's criteria a person checks (normalised): those marked "[by hand]" on it
-    (recorded here, nobody assigned yet) and those handed to someone from the panel."""
+    and those handed to someone from the panel. A "[by hand]" check nobody was handed to
+    waits for `owner` (the work item's assignee, else its reporter), so it shows on their
+    For you page; anyone can still mark it in the panel."""
     for c in marked:
         await conn.execute(
-            """insert into person_checks (installation_id, issue_key, criterion_norm, criterion)
-               values (%s, %s, %s, %s) on conflict do nothing""",
-            (installation_id, issue_key, norm_criterion(c), c))
+            """insert into person_checks (installation_id, issue_key, criterion_norm, criterion,
+                                          assignee)
+               values (%s, %s, %s, %s, %s)
+               on conflict (installation_id, issue_key, criterion_norm) do update
+                 set assignee = coalesce(person_checks.assignee, excluded.assignee)""",
+            (installation_id, issue_key, norm_criterion(c), c, owner))
     rows = await (await conn.execute(
         "select criterion_norm from person_checks where installation_id = %s and issue_key = %s",
         (installation_id, issue_key))).fetchall()
