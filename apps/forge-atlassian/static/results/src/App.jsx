@@ -757,7 +757,8 @@ function RunHero({ run, runNumber, runCount, isLatest, busy, current, done, pass
               <div className="text-[15px] leading-[23px] text-fg-2">
                 {active
                   ? (currentRow ? <>Checking criterion {current}{isPhone(currentRow.screen) ? ` on ${screenInfo(currentRow.screen).label}` : ''}: <RichText text={currentRow.title || currentRow.criterion} className="inline [&_p]:inline" /></>
-                    : onlyPhones ? 'Starting the phones…' : 'Starting the browser…')
+                    : total > 0 && done >= total ? 'Every criterion is checked. Saving the recordings…'
+                      : onlyPhones ? 'Starting the phones…' : 'Starting the browser…')
                   : <RichText text={run.summary} />}
               </div>
               {active && (

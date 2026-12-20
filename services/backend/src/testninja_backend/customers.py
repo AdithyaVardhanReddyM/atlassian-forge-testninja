@@ -310,7 +310,7 @@ async def reproduce(body: Reproduce, ctx: Annotated[ForgeContext, Depends(forge_
 
 async def after_run(run_id: str) -> None:
     """A reproduction finished: reproduced (a check failed) or not; note it on the request."""
-    from .media import watch_url
+    from .media import has_recording, watch_url
     from .runs import load_run
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
@@ -325,7 +325,7 @@ async def after_run(run_id: str) -> None:
         run = await load_run(conn, run_id, installation_id, with_links=False)
     failed = [r for r in run["results"] if r["status"] == "failed"]
     unclear = [r for r in run["results"] if r["status"] == "could_not_verify"]
-    watch = watch_url(run_id) if (run.get("evidence") or {}).get("recordingSeconds") else None
+    watch = watch_url(run_id) if has_recording(run) else None
     if row[3] != "finished":
         state, note = "new", None
     elif failed:
@@ -432,7 +432,7 @@ def bug_adf(request_key: str, site: str, report: dict, run: dict, watch: str | N
 @router.post("/forge/jira/customer/bug")
 async def file_bug(body: FileBug, ctx: Annotated[ForgeContext, Depends(forge_context)],
                    tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
-    from .media import watch_url
+    from .media import has_recording, watch_url
     from .runs import load_run
     if not tokens.user:
         raise HTTPException(403, {"error": "Jira did not let TestNinja act for you. Reload the "
@@ -453,7 +453,7 @@ async def file_bug(body: FileBug, ctx: Annotated[ForgeContext, Depends(forge_con
         raise HTTPException(400, {"error": f"{body.projectKey} has no work type for bugs."})
     site = (ctx.site_url or "").rstrip("/")
     watch = watch_url(str(report["run_id"])) \
-        if (run.get("evidence") or {}).get("recordingSeconds") else None
+        if has_recording(run) else None
     created = await jira.post("/rest/api/3/issue", {"fields": {
         "project": {"key": body.projectKey}, "issuetype": {"id": bug["id"]},
         "summary": body.summary.strip(),
@@ -523,7 +523,7 @@ async def on_merged(pr: dict) -> None:
 async def fixed(installation_id: str, key: str, pr: dict, run_id: str | None,
                 approved_by: str | None) -> None:
     from .impact import json_completion
-    from .media import watch_url
+    from .media import has_recording, watch_url
     from .pullrequests import pr_url
     from .runs import load_run
     from .reports import site
@@ -534,7 +534,7 @@ async def fixed(installation_id: str, key: str, pr: dict, run_id: str | None,
     counts = (run or {}).get("counts") or {}
     total = len((run or {}).get("results") or [])
     passed = counts.get("passed", 0) + counts.get("overridden", 0)
-    watch = watch_url(run_id) if run and (run.get("evidence") or {}).get("recordingSeconds") \
+    watch = watch_url(run_id) if run and has_recording(run) \
         else None
     url = pr_url(pr)
     _, _, site_url = await site(installation_id)

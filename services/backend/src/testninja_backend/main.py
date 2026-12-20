@@ -66,7 +66,7 @@ from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.18.3"
+VERSION = "0.19.0"
 
 
 @asynccontextmanager

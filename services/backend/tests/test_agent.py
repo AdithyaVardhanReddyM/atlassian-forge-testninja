@@ -332,6 +332,9 @@ def test_reading_what_people_ask():
     a = parse_ask("@TestNinja criteria 2 and 4, and try a very long title")
     assert a.numbers == [2, 4] and a.steering
     assert parse_ask("what failed?").intent == "status"
+    assert parse_ask("@TestNinja why did PAY-88 fail?").intent == "status"
+    assert parse_ask("why is the split failing on Android?").intent == "status"
+    assert parse_ask("test it again, why did it fail").intent == "run"
     assert parse_ask("help").intent == "help"
     assert parse_ask("rerun the failed ones").failed_only
     assert parse_ask("check AC 1-3 on desktop and tablet").numbers == [1, 2, 3]

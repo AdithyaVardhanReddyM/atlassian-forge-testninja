@@ -68,6 +68,55 @@ async def default_account_id(conn, installation_id: str) -> str | None:
     return str(row[0]) if row else None
 
 
+def _host(url: str | None) -> str:
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+async def account_for_app(conn, installation_id: str, *, preview: str | None,
+                          repo_full_name: str | None, last_used: str | None = None
+                          ) -> str | None:
+    """The test account for one app on a site that tests several: the account whose sign-in
+    address is this app (its preview, or an address the repository was deployed to), else the
+    account this pull request used last, else the site's default. Without this a site with
+    two apps signed in to the second with the first app's account."""
+    hosts = {_host(preview)} - {""}
+    if repo_full_name:
+        rows = await (await conn.execute(
+            """select distinct url from deployments where jira_installation = %s
+                 and lower(repo_full_name) = lower(%s) and url is not null
+                 and superseded_at is null limit 50""",
+            (installation_id, repo_full_name))).fetchall()
+        hosts |= {_host(u) for (u,) in rows} - {""}
+    accounts = await (await conn.execute(
+        """select id, login_url, is_default from test_accounts where installation_id = %s
+           order by is_default desc, created_at""", (installation_id,))).fetchall()
+    matching = [str(a[0]) for a in accounts if _host(a[1]) and _host(a[1]) in hosts]
+    if last_used and last_used in matching:
+        return last_used
+    if matching:
+        return matching[0]
+    # Not an account that belongs to another app: one whose sign-in page is where another
+    # repository deploys, or, for a run on phones only (no web preview), any account with a
+    # web sign-in page.
+    others: set[str] = set()
+    if repo_full_name:
+        rows = await (await conn.execute(
+            """select distinct url from deployments where jira_installation = %s
+                 and lower(repo_full_name) <> lower(%s) and url is not null limit 200""",
+            (installation_id, repo_full_name))).fetchall()
+        others = {_host(u) for (u,) in rows} - {""} - hosts
+    phones_only = not preview
+    usable = [str(a[0]) for a in accounts
+              if not (_host(a[1]) and (_host(a[1]) in others or phones_only))]
+    if last_used and last_used in usable:
+        return last_used
+    return usable[0] if usable else None
+
+
 @router.post("/forge/settings/accounts/list")
 async def accounts_list(ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
     from .runs import upsert_installation

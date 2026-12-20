@@ -33,7 +33,10 @@ export default function PullRequestCard({ context }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [target.repository, target.pullRequest]);
   useEffect(() => { load(); }, [load]);
-  const active = data?.run && ['queued', 'running'].includes(data.run.state);
+  // A new pull request is unseen for the few seconds before TestNinja's webhook arrives; keep
+  // asking then too, so the card turns into the running test without a page reload.
+  const active = (data?.run && ['queued', 'running'].includes(data.run.state))
+    || data?.state === 'unseen';
   useEffect(() => {
     if (!active) return undefined;
     const t = setInterval(load, 6000);

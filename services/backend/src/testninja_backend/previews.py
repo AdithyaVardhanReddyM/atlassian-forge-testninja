@@ -621,7 +621,10 @@ async def discover(conn, *, jira: str | None, host: str, repo_uuid: str | None,
     # to each new build, so an older build could be tested as this commit.
     unknown_comment_links: list[str] = []
     if not candidates and not found.blocked and not waiting_on and not vercel.builds(statuses):
-        texts = [(t, "comment") for t in reversed(comments or [])] + \
+        # Vercel's own bot comment ("[vc]: ...") links the branch's address even when Vercel
+        # skipped or cancelled this commit's build: Vercel previews come from its statuses.
+        texts = [(t, "comment") for t in reversed(comments or [])
+                 if not (t or "").lstrip().startswith("[vc]:")] + \
                 [(description or "", "description")]
         for text, source in texts:
             for url in links_in(text):
@@ -747,10 +750,12 @@ async def report_deployment(body: DeploymentReport,
                 await conn.execute(
                     """update pull_requests set preview_url = null, preview_source = null
                        where jira_installation = %s and state = 'open' and preview_url = %s
-                         and not (head_commit like %s || '%%')
+                         and not (head_commit like %s || '%%'
+                                  or (length(head_commit) >= 7
+                                      and %s like head_commit || '%%'))
                          and not exists (select 1 from runs r where r.pull_request_id =
                                          pull_requests.id and r.commit_sha = pull_requests.head_commit)""",
-                    (jira, url, commit))
+                    (jira, url, commit, commit))
             await conn.execute(
                 """insert into deployments (jira_installation, host, repo_uuid, repo_full_name,
                                             commit_sha, url, environment, source, source_detail,
@@ -767,8 +772,9 @@ async def report_deployment(body: DeploymentReport,
             """select id, pr_number from pull_requests
                where jira_installation = %s and host = %s and state = 'open'
                  and (repo_uuid = %s or lower(repo_full_name) = lower(%s))
-                 and head_commit like %s || '%%'""",
-            (jira, body.host, repo_uuid, body.repository, commit))).fetchall()
+                 and (head_commit like %s || '%%'
+                      or (length(head_commit) >= 7 and %s like head_commit || '%%'))""",
+            (jira, body.host, repo_uuid, body.repository, commit, commit))).fetchall()
     for pr_id, _ in rows:
         in_background(sync(str(pr_id)))
     numbers = [n for _, n in rows]

@@ -20,7 +20,11 @@ _RANGE = re.compile(r"(\d{1,2})\s*(?:-|to)\s*(\d{1,2})")
 _FAILED = re.compile(r"\b(the\s+)?(failed|failing|failures?|broken)\b(\s+(ones|criteria|checks))?"
                      r"(?!\s+in\b)", re.I)
 _STATUS = re.compile(r"\b(status|results?|what\s+(failed|passed|happened)|did\s+it\s+pass|"
-                     r"how\s+did\s+it\s+go|summary|report)\b", re.I)
+                     r"how\s+did\s+it\s+go|summary|report|"
+                     # "why did PAY-88 fail?", "why is the split failing?", "what went wrong"
+                     r"why\s+(did|does|do|is|was|are|were|has|have)\b[^?!\n]{0,200}?"
+                     r"\b(fail(s|ed|ing)?|break(s|ing)?|broke|broken)|"
+                     r"what\s+(went\s+wrong|broke|is\s+broken|is\s+failing))\b", re.I)
 _RUN = re.compile(r"\b(re-?test|re-?run|test|run|check|verify|try|again|go)\b", re.I)
 _HELP = re.compile(r"^\s*(help|\?|what can you do)\s*[?.!]*\s*$", re.I)
 _MENTION = re.compile(r"(^|\s)@[\w.\-]+(\s+[A-Z][\w\-]*)?")

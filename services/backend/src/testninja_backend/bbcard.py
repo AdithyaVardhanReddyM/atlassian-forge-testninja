@@ -116,7 +116,7 @@ async def _card(conn, ctx: ForgeContext, pr: dict | None) -> dict:
             "position": r["position"], "criterion": r["criterion"], "status": r["status"],
             "mainStatus": r.get("main_status"), "screen": r["screen"], "place": r["place"],
             "expected": d.get("expected"), "observed": d.get("observed"),
-            "watch": watch_url(str(run["id"]), r["position"])
+            "watch": watch_url(str(run["id"]), r["position"], for_pr=True)
             if media and run and (info.get("evidence") or {}).get("recording") else None,
         })
     self_ok = await self_approval_allowed(conn, pr["jira_installation"])
@@ -140,7 +140,7 @@ async def _card(conn, ctx: ForgeContext, pr: dict | None) -> dict:
                 "trigger": run["trigger"],
                 "counts": {"passed": c["passed"] + c["overridden"], "failed": c["failed"],
                            "unverified": c["could_not_verify"], "total": len(st["results"])},
-                "watch": watch_url(str(run["id"])) if media and
+                "watch": watch_url(str(run["id"]), for_pr=True) if media and
                 (info.get("evidence") or {}).get("recording") else None,
                 "live": info.get("live") if run["state"] in ("queued", "running") else None,
                 "error": info.get("error") if run["state"] == "error" else None}

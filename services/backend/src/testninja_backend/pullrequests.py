@@ -65,6 +65,10 @@ TAG = re.compile(r"<[^>]+>")
 SCREEN_ONLY = re.compile(r"\b(on|in|with|using)?\s*(a|an|the)?\s*(phone|mobile|tablet|ipad|"
                          r"android|ios|iphone|both platforms)"
                          r"([- ]sized)?(\s+(screen|size|viewport|app|emulator|simulator))?\b")
+# "on every browser and every screen size", "in Firefox and Safari": screens, not instructions.
+BROWSER_ONLY = re.compile(r"\b(on|in|with|using|across)?\s*(every|all|each|other|the|both)?\s*"
+                          r"(browsers?|screen[- ]sizes?|screens?|sizes?|devices?|firefox|edge|"
+                          r"safari|chrome)\b")
 BITBUCKET_API = os.environ.get("TESTNINJA_BITBUCKET_API", "https://api.atlassian.com/ex/bitbucket")
 _background: set[asyncio.Task] = set()
 # How long a pull request waits for its other platforms' app builds after the first arrives.
@@ -168,8 +172,8 @@ def parse_command(text: str) -> dict | None:
     places = places_in(low)
     # "on a phone" or "from Germany" alone only set the screen or the place; they are not an
     # instruction for the tester.
-    if not SCREEN_ONLY.sub("", re.sub(r"\b(and|desktop|laptop)\b", "", strip_places(low))
-                           ).strip(" ,.;:!-"):
+    if not BROWSER_ONLY.sub("", SCREEN_ONLY.sub("", re.sub(r"\b(and|desktop|laptop)\b", "",
+                                                        strip_places(low)))).strip(" ,.;:!-"):
         rest = ""
     return {"action": "rerun", "steering": rest[:2000] or None, "viewport": screens[0],
             "screens": screens, "places": places}
@@ -811,13 +815,17 @@ async def launch_for_pr(conn, pr: dict, *, trigger: str, triggered_by: str | Non
     screens = web + platforms
     # The account the last run on this pull request used, else the site's default. None for a
     # fork: its preview runs code from outside the team, which could capture the password.
-    account = None if pr.get("from_fork") else await (await conn.execute(
-        """select test_account_id from runs where pull_request_id = %s and purpose = 'test'
-             and test_account_id is not null order by created_at desc limit 1""",
-        (pr["id"],))).fetchone() or await (await conn.execute(
-        """select id from test_accounts where installation_id = %s
-           order by is_default desc, created_at limit 1""",
-        (pr["jira_installation"],))).fetchone()
+    account = None
+    if not pr.get("from_fork"):
+        from .accounts import account_for_app
+        last = await (await conn.execute(
+            """select test_account_id from runs where pull_request_id = %s and purpose = 'test'
+                 and test_account_id is not null order by created_at desc limit 1""",
+            (pr["id"],))).fetchone()
+        picked = await account_for_app(
+            conn, pr["jira_installation"], preview=pr.get("preview_url"),
+            repo_full_name=pr.get("repo_full_name"), last_used=str(last[0]) if last else None)
+        account = (picked,) if picked else None
     criteria, picked, impact = await with_impact(conn, pr, ticket, web=bool(web))
     # Places: those the comment named, else the site's default places for automatic runs.
     if places is None:
@@ -940,6 +948,8 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
         return ((pr.get("preview_note") or f"There is no preview or app build for commit "
                                             f"`{short}` yet.")
                 + " TestNinja tests it as soon as one is ready.")
+    from .runs import expire_stale_runs
+    await expire_stale_runs(conn)    # a runner that died must not block every re-run
     active = await (await conn.execute(
         """select 1 from runs where pull_request_id = %s and purpose = 'test'
            and state in ('queued', 'running') limit 1""", (pr["id"],))).fetchone()
@@ -955,7 +965,14 @@ async def run_command(conn, pr: dict, actor: str | None, cmd: dict) -> str:
         return f"TestNinja could not start a run: {problem}."
     from .screens import describe
     screen = describe(cmd.get("screens") or [cmd.get("viewport", "desktop")])
-    reply = f"Testing commit `{short}` again{screen}."
+    where = ""
+    if cmd.get("places"):
+        from .places import labels
+        names = list((await labels(conn, pr["jira_installation"], cmd["places"])).values())
+        if names:
+            where = " from " + (", ".join(names[:-1]) + " and " + names[-1]
+                                if len(names) > 1 else names[0])
+    reply = f"Testing commit `{short}` again{screen}{where}."
     if cmd.get("steering"):
         reply += f" Instructions passed to the tester: \"{cmd['steering']}\""
     return reply + " The TestNinja comment updates when the run finishes."
@@ -1119,9 +1136,20 @@ BASELINE_STEERING = (
     "not behave as the criterion says.")
 
 
+# Testers do not always use the exact phrase; these say the same thing ("No split-a-bill screen
+# exists on this build", "the screen does not exist in this build").
+ABSENT_WORDS = re.compile(
+    r"\b(not (on|in) this (branch|build|version)|do(es)?\s?n[o']t exist|"
+    r"(is|are) not (there|present|available) (on|in) this|"
+    r"(there is|there's) no [\w\s-]{1,40}(screen|page|button|option|field|feature|flow)|"
+    r"no [\w\s-]{1,40}(screen|page|button|option|field|feature|flow|line)s? (exists?|on this|in this))",
+    re.I)
+
+
 def baseline_status(status: str, blocker: str | None) -> str:
     """The main-branch result for a criterion: "absent" when the branch lacks the feature."""
-    if status == "could_not_verify" and ABSENT_BLOCKER in (blocker or "").lower():
+    text = (blocker or "").lower()
+    if status == "could_not_verify" and (ABSENT_BLOCKER in text or ABSENT_WORDS.search(text)):
         return "absent"
     return status
 

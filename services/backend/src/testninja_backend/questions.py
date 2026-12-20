@@ -399,6 +399,14 @@ async def after_run(run_id: str) -> None:
     signin = [(p, c, b) for p, c, b in blocked
               if b and SIGN_IN.search(b) and not UNTRUSTED.search(b)]
     if not signin:
+        # This run got past the sign-in (an account was added or fixed another way): an
+        # open sign-in question on the work item no longer needs an answer.
+        async with db.pool.connection() as conn:
+            await conn.execute(
+                """update questions set state = 'answered', answer = '{"note": "Signed in on a later run"}',
+                          answered_at = now(), form_token_hash = null
+                   where installation_id = %s and issue_key = %s and kind = 'sign_in'
+                     and state = 'open'""", (installation_id, key))
         return
     rejected = None
     if account:

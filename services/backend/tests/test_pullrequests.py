@@ -408,6 +408,12 @@ def test_commands_parse():
         "action": "rerun", "steering": None, "viewport": "desktop", "screens": ["desktop"],
         "places": ["de", "jp"]}
     assert parse_command("/testninja on a tablet-sized screen.")["steering"] is None
+    # Browsers and screen sizes alone are screens too, not instructions.
+    every = parse_command("/testninja re-run on every browser and every screen size")
+    assert every["steering"] is None and "safari" in every["screens"]
+    assert parse_command("/testninja re-run in Firefox and Safari")["steering"] is None
+    assert parse_command("/testninja re-run check the coupon field")["steering"] == \
+        "check the coupon field"
     # Only at the start of a line: mentioning the command in a sentence does nothing.
     assert parse_command("Comment /testninja re-run to test again") is None
     assert parse_command("no command here") is None

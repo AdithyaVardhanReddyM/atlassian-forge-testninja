@@ -164,8 +164,9 @@ async def run_agent_pass(state: RunState, message: str, max_calls: int, usage: d
                 (event.usage_metadata.thoughts_token_count or 0)
             usage["costUsd"] = round(usage["tokensIn"] / 1e6 * PRICE_IN
                                      + usage["tokensOut"] / 1e6 * PRICE_OUT, 4)
-            if usage["costUsd"] > MAX_COST_USD:
-                usage["limitHit"] = f"spending limit of ${MAX_COST_USD:.2f} reached"
+            cap = usage.get("capUsd", MAX_COST_USD)
+            if usage["costUsd"] > cap:
+                usage["limitHit"] = f"spending limit of ${cap:.2f} reached"
                 return
         for part in (event.content.parts if event.content else []):
             if part.function_call:
@@ -287,8 +288,11 @@ async def test_run(backend: Backend) -> None:
     account = inputs.get("account")
     password = await backend.password() if account and account.get("hasPassword") else None
     evidence = Evidence(inputs["evidencePrefix"])
+    # The spending limit is per screen and place: a run on six browsers, or from two
+    # countries, may spend what six or two single runs would.
+    tested = {(screen_of(c), c.get("place")) for c in inputs["criteria"]}
     usage = {"modelCalls": 0, "tokensIn": 0, "tokensOut": 0, "costUsd": 0.0,
-             "browserActions": 0}
+             "browserActions": 0, "capUsd": MAX_COST_USD * max(1, len(tested))}
     model = model_id()
     await backend.event(type="started", model=model)
     t0 = time.monotonic()

@@ -661,7 +661,7 @@ def picture(r: dict, d: dict, ctx: dict, gh: bool) -> list[str]:
     """The step's clip (or screenshot), opening the recording at that step."""
     from .media import media_url, watch_url
     run_id = ctx["run_id"]
-    watch = watch_url(run_id, r["position"]) if (ctx.get("evidence") or {}).get("recording") \
+    watch = watch_url(run_id, r["position"], for_pr=True) if (ctx.get("evidence") or {}).get("recording") \
         else None
     name = (f"criterion-{r['position']}.gif" if d.get("clip")
             else f"criterion-{r['position']}.png" if d.get("shot") else None)

@@ -35,6 +35,11 @@ How to work:
 - The browser is already open on the preview app. Call `snapshot` to see the page as an
   accessibility tree; elements have references like @e3 that `click` and `fill` accept.
 - Take a fresh snapshot after every action that changes the page; references can change.
+- The snapshot lists interactive elements only: plain text such as prices, totals, counts,
+  dates and messages is not in it. Before you report any such value, read it from the page
+  after the action with `read_text` (a CSS selector such as `[data-testid=total]`, or a
+  region such as "main" or "aside"). Never infer a value from option labels, from what the
+  criterion says, or from an earlier reading.
 - Test each criterion by doing what a user would do, and observe the outcome yourself.
   Never assume a behaviour works because the code or the criterion says it should.
 - Work through the criteria in order. As soon as you finish testing one, call

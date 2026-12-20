@@ -89,7 +89,8 @@ def screen_url(run_id: str) -> str:
 
 async def _frames(conn, run_id: str) -> list[str]:
     rows = await (await conn.execute(
-        "select screen from run_frames where run_id = %s and at > now() - interval '2 minutes'",
+        "select screen from run_frames where run_id = %s and at > now() - interval '2 minutes' "
+        "order by screen",
         (run_id,))).fetchall()
     return [r[0] for r in rows]
 
@@ -291,11 +292,24 @@ body.embed main{display:block;padding:0;height:100%}
 .tab[aria-selected=true]{color:var(--fg);border-color:var(--fg)}
 .bar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)}
 .url{flex:1;min-width:0;height:28px;display:flex;align-items:center;padding:0 10px;border-radius:8px;background:var(--bg);color:var(--fg2);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#f4f4f2;position:relative}
+.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#f4f4f2;position:relative;container-type:size}
 .stage img,.stage video{max-width:100%;max-height:100%;display:block}
+.stage [hidden]{display:none!important}
 .stage>div{height:100%;max-width:100%;display:flex;align-items:center;justify-content:center}
-.stage .phone img{max-height:calc(100vh - 220px);border-radius:28px;border:8px solid #1e1f21}
-body.embed .stage .phone img{max-height:520px}
+/* Phones are drawn as the device: --H is the screen's height, everything else follows it, so the
+   phone fits the stage whatever its size (the Jira panel's frame is small). */
+.stage .phone{--H:min(calc(100cqh - 44px),780px)}
+.dev{position:relative;flex:none;background:#0c0c0e;padding:calc(var(--H)*.017);border-radius:calc(var(--H)*.083);box-shadow:inset 0 0 0 1px #2c2c2e,0 0 0 2px #8f8c86,0 0 0 3px #5e5c58,0 6px 18px rgba(30,31,33,.12)}
+.dev.android{padding:calc(var(--H)*.019);border-radius:calc(var(--H)*.06);box-shadow:inset 0 0 0 1px #2c2c2e,0 0 0 2px #3a3b3d,0 6px 18px rgba(30,31,33,.12)}
+.dev .scr{position:relative;height:var(--H);aspect-ratio:var(--ar,1206/2622);border-radius:calc(var(--H)*.066);overflow:hidden;background:#000}
+.dev.android .scr{aspect-ratio:var(--ar,1080/2400);border-radius:calc(var(--H)*.043)}
+.dev .scr img,.dev .scr video{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;background:#000}
+.dev .island{position:absolute;z-index:1;top:calc(var(--H)*.0125);left:50%;transform:translateX(-50%);width:31%;height:calc(var(--H)*.042);border-radius:999px;background:#000;pointer-events:none}
+.dev.android .island{width:calc(var(--H)*.024);height:calc(var(--H)*.024);top:calc(var(--H)*.016)}
+.dev .key{position:absolute;width:3px;border-radius:2px;background:#77746e}
+.dev.android .key{background:#3a3b3d}
+.dev .key.l{left:-4px;border-radius:2px 0 0 2px}.dev .key.r{right:-4px;border-radius:0 2px 2px 0}
+.dev .wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#8e8e93;font-size:12px;text-align:center;padding:0 16%}
 .empty{color:var(--muted);font-size:13px;text-align:center;padding:40px}
 .foot{padding:8px 12px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between}
 body.embed .card{border:0;border-radius:0;height:100%}
@@ -329,7 +343,7 @@ const LOGO={
   android:svg('<path fill="#3DDC84" d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.86 3.22a11.4 11.4 0 0 0-9.84 0L5.22 5.92a.38.38 0 1 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/>'),
 };
 const ICON={action:'M5 3l14 9-6 1-3 6z',say:'M4 5h16v10H9l-5 4z',api:'M7 7h10M7 7l3-3M7 7l3 3M17 17H7m10 0l-3-3m3 3l-3 3',check:'M5 12l4 4L19 6',value:'M6 4h12v16l-6-4-6 4z',result:'M12 3a9 9 0 100 18 9 9 0 000-18z',screen:'M3 5h18v12H3zM8 21h8',page:'M6 3h9l4 4v14H6z',proposal:'M12 5v14M5 12h14',mismatch:'M12 4l9 16H3zM12 10v4M12 17v.5'};
-let after=0,data=null,steps=[],current=null,sources={},latest={},follow=true,video=null,timer=null;
+let after=0,data=null,steps=[],current=null,sources={},latest={},follow=true,video=null,timer=null,shown=null,shownTabs=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const clock=s=>s==null?'':`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
@@ -344,7 +358,25 @@ async function poll(){
 function screensOf(d){
   if(!d)return[];
   if(!d.active)return d.recordings.map(r=>r.screen);
-  return [...new Set([...Object.keys(d.streams),...d.frames])];
+  // Always in the run's own screen order (Android before iPhone, say), whatever order the
+  // streams and pictures arrive in, so the tabs never swap places between updates.
+  const order=(d.screens||[]).map(base),rank=s=>{const i=order.indexOf(base(s));return i<0?99:i};
+  return [...new Set([...Object.keys(d.streams),...d.frames])].sort((a,b)=>rank(a)-rank(b)||(a<b?-1:a>b?1:0));
+}
+// The phone as a device: an iPhone (the app on iOS, Safari on iPhone) or an Android phone, with its
+// screen inside. `inner` is the screen's picture or video.
+function device(screen,inner){
+  const ios=base(screen)!=='android';
+  const keys=ios?'<i class="key l" style="top:16%;height:4%"></i><i class="key l" style="top:24%;height:7.5%"></i><i class="key l" style="top:33.5%;height:7.5%"></i><i class="key r" style="top:27%;height:11%"></i>'
+    :'<i class="key r" style="top:20%;height:6%"></i><i class="key r" style="top:31%;height:12%"></i>';
+  return `<div class="phone"><div class="dev ${ios?'ios':'android'}" id="dev">${keys}<div class="scr">${inner}<i class="island"></i></div></div></div>`;
+}
+// Sizes the device to the picture's own shape once it is known.
+function fit(w,h){const d=$('dev');if(d&&w&&h)d.style.setProperty('--ar',w+'/'+h)}
+function waitText(d){
+  if(d.results.length&&d.results.every(r=>r.status!=='pending'))return 'Finishing up: saving the recordings…';
+  const s=(d.screens||[]).map(base);
+  return s.length&&s.every(x=>PHONES.includes(x))?'Starting the phones…':'Starting the browser…';
 }
 function render(){
   const d=data;if(!d)return;
@@ -359,8 +391,12 @@ function render(){
   }
   const screens=screensOf(d);
   if(!current||!screens.includes(current))current=screens[0]||null;
-  $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${lg(s)}${esc(nm(s))}</button>`).join('');
-  $('tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{current=b.dataset.s;video=null;show()});
+  const tabsKey=screens.join(',')+'|'+current;
+  if(tabsKey!==shownTabs){
+    shownTabs=tabsKey;
+    $('tabs').innerHTML=screens.map(s=>`<button class="tab" role="tab" aria-selected="${s===current}" data-s="${s}">${lg(s)}${esc(nm(s))}</button>`).join('');
+    $('tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{current=b.dataset.s;video=null;render()});
+  }
   $('tabs').style.display=screens.length>1?'flex':'none';
   connect(d);show();
   if(d.startedAt){const end=d.finishedAt?new Date(d.finishedAt):new Date();$('clock').textContent='Duration '+clock((end-new Date(d.startedAt))/1000)}
@@ -398,37 +434,67 @@ function connect(d){
   }
   if(!d.active)for(const s in sources){sources[s].close();delete sources[s]}
 }
+// Builds the screen only when what it shows changes (another tab, live to recording); every poll
+// after that only updates it, so the picture never blinks.
 function show(){
   const d=data,stage=$('stage');
-  if(!current){stage.innerHTML=`<div class="empty">${d&&d.active?'Starting the browser…':'No recording for this run.'}</div>`;$('badge').style.display='none';return}
-  const phone=PHONES.includes(current);
+  if(!current){
+    const text=d&&d.active?waitText(d):'No recording for this run.';
+    if(shown!=='wait:'+text){shown='wait:'+text;stage.innerHTML=`<div class="empty">${esc(text)}</div>`}
+    $('badge').style.display='none';return;
+  }
+  const phone=PHONES.includes(base(current)),key=(d.active?'live:':'rec:')+current;
   if(d.active){
     $('badge').textContent='Live';$('badge').className='pill live';$('badge').style.display='';
-    if(phone&&!(current in d.streams)){
-      stage.innerHTML=`<div class="phone"><img id="frame" alt="${esc(NAMES[current])} screen"></div>`;
-      $('frame').src=`/live/${RUN}/frame/${current}?k=${KEY}&t=${Date.now()}`;$('url').textContent=NAMES[current];
-      $('note').textContent='Updates every few seconds';
-    }else{
-      stage.innerHTML=`<img id="frame" alt="The page being tested">`;paint();$('note').textContent='Live view of the browser TestNinja is driving';
+    const picture=phone&&!(current in d.streams);
+    if(shown!==key){
+      shown=key;
+      if(phone){
+        stage.innerHTML=device(current,`<div class="wait" id="pwait">Waiting for the first picture…</div><img id="frame" alt="${esc(nm(current))} screen" hidden>`);
+      }else{
+        stage.innerHTML=`<img id="frame" alt="The page being tested">`;
+      }
+      if(picture){$('url').textContent=nm(current);refreshPhone()}
     }
+    if(picture)$('note').textContent='Updates every few seconds';
+    else{paint();$('note').textContent=phone?'Live view of the phone':'Live view of the browser TestNinja is driving'}
   }else{
     const rec=d.recordings.find(r=>r.screen===current);
-    $('badge').textContent='Recording';$('badge').className='pill';
-    stage.innerHTML=rec?`<div class="${phone?'phone':''}"><video id="video" src="${esc(rec.url)}" controls playsinline preload="metadata"></video></div>`:'<div class="empty">No recording for this screen.</div>';
-    video=$('video');$('url').textContent=d.previewUrl||'';$('note').textContent=EMBED?'':'Click a step to watch it';
+    $('badge').textContent='Recording';$('badge').className='pill';$('badge').style.display='';
+    if(shown!==key){
+      shown=key;
+      const v=rec?`<video id="video" src="${esc(rec.url)}" controls playsinline preload="metadata"></video>`:'';
+      stage.innerHTML=!rec?'<div class="empty">No recording for this screen.</div>':phone?device(current,v):v;
+      video=$('video');
+      if(video&&phone)video.addEventListener('loadedmetadata',()=>fit(video.videoWidth,video.videoHeight));
+    }
+    $('url').textContent=phone?nm(current):(d.previewUrl||'');$('note').textContent=EMBED?'':'Click a step to watch it';
   }
 }
 function paint(){
   const f=latest[current]||{};const img=$('frame');
-  if(img&&f.img){img.src=f.img}
+  if(img&&f.img&&img.src!==f.img){
+    img.onload=()=>{img.hidden=false;const w=$('pwait');if(w)w.remove();if(PHONES.includes(base(current)))fit(img.naturalWidth,img.naturalHeight)};
+    img.src=f.img;
+  }
   if(f.url)$('url').textContent=f.url;
+}
+// A phone's next picture loads off screen and replaces the shown one only once it is ready.
+function refreshPhone(){
+  const img=$('frame');if(!img||!current)return;
+  const want=current,next=new Image();
+  next.onload=()=>{
+    if($('frame')!==img||current!==want)return;
+    img.src=next.src;img.hidden=false;const w=$('pwait');if(w)w.remove();fit(next.naturalWidth,next.naturalHeight);
+  };
+  next.src=`/live/${RUN}/frame/${encodeURIComponent(want)}?k=${KEY}&t=${Date.now()}`;
 }
 function seek(screen,at){
   const b=base(screen),s=b&&['desktop','tablet','phone'].includes(b)?'chrome'+(plc(screen)?'@'+plc(screen):''):screen;
-  if(s&&data.recordings.some(r=>r.screen===s)&&s!==current){current=s;render()}
+  if(s&&data.recordings.some(r=>r.screen===s)&&s!==current){current=s;video=null;render()}
   const v=$('video');if(v){v.currentTime=Math.max(0,at-0.5);v.play().catch(()=>{})}
 }
-setInterval(()=>{if(data&&data.active&&PHONES.includes(current)&&!(current in data.streams)){const img=$('frame');if(img)img.src=`/live/${RUN}/frame/${current}?k=${KEY}&t=${Date.now()}`}},2500);
+setInterval(()=>{if(data&&data.active&&PHONES.includes(base(current))&&!(current in data.streams))refreshPhone()},2000);
 setInterval(()=>{if(data&&data.active&&data.startedAt)$('clock').textContent='Duration '+clock((new Date()-new Date(data.startedAt))/1000)},1000);
 poll();
 </script></body></html>

@@ -181,6 +181,37 @@ export function DeviceSelect({ platform, device, models = [], osVersions = [], o
 // Each phone's recording in a device frame, side by side. "Play both" starts them together;
 // picking a criterion moves every phone to its own check of that criterion, so the same step
 // can be compared on Android and iPhone.
+// A phone drawn as the device: an iPhone (Dynamic Island, titanium edge, its side buttons) or an
+// Android phone (punch-hole camera). Sizes are in container units, so it scales with its width.
+const KEYS = {
+  ios: [['l', 16, 4], ['l', 24, 7.5], ['l', 33.5, 7.5], ['r', 27, 11]],
+  android: [['r', 20, 6], ['r', 31, 12]],
+};
+export function PhoneFrame({ platform, className, children }) {
+  const ios = platform !== 'android';
+  return (
+    <div className={cn('w-full', className)} style={{ containerType: 'inline-size' }}>
+      <div className="relative" style={{
+        background: '#0c0c0e', padding: ios ? '3.7cqw' : '4.2cqw', borderRadius: ios ? '18cqw' : '13cqw',
+        boxShadow: ios ? 'inset 0 0 0 1px #2c2c2e, 0 0 0 2px #8f8c86, 0 0 0 3px #5e5c58, 0 4px 12px rgba(30,31,33,0.12)'
+          : 'inset 0 0 0 1px #2c2c2e, 0 0 0 2px #3a3b3d, 0 4px 12px rgba(30,31,33,0.12)',
+      }}>
+        {KEYS[ios ? 'ios' : 'android'].map(([side, top, h]) => (
+          <span key={`${side}${top}`} aria-hidden="true" className="absolute w-[3px]"
+            style={{ top: `${top}%`, height: `${h}%`, [side === 'l' ? 'left' : 'right']: -4, background: ios ? '#77746e' : '#3a3b3d',
+              borderRadius: side === 'l' ? '2px 0 0 2px' : '0 2px 2px 0' }} />
+        ))}
+        <div className="relative overflow-hidden bg-black"
+          style={{ aspectRatio: ios ? '1206 / 2622' : '1080 / 2400', borderRadius: ios ? '14.3cqw' : '9.4cqw' }}>
+          {children}
+          <span aria-hidden="true" className="pointer-events-none absolute left-1/2 z-[1] -translate-x-1/2 rounded-full bg-black"
+            style={ios ? { top: '2.7cqw', width: '31%', height: '9.1cqw' } : { top: '3.5cqw', width: '5.2cqw', height: '5.2cqw' }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const DevicePlayer = React.forwardRef(function DevicePlayer({ recordings, results, devices, onPick, playing, onPlaying }, ref) {
   const videos = useRef({});
   const [times, setTimes] = useState({});
@@ -264,11 +295,11 @@ export const DevicePlayer = React.forwardRef(function DevicePlayer({ recordings,
           const length = rec.seconds || 0;
           return (
             <div key={rec.screen} className="flex min-w-0 flex-col items-center gap-3">
-              <div className={cn('relative w-full max-w-[270px] rounded-[30px] bg-[#1e1f21] p-[7px] shadow-[0_1px_2px_rgba(30,31,33,0.25)]', rec.screen === 'ios' && 'rounded-[38px]')}>
+              <PhoneFrame platform={rec.screen} className="max-w-[270px]">
                 <video ref={(el) => { videos.current[rec.screen] = el; }} src={rec.url} preload="metadata" playsInline muted
-                  className={cn('block aspect-[9/19.5] w-full bg-black object-cover', rec.screen === 'ios' ? 'rounded-[31px]' : 'rounded-[23px]')}
+                  className="absolute inset-0 block size-full bg-black object-cover"
                   onTimeUpdate={() => tick(rec.screen)} onClick={toggle} />
-              </div>
+              </PhoneFrame>
               <div className="flex w-full max-w-[340px] flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold">

@@ -190,3 +190,30 @@ def test_one_time_sign_in_form(client, monkeypatch):
     assert len(after) == len(before)
     assert any(a["id"] == account and a["username"] == "admin2@example.com" for a in after)
     assert "was corrected through the secure form" in str(client.posted[-1][1])
+
+
+def test_a_run_that_gets_past_sign_in_closes_the_sign_in_question(client):
+    key = f"WIN-{uuid.uuid4().hex[:6]}"
+    forge(client, "/forge/jira/welcome", {})
+    q = client.portal.call(lambda: client.questions.ask(
+        INSTALLATION, key, "sign_in", ticket=ticket(key, ["x"]), detail="Sign-in page",
+        draft={"role": "a guest", "blocked": "3 checks"}, resume={"via": "work_item"}))
+
+    async def finished_run():
+        from testninja_backend import db
+        async with db.pool.connection() as conn:
+            row = await (await conn.execute(
+                """insert into runs (installation_id, issue_key, state, purpose)
+                   values (%s, %s, 'finished', 'test') returning id""",
+                (INSTALLATION, key))).fetchone()
+        return str(row[0])
+
+    run_id = client.portal.call(finished_run)
+    client.portal.call(lambda: client.questions.after_run(run_id))
+
+    async def state():
+        from testninja_backend import db
+        async with db.pool.connection() as conn:
+            return (await (await conn.execute(
+                "select state from questions where id = %s", (q["id"],))).fetchone())[0]
+    assert client.portal.call(state) == "answered"

@@ -398,6 +398,7 @@ async def macro_data(body: MacroRequest, ctx: Annotated[ForgeContext, Depends(fo
                                    "was revoked. Edit the macro to pick work items instead."}
         body = MacroRequest(mode="issue", value=key)
         value = key
+    names: dict[str, str] = {}
     if body.mode == "issue":
         keys = [k for k in re.split(r"[\s,]+", value.upper()) if BARE_KEY.fullmatch(k)][:20]
     else:
@@ -405,12 +406,17 @@ async def macro_data(body: MacroRequest, ctx: Annotated[ForgeContext, Depends(fo
                "release": f'fixVersion = "{value.replace(chr(34), "")}" ORDER BY rank',
                "jql": value}[body.mode]
         try:
-            keys = [i["key"] for i in await jira.search(jql, fields="summary", limit=100)]
+            found_items = await jira.search(jql, fields="summary", limit=100)
+            keys = [i["key"] for i in found_items]
+            names = {i["key"]: (i.get("fields") or {}).get("summary") for i in found_items}
         except HTTPException as err:
             detail = err.detail if isinstance(err.detail, dict) else {}
             raise HTTPException(400, {"error": "Jira could not run that search: "
                                                + str(detail.get("detail") or "")[:200]}) from err
     items = await statuses(ctx.installation_id, keys)
+    for it in items:  # work items with no run yet still show their Jira title
+        if not it.get("title") and names.get(it["key"]):
+            it["title"] = names[it["key"]]
     detail = None
     if body.mode == "issue" and len(keys) == 1:
         async with db.pool.connection() as conn:

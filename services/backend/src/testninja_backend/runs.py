@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import db, launcher
 from . import screens as screen_sizes
-from .accounts import default_account_id, record_login_check
+from .accounts import record_login_check
 from .secrets_box import unseal
 from .criteria import parse_description
 from .forge_auth import ForgeContext, forge_context
@@ -98,6 +98,13 @@ async def load_run(conn, run_id: str, installation_id: str | None = None,
     erow = await cur.fetchone()
     evidence = dict(zip([c.name for c in cur.description], erow)) if erow else {}
     out = await present_run(run, results, evidence, with_links)
+    if run["state"] in ("queued", "running"):
+        # The runner reports its action count when it finishes; until then, count the actions
+        # the live steps show so far (taps and typing on phones too).
+        n = await (await conn.execute(
+            "select count(*) from run_steps where run_id = %s and kind = 'action'",
+            (run_id,))).fetchone()
+        out["browserActions"] = max(out["browserActions"] or 0, n[0] if n else 0)
     out["mainCheck"] = await main_check(conn, run)
     if out.get("places"):
         from .places import BUILTIN, custom_places, public
@@ -482,7 +489,11 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
     else:
         screens = default_screens if body.viewport == "desktop" else None
     from . import builds as app_builds
-    if not body.screens and not screens and body.viewport == "desktop" \
+    # Screens nobody asked for (none, or the agent's default browser sizes) give way to the
+    # phones when the work item has app builds but no preview, as on a mobile-only PR.
+    defaulted = not body.screens and not (body.mode != "run" and previous) \
+        and (not screens or screens == default_screens)
+    if defaulted and body.viewport == "desktop" \
             and not preview.startswith(("https://", "http://")):
         # No preview but app builds: test the app on the phones it has builds for.
         async with db.pool.connection() as conn:
@@ -491,7 +502,7 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
                 have.update(await app_builds.for_commit(
                     conn, installation_id, host=pr_link["host"], repo_uuid=pr_link["repoUuid"],
                     repo_full_name=pr_link["repo"], commit=pr_link["commit"]))
-        screens = [p for p in screen_sizes.APPS if p in have] or None
+        screens = [p for p in screen_sizes.APPS if p in have] or screens or None
     planned = screen_sizes.normalise(screens or ([body.viewport] if body.viewport else None))
     if body.mode == "rerun_failed" and checks:
         planned = screen_sizes.normalise([c[1] for c in checks])
@@ -540,10 +551,12 @@ async def begin_run(installation_id: str, ticket: dict, body: StartRunRequest, *
             if not ok:
                 raise CannotStart("That test account no longer exists.")
             account_id = body.testAccountId
-        elif previous and previous.get("testAccountId"):
-            account_id = previous["testAccountId"]
         else:
-            account_id = await default_account_id(conn, installation_id)
+            from .accounts import account_for_app
+            account_id = await account_for_app(
+                conn, installation_id, preview=preview or None,
+                repo_full_name=(pr_link or {}).get("repo"),
+                last_used=(previous or {}).get("testAccountId"))
         run_id = await insert_and_launch(
             conn, installation_id=installation_id, issue_key=issue_key, ticket=ticket,
             preview=preview or None, criteria=criteria, trigger=trigger or body.mode,

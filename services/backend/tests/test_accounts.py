@@ -64,3 +64,41 @@ def test_accounts_lifecycle(client):  # noqa: F811
 
     forge(client, "/forge/settings/accounts/delete", {"id": acc["id"]}, inst)
     assert forge(client, "/forge/settings/accounts/list", {}, inst).json()["accounts"] == []
+
+
+
+def test_a_site_with_two_apps_uses_each_apps_own_account(client):  # noqa: F811
+    """A pull request of the second app does not sign in with the first app's account."""
+    from testninja_backend import db
+    from testninja_backend.accounts import account_for_app
+    inst = f"inst-acc-{uuid.uuid4().hex[:6]}"
+    for label, url, user in (("First app", "https://first-app.example/", "a@first.test"),
+                             ("Second app", "https://second-app.example/", "b@second.test")):
+        r = forge(client, "/forge/settings/accounts/save", {
+            "label": label, "username": user, "password": "pw-1234", "loginUrl": url}, inst)
+        assert r.status_code == 200, r.text
+    ids = {a["label"]: a["id"] for a in r.json()["accounts"]}
+    first, second = ids["First app"], ids["Second app"]
+
+    async def check():
+        async with db.pool.connection() as conn:
+            await conn.execute(
+                """insert into deployments (jira_installation, host, repo_full_name, commit_sha,
+                                            url, environment, source, state)
+                   values (%s, 'bitbucket', 'ws/second', 'abc1234',
+                           'https://second-app.example', 'production', 'pipeline', 'ready')""",
+                (inst,))
+            # The preview is another address, but the repository is deployed to the second app.
+            got = [await account_for_app(conn, inst, preview="https://second-git-x.vercel.app",
+                                         repo_full_name="ws/second", last_used=first)]
+            # Nothing matches: not the second app's account, even if it was used last (it signs
+            # in where ws/second deploys), so the site's default (the first).
+            got.append(await account_for_app(conn, inst, preview="https://other.example",
+                                             repo_full_name="ws/other", last_used=second))
+            got.append(await account_for_app(conn, inst, preview="https://other.example",
+                                             repo_full_name="ws/other"))
+            # A run on phones only gets no web account at all.
+            got.append(await account_for_app(conn, inst, preview=None,
+                                             repo_full_name="ws/phone-app", last_used=first))
+            return got
+    assert client.portal.call(check) == [second, first, first, None]

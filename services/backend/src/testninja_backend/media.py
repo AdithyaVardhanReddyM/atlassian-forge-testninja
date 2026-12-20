@@ -55,10 +55,26 @@ def media_url(run_id: str, name: str) -> str:
     return f"{public_url()}/media/{run_id}/{name}?k={sign(str(run_id), name)}"
 
 
-def watch_url(run_id: str, position: int | None = None, screen: str | None = None) -> str:
+# Recording links come in two kinds. One posted in a pull request comment (or the Bitbucket
+# card) follows the team's picture setting, because on a public repository anyone can read it.
+# One posted in Jira, Confluence or a customer reply is signed with its own name and opens for
+# whoever has it, like the rest of what TestNinja writes there: runs with no pull request too.
+WATCH_PR, WATCH = "watch", "watch-in"
+
+
+def watch_url(run_id: str, position: int | None = None, screen: str | None = None, *,
+              for_pr: bool = False) -> str:
     from .previews import public_url
-    url = f"{public_url()}/watch/{run_id}?k={sign(str(run_id), 'watch')}"
+    name = WATCH_PR if for_pr else WATCH
+    url = f"{public_url()}/watch/{run_id}?k={sign(str(run_id), name)}"
     return url + (f"&c={position}" if position else "") + (f"&s={screen}" if screen else "")
+
+
+def has_recording(run: dict | None) -> bool:
+    """Whether a run (as load_run gives it) has a video to watch: the browser's recording or
+    a phone's screen recording."""
+    ev = (run or {}).get("evidence") or {}
+    return bool(ev.get("recordingSeconds") or ev.get("deviceRecordings"))
 
 
 def allowed(setting: str | None, repo_private: bool | None) -> bool:
@@ -71,14 +87,17 @@ def allowed(setting: str | None, repo_private: bool | None) -> bool:
 
 
 async def _run_for(conn, run_id: str, key: str, name: str) -> dict:
-    if not hmac.compare_digest(key or "", sign(run_id, name)):
+    """The run a signed address is for. Pull request media (`name` signed for a pull request)
+    also needs the team's picture setting to allow it; a link signed for Jira does not."""
+    inside = name == WATCH_PR and hmac.compare_digest(key or "", sign(run_id, WATCH))
+    if not inside and not hmac.compare_digest(key or "", sign(run_id, name)):
         raise HTTPException(404)
     try:
         cur = await conn.execute(
             """select r.id, r.issue_key, r.ticket_summary, r.commit_sha, r.preview_url,
                       p.repo_private, p.html_url, p.host, p.repo_full_name, p.pr_number,
                       i.pr_media, i.site_url
-               from runs r join pull_requests p on p.id = r.pull_request_id
+               from runs r left join pull_requests p on p.id = r.pull_request_id
                left join installations i on i.installation_id = r.installation_id
                where r.id = %s""", (run_id,))
     except Exception as err:  # a malformed id is not found
@@ -87,7 +106,7 @@ async def _run_for(conn, run_id: str, key: str, name: str) -> dict:
     if not row:
         raise HTTPException(404)
     run = dict(zip([c.name for c in cur.description], row))
-    if not allowed(run["pr_media"], run["repo_private"]):
+    if not inside and not allowed(run["pr_media"], run["repo_private"]):
         raise HTTPException(404)
     return run
 
@@ -136,7 +155,7 @@ async def watch(run_id: str, k: str = "", c: int | None = None,
     """A player for the run's recording, with a chapter per criterion. A run on phones has one
     recording per phone: `s` (android, ios) or the chosen criterion picks which one plays."""
     async with db.pool.connection() as conn:
-        run = await _run_for(conn, run_id, k, "watch")
+        run = await _run_for(conn, run_id, k, WATCH_PR)
         ev = await (await conn.execute(
             """select recording_path, coalesce(device_recordings, '[]'::jsonb)
                from run_evidence where run_id = %s""", (run_id,))).fetchone()
@@ -162,7 +181,9 @@ async def watch(run_id: str, k: str = "", c: int | None = None,
         names = {"android": "Android", "ios": "iPhone"}
         options = ([(None, "Web")] if ev and ev[0] else []) + \
             [(sc, names.get(sc, sc)) for sc in sorted(phones)]
-        tabs = [(name, watch_url(run_id, screen=sc) if sc else watch_url(run_id), sc == picked)
+        pr = not hmac.compare_digest(k or "", sign(run_id, WATCH))
+        tabs = [(name, watch_url(run_id, screen=sc, for_pr=pr) if sc
+                 else watch_url(run_id, for_pr=pr), sc == picked)
                 for sc, name in options]
     return HTMLResponse(_page(run, video, chapters, start, c, tabs),
                         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",

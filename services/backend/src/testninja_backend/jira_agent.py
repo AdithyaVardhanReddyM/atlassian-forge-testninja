@@ -146,7 +146,17 @@ async def work_item_request(ctx: ForgeContext, tokens: ForgeTokens, key: str, as
     if ask.intent == "help":
         return "completed", HELP, None
     if ask.intent == "status":
-        return "completed", await latest_results(ctx.installation_id, key), None
+        text, run = await latest_results(ctx.installation_id, key, with_run=True)
+        if run and asked_by:
+            # Jira keeps the agent's answer in a private panel; a mention ("why did PAY-88
+            # fail?") is a question asked in front of the team, so the answer goes there too.
+            from .media import has_recording, watch_url
+            watch = watch_url(run["id"]) \
+                if has_recording(run) else None
+            args = {"watch": watch, "asked_by": asked_by, "asked": asked}
+            await reports.post_comment(ctx.installation_id, key, reports.adf(run, **args),
+                                       fallback=reports.simple_adf(run, **args))
+        return "completed", text, None
     try:
         run_id, reply = await start_for_work_item(
             ctx.installation_id, key, ask, asked_by=asked_by, asked=asked, trigger="agent",
@@ -242,21 +252,33 @@ def describe_start(run: dict) -> str:
     return out + " I will post the results on the work item in a few minutes."
 
 
-async def latest_results(installation_id: str, key: str) -> str:
+async def latest_results(installation_id: str, key: str, *, with_run: bool = False):
+    """The latest finished test of a work item as Markdown, with the recording and the work
+    item's address. With with_run, returns (text, run or None)."""
+    from .media import has_recording, watch_url
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
             """select id from runs where installation_id = %s and issue_key = %s
-                 and purpose = 'test' order by created_at desc limit 1""",
+                 and purpose = 'test' and state in ('finished', 'error')
+               order by created_at desc limit 1""",
             (installation_id, key))).fetchone()
         run = await load_run(conn, str(row[0]), installation_id, with_links=False) if row \
             else None
+        site = (await (await conn.execute(
+            "select site_url from installations where installation_id = %s",
+            (installation_id,))).fetchone() or [None])[0]
     if not run:
-        return f"{key} has not been tested yet. Assign it to me, or ask me to test it."
-    return reports.markdown(run)
+        text = f"{key} has not been tested yet. Assign it to me, or ask me to test it."
+        return (text, None) if with_run else text
+    watch = watch_url(str(run["id"])) if has_recording(run) \
+        else None
+    panel = f"{site.rstrip('/')}/browse/{key}" if site else None
+    text = reports.markdown(run, watch=watch, panel=panel)
+    return (text, run) if with_run else text
 
 
 async def get_task(ctx: ForgeContext, task_id: str | None) -> dict:
-    from .media import watch_url
+    from .media import has_recording, watch_url
     async with db.pool.connection() as conn:
         row = await (await conn.execute(
             """select context_id, run_id, state, reply, issue_key from agent_tasks
@@ -275,7 +297,7 @@ async def get_task(ctx: ForgeContext, task_id: str | None) -> dict:
         return task_object(task_id, context_id, "failed", "The run was removed.")
     if run["state"] in ("queued", "running"):
         return task_object(task_id, context_id, "working", f"{run['summary']}\n\n{reply or ''}")
-    watch = watch_url(str(run_id)) if (run.get("evidence") or {}).get("recordingSeconds") \
+    watch = watch_url(str(run_id)) if has_recording(run) \
         else None
     panel = f"{site.rstrip('/')}/browse/{run['issueKey']}" if site else None
     state = {"finished": "completed", "cancelled": "canceled"}.get(run["state"], "failed")

@@ -13,6 +13,8 @@ import { Card, Switch } from '@/components/ui/controls';
 import { StatusMark, STATUS } from '@/components/kit';
 import { clock, cn, openLink } from '@/lib/utils';
 
+const PHONE_SCREENS = ['android', 'ios', 'safari'];
+
 export const STEP_ICON = {
   action: MousePointerClick, say: MessageSquare, api: ArrowLeftRight, value: Bookmark, result: Flag,
   screen: Monitor, page: FileText, proposal: FilePlus2, mismatch: AlertTriangle, place: Earth,
@@ -143,7 +145,10 @@ export default function LiveRun({ run, screenOf }) {
   }, [run.id]);
   const current = run.results.find((r) => r.status === 'pending')?.position;
   const last = steps[steps.length - 1];
-  const status = last ? last.text : 'Starting the browser…';
+  const phonesOnly = (run.screens || []).length > 0 && run.screens.every((s) => PHONE_SCREENS.includes(String(s).split('@')[0]));
+  const allChecked = run.results.length > 0 && run.results.every((r) => r.status !== 'pending');
+  const starting = phonesOnly ? 'Starting the phones…' : 'Starting the browser…';
+  const status = allChecked ? 'Every criterion is checked. Saving the recordings…' : last ? last.text : starting;
 
   return (
     <Card className="overflow-hidden shadow-card">
@@ -168,8 +173,9 @@ export default function LiveRun({ run, screenOf }) {
         {/* The screen page brings its own tabs, address bar and footer, so it sits here unframed. */}
         <div className="min-w-0 border-t border-line @3xl:border-t-0">
           {info?.screenUrl
-            ? <iframe src={info.screenUrl} title="Live view of the screen TestNinja is testing" className="block aspect-[4/3] w-full border-0 bg-surface" />
-            : <div className="flex aspect-[4/3] items-center justify-center bg-sunken text-[13px] text-muted">Starting the browser…</div>}
+            ? <iframe src={info.screenUrl} title="Live view of the screen TestNinja is testing"
+              className={cn('block w-full border-0 bg-surface', phonesOnly ? 'h-[560px]' : 'aspect-[4/3]')} />
+            : <div className={cn('flex items-center justify-center bg-sunken text-[13px] text-muted', phonesOnly ? 'h-[560px]' : 'aspect-[4/3]')}>{starting}</div>}
         </div>
       </div>
     </Card>

@@ -49,6 +49,11 @@ Rules:
 - Questions about how testing is going over time (pass rate, failures by day, "are we getting
   better"): call quality_chart. Put the chart it returns on its own line as a Markdown image,
   exactly as given (![...](...)), then two or three sentences with the numbers.
+- "Is <release> ready?", "can we ship 2.4.0?", or any question naming a release or fix
+  version: call release_readiness with the release's name (not failed_work_items, and not the
+  sprint). Start with a plain verdict (Ready, or Not ready and why in one sentence), then the
+  chart it returns on its own line as a Markdown image exactly as given, then the pass rate,
+  then one bullet per failing work item, then the work items not tested yet.
 - Questions about who approved what, approvals with failing checks, overrides, merges without
   approval, or audit evidence: call approvals_log.
 - "Has this failed before?", "how did we fix this last time?": call seen_before with the work
@@ -66,6 +71,9 @@ FOLLOW_UPS = {
                              "checks this month?", "What failed in this sprint?"],
     "work_item_results": ["Has this failure happened before?", "Test it again on a phone",
                           "What do our tests never cover?"],
+    "release_readiness": ["Has this failure happened before?",
+                          "Which work items are waiting for approval?",
+                          "Who approved changes with failing checks this month?"],
     "quality_chart": ["Which checks fail most?", "What failed in this sprint?",
                       "Who approved changes with failing checks this month?"],
     "approvals_log": ["Which pull requests were merged without approval?",
@@ -314,6 +322,59 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
                            "newFailures": t["newFailures"], "flaky": t["flaky"],
                            "topFailing": report.get("topFailing", [])[:3]}, default=str)
 
+    async def release_readiness(release: str, project_key: str = "") -> str:
+        """Whether a release is ready to ship: every work item in the Jira release (fix
+        version) such as "Winter release" or "2.4.0", with its latest TestNinja result and
+        approval, a chart of checks passed and failed per work item, and the pass rate.
+        project_key: optional Jira project key when two projects share a release name."""
+        from . import charts
+        from .confluence_routes import statuses
+        name = release.strip().strip('"').replace('"', "")
+        if not name:
+            return "Say which release, for example \"Winter release\"."
+        if not jira:
+            return "Jira can't be read right now, so the release's work items are unknown."
+        project = project_key.strip().upper()
+        jql = (f'fixVersion = "{name}"' + (f" AND project = {project}" if project else "")
+               + " ORDER BY rank")
+        try:
+            issues = await jira.search(jql, fields="summary,status", limit=60)
+        except Exception:  # noqa: BLE001  (an unknown version is a 400 from Jira)
+            return f'Jira has no release called "{name}" that you can see.'
+        if not issues:
+            return f'The release "{name}" has no work items.'
+        keys = [i["key"] for i in issues]
+        fields = {i["key"]: i.get("fields") or {} for i in issues}
+        items = await statuses(installation, keys)
+        rows, passed, total = [], 0, 0
+        for it in items:
+            f = fields.get(it["key"], {})
+            failed_checks = (it["total"] or 0) - (it["passed"] or 0)
+            passed += it["passed"] or 0
+            total += it["total"] or 0
+            rows.append({"key": it["key"], "title": f.get("summary") or it.get("title"),
+                         "jiraStatus": (f.get("status") or {}).get("name"),
+                         "testNinja": it["status"], "approval": it["approval"],
+                         "checksPassed": it["passed"], "checksFailedOrUnverified":
+                         failed_checks if it["total"] else None,
+                         "whatFailed": it.get("statusLine") or it.get("summary")})
+        tested = [r for r in rows if r["checksFailedOrUnverified"] is not None]
+        failing = [r for r in tested if r["checksFailedOrUnverified"]]
+        url = charts.chart_url("stack", {
+            "title": f"{name}: checks per work item",
+            "labels": [r["key"] for r in tested],
+            "passed": [r["checksPassed"] or 0 for r in tested],
+            "failed": [r["checksFailedOrUnverified"] for r in tested]}) if tested else None
+        ready = bool(tested) and not failing and len(tested) == len(rows) and all(
+            r["approval"] in ("Approved", "Merged", "No pull request") for r in rows)
+        return json.dumps({
+            "site": site, "release": name, "ready": ready,
+            "passRate": round(100 * passed / total) if total else None,
+            "checksPassed": passed, "checks": total,
+            "chartMarkdown": f"![{name}: checks per work item]({url})" if url else None,
+            "failing": failing, "notTestedYet": [r for r in rows if r not in tested],
+            "passing": [r for r in tested if r not in failing]}, default=str)
+
     async def approvals_log(project_key: str = "", days: int = 30, kind: str = "") -> str:
         """The approvals and overrides log: approvals (and approvals with failing checks, with
         the reason given), change requests, accepted known issues, checks done by hand, merges
@@ -360,7 +421,7 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
                             test_work_item, create_test_suite, run_test_suite, suite_results,
                             coverage_gaps, app_problems, explore_the_app, quality_chart,
-                            approvals_log, seen_before, my_reviews])
+                            release_readiness, approvals_log, seen_before, my_reviews])
     runner = InMemoryRunner(agent=agent, app_name="testninja-chat")
     session = await runner.session_service.create_session(app_name="testninja-chat",
                                                           user_id="rovo")
