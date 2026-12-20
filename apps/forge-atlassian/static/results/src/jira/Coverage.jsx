@@ -12,7 +12,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import * as Tabs from '@radix-ui/react-tabs';
 import {
   AlertTriangle, AppWindow, ArrowDownRight, ArrowUpRight, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleSlash, Contrast,
-  ExternalLink, Folder, GitPullRequest, Info, ListChecks, Maximize2, Minus, MonitorSmartphone, Plus, Route, Sparkles, SquareCheck,
+  ChevronsUpDown, CircleDot, Compass, ExternalLink, Folder, GitPullRequest, Info, Link2, ListChecks, ListPlus, Loader2, Maximize2, Minus, MonitorSmartphone,
+  MousePointerClick, PanelTop, Plus, Route, SlidersHorizontal, SquareCheck, TextCursorInput, ToggleRight, Upload,
 } from 'lucide-react';
 import { coverageTask, coverGaps, listSuites } from '../api.js';
 import { Button } from '@/components/ui/button';
@@ -683,7 +684,7 @@ function ScreenOverview({ s, data, site, onSelect, onCover, gapCount, onOpenScre
             ))}
           </div>
         )}
-        <Button variant="primary" size="sm" className="self-start" onClick={onCover}><Sparkles aria-hidden="true" />Cover it with TestNinja</Button>
+        <Button variant="primary" size="sm" className="self-start" onClick={onCover}><ListPlus aria-hidden="true" />Cover it with TestNinja</Button>
       </div>
     );
   }
@@ -700,7 +701,7 @@ function ScreenOverview({ s, data, site, onSelect, onCover, gapCount, onOpenScre
         <span className="text-xs text-muted">{s.done} of {s.need} ways to use its controls</span>
       </div>
       {gapCount > 0 && (
-        <Button variant="secondary" size="sm" className="self-start" onClick={onCover}><Sparkles aria-hidden="true" />{gapCount === 1 ? 'Cover this gap with TestNinja' : `Cover its ${gapCount} gaps with TestNinja`}</Button>
+        <Button variant="secondary" size="sm" className="self-start" onClick={onCover}><ListPlus aria-hidden="true" />{gapCount === 1 ? 'Cover this gap with TestNinja' : `Cover its ${gapCount} gaps with TestNinja`}</Button>
       )}
       <dl className="m-0 divide-y divide-line border-0 border-y border-solid border-line">
         <Row label="Reached by">{plural(s.tests.length, 'test')} in {plural(s.runs, 'run')}</Row>
@@ -756,72 +757,130 @@ const testName = (t) => (!t ? 'A test' : t.kind === 'suite' ? `${t.suite}: ${t.t
 
 // ---------------------------------------------------------------- gaps and what to do about them
 
+// The kind of control a gap is on, as a small picture beside it.
+const GAP_ICON = {
+  switch: ToggleRight, checkbox: ToggleRight, menuitemcheckbox: ToggleRight,
+  combobox: ChevronsUpDown, listbox: ChevronsUpDown, menuitemradio: ChevronsUpDown,
+  textbox: TextCursorInput, searchbox: TextCursorInput, spinbutton: TextCursorInput,
+  link: Link2, tab: PanelTop, radio: CircleDot, slider: SlidersHorizontal,
+};
+const gapIcon = (g) => (g.type === 'screen' ? MonitorSmartphone : g.kind === 'upload' ? Upload : g.kind === 'external' ? ExternalLink : GAP_ICON[g.role] || MousePointerClick);
+
 function Gaps({ data, gaps, selected, onSelect, picked, setPicked, project, site, onOpenSuite, days, mode, setMode }) {
   const [done, setDone] = useState(null);
+  // Gaps this page just sent off: shown as being explored before the map loads again.
+  const [sent, setSent] = useState({});
   const shown = gaps.slice(0, 80);
-  const pickedHere = shown.filter((g) => picked.has(g.id));
+  const coverOf = (g) => sent[g.id] || g.covering || null;
+  const open = shown.filter((g) => !coverOf(g));
+  const pickedHere = open.filter((g) => picked.has(g.id));
   const toggle = (id) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const allOn = shown.length > 0 && pickedHere.length === shown.length;
-  const firsts = shown.filter((g) => g.high).slice(0, 10);
-  const ids = [...picked].filter((id) => data.gaps.some((g) => g.id === id));
+  const allOn = open.length > 0 && pickedHere.length === open.length;
+  const firsts = open.filter((g) => g.high).slice(0, 10);
+  const ids = [...picked].filter((id) => data.gaps.some((g) => g.id === id && !coverOf(g)));
+  const where = selected.kind === 'app' ? 'in the app' : selected.kind === 'area' ? 'in this area' : 'on this screen';
+  const busy = shown.length - open.length;
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-1 pt-3">
-        <span className="text-xs font-semibold uppercase tracking-[0.04em] text-muted">{selected.kind === 'app' ? 'Weakest first' : `Weakest first, in ${selected.kind === 'area' ? 'this area' : 'this screen'}`}</span>
+      <div className="flex shrink-0 flex-col gap-0.5 px-4 pb-2.5 pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13.5px] font-semibold text-fg">{gaps.length ? `${plural(gaps.length, 'gap')} ${where}` : `No gaps ${where}`}</span>
+          {open.length > 0 && (
+            <span className="flex items-center gap-1">
+              {firsts.some((g) => !picked.has(g.id)) && !allOn && <Button variant="link" size="sm" onClick={() => setPicked(new Set([...picked, ...firsts.map((g) => g.id)]))}>Select the first {firsts.length}</Button>}
+              <Button variant="link" size="sm" onClick={() => setPicked((p) => { const n = new Set(p); open.forEach((g) => (allOn ? n.delete(g.id) : n.add(g.id))); return n; })}>{allOn ? 'Clear' : 'Select all'}</Button>
+            </span>
+          )}
+        </div>
         {shown.length > 0 && (
-          <span className="flex items-center gap-2">
-            {firsts.some((g) => !picked.has(g.id)) && !allOn && <Button variant="link" size="sm" onClick={() => setPicked(new Set([...picked, ...firsts.map((g) => g.id)]))}>Pick the first {firsts.length}</Button>}
-            <Button variant="link" size="sm" onClick={() => setPicked((p) => { const n = new Set(p); shown.forEach((g) => (allOn ? n.delete(g.id) : n.add(g.id))); return n; })}>{allOn ? 'Clear' : 'Pick all'}</Button>
+          <span className="text-xs leading-[18px] text-muted">
+            Ways to use a control that no test has tried yet, weakest first{gaps.length > shown.length ? ` (the first ${shown.length} here)` : ''}.{busy > 0 ? ` TestNinja is already on ${busy}.` : ''}
           </span>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {shown.length === 0 && <p className="m-0 px-2 py-8 text-center text-[13px] text-muted">No gaps here: every control on {selected.kind === 'screen' ? 'this screen' : 'these screens'} was used every way it can be.</p>}
-        <ul className="m-0 flex list-none flex-col p-0">
-          {shown.map((g) => (
-            <li key={g.id} className="group flex items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-muted-bg">
-              <input type="checkbox" checked={picked.has(g.id)} onChange={() => toggle(g.id)} aria-label={`Pick ${g.name.replace(/ …$/, '')}`}
-                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--tn-accent)]" />
-              <button type="button" onClick={() => onSelect(g.path === '*' ? { kind: 'app' } : { kind: 'screen', path: g.path })} className="flex min-w-0 flex-1 items-start gap-2 border-0 bg-transparent p-0 text-left">
-                {g.type === 'screen' ? <MonitorSmartphone className="mt-0.5 size-4 shrink-0 text-faint" aria-hidden="true" /> : <ControlMark state={g.state} className="mt-0.5" />}
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline gap-2">
-                    <span className={cn('min-w-0 truncate text-[13px] font-medium text-fg', g.type === 'screen' && 'font-mono text-[12.5px]')}>{g.type === 'screen' ? g.path : <ControlName name={g.name} />}</span>
-                    {g.high && <span className="shrink-0 text-[11px] font-semibold text-danger-text">Cover first</span>}
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {shown.length === 0 && <p className="m-0 px-2 py-8 text-center text-[13px] text-muted">Every control {where} was used every way it can be.</p>}
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          {shown.map((g) => {
+            const cover = coverOf(g);
+            const on = !cover && picked.has(g.id);
+            const Icon = gapIcon(g);
+            const what = g.type === 'screen'
+              ? `${screenName({ title: g.name !== g.path ? g.name : null, path: g.path })}: no test opened it`
+              : `${ROLE[g.role] || 'Control'}${g.path === '*' ? ' on every screen' : selected.kind !== 'screen' ? ` on ${g.path}` : ''} · ${clause(g.missing)}`;
+            const why = g.reasons.filter((r) => r !== 'On every screen');
+            return (
+              <li key={g.id}>
+                <label className={cn('group flex items-start gap-3 rounded-[10px] border border-solid px-3 py-2.5 transition-colors duration-150',
+                  cover ? 'cursor-default border-line' : 'cursor-pointer',
+                  on ? 'border-fg-2' : !cover && 'border-line hover:border-line-strong')}>
+                  <input type="checkbox" className="peer sr-only" checked={on} disabled={Boolean(cover)} onChange={() => toggle(g.id)}
+                    aria-label={`Select ${g.name.replace(/ …$/, '')}`} />
+                  <span aria-hidden="true" className={cn('mt-[7px] flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border border-solid transition-colors duration-150 peer-focus-visible:ring-[3px] peer-focus-visible:ring-accent-ring',
+                    on ? 'border-accent bg-accent text-white' : cover ? 'border-line bg-muted-bg' : 'border-line-strong bg-surface group-hover:border-fg-2')}>
+                    {on && <Check className="size-3" strokeWidth={3} />}
                   </span>
-                  <span className="block text-xs leading-[18px] text-muted">
-                    {g.type === 'screen'
-                      ? `${screenName({ title: g.name !== g.path ? g.name : null, path: g.path })}, no test opened it`
-                      : <>{ROLE[g.role] || 'Control'}{g.path === '*' ? ' on every screen' : selected.kind !== 'screen' ? <> on <span className="font-mono">{g.path}</span></> : ''}: {clause(g.missing)}</>}
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-solid border-line text-fg-2" aria-hidden="true">
+                    <Icon className="size-4" />
                   </span>
-                  {g.reasons.filter((r) => r !== 'On every screen').length > 0 && <span className="block text-xs leading-[18px] text-faint">{g.reasons.filter((r) => r !== 'On every screen').join(', ')}</span>}
-                </span>
-              </button>
-            </li>
-          ))}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className={cn('min-w-0 truncate text-[13.5px] font-semibold text-fg', g.type === 'screen' && 'font-mono text-[12.5px]')}>{g.type === 'screen' ? g.path : <ControlName name={g.name} />}</span>
+                      {g.high && !cover && <span className="shrink-0 text-[11px] font-semibold text-danger-text">Cover first</span>}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-[18px] text-muted">{what}</span>
+                    {why.length > 0 && !cover && <span className="block text-xs leading-[18px] text-faint">{why.join(', ')}</span>}
+                    {cover?.state === 'exploring' && (
+                      <span className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-accent-text"><Loader2 className="size-3.5 animate-spin" aria-hidden="true" />TestNinja is writing a test for it</span>
+                    )}
+                    {cover?.state === 'proposed' && (
+                      <button type="button" onClick={(e) => { e.preventDefault(); if (cover.suiteId) onOpenSuite?.(cover.suiteId); }}
+                        className="mt-1.5 flex items-center gap-1.5 border-0 bg-transparent p-0 text-xs font-semibold text-success-text hover:underline">
+                        <CircleCheck className="size-3.5" aria-hidden="true" />A test is waiting in {cover.suite ? `“${cover.suite}”` : 'the suite'}<ChevronRight className="size-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </span>
+                  {!cover && g.path !== '*' && !(selected.kind === 'screen' && selected.path === g.path) && (
+                    <button type="button" onClick={(e) => { e.preventDefault(); onSelect({ kind: 'screen', path: g.path }); }} aria-label={`Show ${g.path} on the map`} title="Show the screen"
+                      className="mt-1.5 hidden size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted hover:bg-muted-bg hover:text-fg group-hover:flex"><ArrowUpRight className="size-3.5" /></button>
+                  )}
+                </label>
+              </li>
+            );
+          })}
         </ul>
       </div>
-      <div className="shrink-0 border-0 border-t border-solid border-line p-3">
+      <div className="shrink-0 border-0 border-t border-solid border-line px-4 py-3">
         {done ? (
           <div className="flex flex-col gap-2" role="status">
-            <span className="flex items-center gap-2 text-sm font-semibold text-fg"><StatusMark tone="success" size={16} />{done.title}</span>
+            <span className="flex items-center gap-2 text-sm font-semibold text-fg">
+              {done.exploring ? <Loader2 className="size-4 animate-spin text-accent-text" aria-hidden="true" /> : <StatusMark tone="success" size={16} />}{done.title}
+            </span>
             <p className="m-0 text-[13px] leading-5 text-fg-2">{done.text}</p>
             <span className="flex flex-wrap gap-2">
-              {done.suiteId && <Button variant="primary" size="sm" onClick={() => onOpenSuite?.(done.suiteId)}>Open the suite<ChevronRight aria-hidden="true" /></Button>}
-              {done.url && <Button variant="primary" size="sm" onClick={(e) => openLink(e, done.url)}>Open {done.key}<ExternalLink aria-hidden="true" /></Button>}
+              {done.suiteId && <Button variant="secondary" size="sm" onClick={() => onOpenSuite?.(done.suiteId)}>Open the suite<ChevronRight aria-hidden="true" /></Button>}
+              {done.url && <Button variant="secondary" size="sm" onClick={(e) => openLink(e, done.url)}>Open {done.key}<ExternalLink aria-hidden="true" /></Button>}
               <Button variant="subtle" size="sm" onClick={() => setDone(null)}>Done</Button>
             </span>
           </div>
         ) : mode === 'cover' ? (
           <CoverForm data={data} ids={ids} project={project} days={days} onCancel={() => setMode(null)}
-            onDone={(r) => { setMode(null); setPicked(new Set()); setDone(r); }} />
+            onDone={(r) => {
+              setMode(null);
+              setPicked(new Set());
+              setSent((cur) => ({ ...cur, ...Object.fromEntries(r.ids.map((id) => [id, { state: 'exploring', suiteId: r.suiteId }])), ...(r.covering || {}) }));
+              setDone(r);
+            }} />
         ) : mode === 'task' ? (
           <TaskForm data={data} ids={ids} project={project} days={days} site={site} onCancel={() => setMode(null)}
             onDone={(r) => { setMode(null); setDone(r); }} />
         ) : (
-          <div className="flex flex-col gap-2">
-            <Button variant="primary" disabled={!ids.length} onClick={() => setMode('cover')}><Sparkles aria-hidden="true" />{ids.length ? `Cover ${plural(ids.length, 'gap')} with TestNinja` : 'Pick gaps to cover'}</Button>
-            <Button variant="subtle" size="sm" disabled={!ids.length} onClick={() => setMode('task')}><SquareCheck aria-hidden="true" />Create a Jira work item for them</Button>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 text-[13px] text-muted">
+              {ids.length ? <><strong className="font-semibold text-fg">{ids.length}</strong> selected</> : 'None selected'}
+            </span>
+            <Button variant="subtle" size="sm" disabled={!ids.length} onClick={() => setMode('task')} title="Create a Jira work item that lists them"><SquareCheck aria-hidden="true" />Work item</Button>
+            <Button variant="primary" size="sm" disabled={!ids.length} onClick={() => setMode('cover')}><ListPlus aria-hidden="true" />Write tests</Button>
           </div>
         )}
       </div>
@@ -842,12 +901,12 @@ function CoverForm({ data, ids, project, days, onCancel, onDone }) {
     try {
       const r = await coverGaps({ app: data.app, days, project: project || null, gaps: ids, suiteId: target === 'new' ? null : target, suiteName: target === 'new' ? name.trim() : null, projectKey: project || null });
       const suite = target === 'new' ? name.trim() : suites.find((s) => s.id === target)?.name;
-      onDone({ suiteId: r.suiteId, title: `Exploring for ${plural(r.gaps, 'gap')}`, text: `TestNinja is using the app now. The tests it proposes arrive in “${suite}” for you to keep or drop.` });
+      onDone({ suiteId: r.suiteId, ids, covering: r.covering, exploring: true, title: `Exploring for ${plural(ids.length, 'gap')}`, text: `TestNinja is using the app now. The tests it writes arrive in “${suite}” for you to keep or drop.` });
     } catch (e) { setError(e.message); setBusy(false); }
   };
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-[13px] leading-5 text-fg-2">TestNinja opens the app, works out {ids.length === 1 ? 'a test for this gap, and proposes it' : `a test for each of the ${ids.length} gaps, and proposes them`} in a suite. Nothing counts until someone keeps it.</p>
+      <p className="m-0 text-[13px] leading-5 text-fg-2">TestNinja opens the app and writes {ids.length === 1 ? 'a test for this gap' : `a test for each of the ${ids.length} gaps`}. They wait in a suite until someone keeps them.</p>
       <Field label="Put the tests in">
         {suites === null ? <Skeleton className="h-9" /> : <Select value={target} onValueChange={setTarget} options={options} aria-label="Suite" />}
       </Field>
@@ -855,7 +914,7 @@ function CoverForm({ data, ids, project, days, onCancel, onDone }) {
       {error && <Message tone="danger" onClose={() => setError(null)}>{error}</Message>}
       <span className="flex justify-end gap-2">
         <Button variant="subtle" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" size="sm" loading={busy} disabled={target === 'new' && !name.trim()} onClick={start}>{!busy && <Sparkles aria-hidden="true" />}Start exploring</Button>
+        <Button variant="primary" size="sm" loading={busy} disabled={target === 'new' && !name.trim()} onClick={start}>{!busy && <Compass aria-hidden="true" />}Start exploring</Button>
       </span>
     </div>
   );

@@ -290,9 +290,10 @@ function EmptyMap({ onLaunched }) {
 const CARD_W = 232;
 const PHONE_W = 150;
 const FOOT = 80;
-const COL_GAP = 128;
-const ROW_GAP = 34;
-const ZOOM_STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+const COL_GAP = 120;
+const ROW_GAP = 30;
+const LOOSE_GAP = 72;
+const ZOOM_STEPS = [0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 
 export function sizeOf(s) {
   const c = s.capture;
@@ -308,13 +309,79 @@ export function sizeOf(s) {
   return { w: CARD_W, img: 0, h: 86, tall: false };
 }
 
-// Columns by how many moves a screen is from the start screen; within a column, screens sit
-// near the screens they are reached from (two sweeps of averages), so moves cross less.
-export function layoutFlow(screens, moves) {
+// Pages of one kind ("/classes/20261223-04", "/classes/20261221-05", …) are one card on the map:
+// the same screen with other data. A last part with a digit in it (an id, a date, a number) marks
+// them; three or more under one address make a group.
+const ID_PART = /\d/;
+const singular = (w) => (/ies$/.test(w) ? w.replace(/ies$/, 'y') : /(ss|x|ch|sh)es$/.test(w) ? w.replace(/es$/, '') : /(ss|us)$/.test(w) ? w : w.replace(/s$/, ''));
+function groupKey(path) {
+  const parts = path.split('/');
+  if (parts.length < 3) return null;
+  const key = parts.map((x, i) => (i > 1 && x && (ID_PART.test(x) || x === ':id') ? ':id' : x)).join('/');
+  return key.includes(':id') ? key : null;
+}
+// "Class pages" for /classes/:id, "Invoice recurring pages" for /invoices/:id/recurring.
+function groupTitle(key) {
+  const parts = key.split('/').filter(Boolean);
+  const at = parts.indexOf(':id');
+  const words = [singular((parts[at - 1] || 'item').replace(/[-_]+/g, ' ')), ...parts.slice(at + 1).filter((x) => x !== ':id').map((x) => x.replace(/[-_]+/g, ' '))];
+  return `${words.join(' ').replace(/^./, (c) => c.toUpperCase())} pages`;
+}
+export function groupScreens(screens, moves) {
+  const buckets = {};
+  for (const s of screens) { const k = groupKey(s.path); if (k) (buckets[k] ||= []).push(s); }
+  const into = {};
+  const out = [];
+  const made = new Set();
+  for (const s of screens) {
+    const k = groupKey(s.path);
+    const members = k && buckets[k];
+    if (!members || members.length < 3) { out.push(s); into[s.path] = s.path; continue; }
+    into[s.path] = k;
+    if (made.has(k)) continue;
+    made.add(k);
+    const visited = members.filter((m) => m.state !== 'unvisited');
+    const rep = [...members].sort((a, b) => (b.state !== 'unvisited') - (a.state !== 'unvisited') || Boolean(b.capture?.url) - Boolean(a.capture?.url) || (b.runs || 0) - (a.runs || 0))[0];
+    const pcts = visited.map((m) => m.pct).filter((x) => x != null);
+    const sum = (key) => members.reduce((t, m) => {
+      for (const [sev, n] of Object.entries(m[key] || {})) t[sev] = (t[sev] || 0) + n;
+      return t;
+    }, {});
+    const parents = members.map((m) => m.parent).filter(Boolean);
+    out.push({
+      ...rep, path: k, title: groupTitle(k),
+      state: visited.length ? 'visited' : 'unvisited', explored: members.some((m) => m.explored),
+      pct: pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null,
+      problems: sum('problems'), platforms: [...new Set(members.flatMap((m) => m.platforms || []))],
+      parent: parents.sort((a, b) => parents.filter((x) => x === b).length - parents.filter((x) => x === a).length)[0] || null,
+      capture: rep.capture || members.find((m) => m.capture?.url)?.capture || null,
+      design: null,
+      group: { count: members.length, visited: visited.length, members: members.map((m) => m.path), rep: rep.path },
+    });
+  }
+  const merged = {};
+  for (const m of moves || []) {
+    const from = into[m.from];
+    const to = into[m.to];
+    if (!from || !to || from === to) continue;
+    const key = `${from}>${to}`;
+    const e = (merged[key] ||= { from, to, tests: 0, explores: 0, via: [] });
+    e.tests += m.tests || 0;
+    e.explores += m.explores || 0;
+    e.via = [...e.via, ...(m.via || [])].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  }
+  return { screens: out, moves: Object.values(merged), into };
+}
+
+// Columns by how many moves a screen is from the start screen, ordered so moves cross less, and
+// placed level with the screens they are reached from. A move that skips columns runs through the
+// gaps between cards. Screens no move or link reaches sit in their own row under the map.
+export function layoutFlow(allScreens, allMoves) {
+  const { screens, moves, into } = groupScreens(allScreens, allMoves);
   const has = new Set(screens.map((s) => s.path));
   const edges = [];
   const seen = new Set();
-  for (const m of moves || []) {
+  for (const m of moves) {
     if (!has.has(m.from) || !has.has(m.to) || m.from === m.to) continue;
     const k = `${m.from}>${m.to}`;
     if (seen.has(k)) continue;
@@ -322,16 +389,19 @@ export function layoutFlow(screens, moves) {
     edges.push({ from: m.from, to: m.to, count: (m.tests || 0) + (m.explores || 0), tests: m.tests, explores: m.explores, via: m.via || [] });
   }
   for (const s of screens) {
-    const k = `${s.parent}>${s.path}`;
-    if (s.state === 'unvisited' && s.parent && has.has(s.parent) && !seen.has(k) && !edges.some((e) => e.to === s.path)) {
+    const parent = s.parent && into[s.parent];
+    const k = `${parent}>${s.path}`;
+    if (s.state === 'unvisited' && parent && parent !== s.path && has.has(parent) && !seen.has(k) && !edges.some((e) => e.to === s.path)) {
       seen.add(k);
-      edges.push({ from: s.parent, to: s.path, count: 0, link: true, via: [] });
+      edges.push({ from: parent, to: s.path, count: 0, link: true, via: [] });
     }
   }
   const out = {};
   const inn = {};
   for (const e of edges) { (out[e.from] ||= []).push(e.to); (inn[e.to] ||= []).push(e.from); }
-  const paths = screens.map((s) => s.path);
+  const linked = screens.filter((s) => out[s.path] || inn[s.path]);
+  const loose = screens.filter((s) => !out[s.path] && !inn[s.path]);
+  const paths = linked.map((s) => s.path);
   const depth = {};
   const bfs = (root) => {
     depth[root] = depth[root] ?? 0;
@@ -351,103 +421,185 @@ export function layoutFlow(screens, moves) {
   };
   const entries = paths.filter((p) => !(inn[p] || []).length && (out[p] || []).length)
     .map((p) => ({ p, n: reach(p) })).sort((a, b) => b.n - a.n || (a.p === '/' ? -1 : b.p === '/' ? 1 : a.p.localeCompare(b.p)));
-  const home = has.has('/') ? reach('/') : 0;
-  const start = entries.length && entries[0].n >= home ? entries[0].p
-    : has.has('/') ? '/' : [...paths].sort((a, b) => ((out[b]?.length || 0) - (inn[b]?.length || 0)) - ((out[a]?.length || 0) - (inn[a]?.length || 0)))[0];
+  const home = has.has('/') && out['/'] ? reach('/') : 0;
+  // A sign-in screen that leads into the app is where a person starts, even when a sign-out
+  // leads back to it.
+  const SIGN_IN = /(^|\/)(sign-?in|log-?in|login|signin)(\/|$)/i;
+  const signIn = paths.find((p) => SIGN_IN.test(p) && (out[p] || []).length);
+  const start = signIn || (entries.length && entries[0].n >= home ? entries[0].p : null)
+    || (home ? '/' : [...paths].sort((a, b) => ((out[b]?.length || 0) - (inn[b]?.length || 0)) - ((out[a]?.length || 0) - (inn[a]?.length || 0)))[0]);
   if (start) bfs(start);
   // Screens nothing leads to from the start: other starting points, beside the first.
   for (let guard = 0; guard < paths.length; guard += 1) {
     const rest = paths.filter((p) => depth[p] == null);
     if (!rest.length) break;
     const next = rest.find((p) => !(inn[p] || []).some((q) => depth[q] == null)) || rest[0];
-    const into = (out[next] || []).filter((q) => depth[q] != null).map((q) => depth[q]);
-    depth[next] = into.length ? Math.max(0, Math.min(...into) - 1) : 0;
+    const reached = (out[next] || []).filter((q) => depth[q] != null).map((q) => depth[q]);
+    depth[next] = reached.length ? Math.max(0, Math.min(...reached) - 1) : 0;
     bfs(next);
   }
   const cols = [];
-  for (const s of screens) (cols[depth[s.path]] ||= []).push(s);
-  for (const c of cols) c?.sort((a, b) => (a.state === 'unvisited') - (b.state === 'unvisited') || a.path.localeCompare(b.path));
+  for (const s of linked) (cols[depth[s.path]] ||= []).push(s);
+  for (let d = 0; d < cols.length; d += 1) cols[d] ||= [];
+  for (const c of cols) c.sort((a, b) => (a.state === 'unvisited') - (b.state === 'unvisited') || a.path.localeCompare(b.path));
   const index = {};
-  const reindex = () => cols.forEach((c) => c?.forEach((s, i) => { index[s.path] = i; }));
+  const reindex = () => cols.forEach((c) => c.forEach((s, i) => { index[s.path] = i; }));
   reindex();
-  for (let sweep = 0; sweep < 3; sweep += 1) {
+  const near = (s, d, list) => (list[s.path] || []).filter((p) => depth[p] === d);
+  for (let sweep = 0; sweep < 4; sweep += 1) {
     for (let d = 1; d < cols.length; d += 1) {
-      if (!cols[d]) continue;
-      const key = (s) => { const ps = (inn[s.path] || []).filter((p) => depth[p] === d - 1); return ps.length ? ps.reduce((a, p) => a + index[p], 0) / ps.length : index[s.path]; };
+      const key = (s) => { const ps = near(s, d - 1, inn); return ps.length ? ps.reduce((a, p) => a + index[p], 0) / ps.length : index[s.path]; };
       cols[d].sort((a, b) => key(a) - key(b));
       reindex();
     }
     for (let d = cols.length - 2; d >= 0; d -= 1) {
-      if (!cols[d]) continue;
-      const key = (s) => { const ns = (out[s.path] || []).filter((p) => depth[p] === d + 1); return ns.length ? ns.reduce((a, p) => a + index[p], 0) / ns.length : index[s.path]; };
+      const key = (s) => { const ns = near(s, d + 1, out); return ns.length ? ns.reduce((a, p) => a + index[p], 0) / ns.length : index[s.path]; };
       cols[d].sort((a, b) => key(a) - key(b));
       reindex();
     }
   }
-  const nodes = [];
-  let x = 0;
-  const heights = cols.map((c) => (c || []).reduce((a, s) => a + sizeOf(s).h, 0) + Math.max(0, (c || []).length - 1) * ROW_GAP);
-  const maxH = Math.max(0, ...heights);
+
+  // Phone apps run top to bottom: a row per step, phones side by side, the way phone flows are
+  // drawn. Web apps run left to right: a column per step, cards stacked.
+  const down = linked.length > 0 && linked.filter((s) => sizeOf(s).tall).length >= linked.length * 0.6;
+  const along = (sz) => (down ? sz.h : sz.w);       // size in the direction of the flow
+  const across = (sz) => (down ? sz.w : sz.h);      // size across it
+  const STEP = down ? 84 : COL_GAP;
+  const SIDE = down ? 28 : ROW_GAP;
+  const P = (r, c) => (down ? `${c},${r}` : `${r},${c}`);
+  const rank = [];
+  let r = 0;
   cols.forEach((c, d) => {
-    if (!c) return;
-    const w = Math.max(...c.map((s) => sizeOf(s).w));
-    let y = (maxH - heights[d]) / 2;
+    const size = c.length ? Math.max(...c.map((s) => along(sizeOf(s)))) : CARD_W / 2;
+    rank[d] = { start: r, end: r + size, size };
+    r += size + STEP;
+  });
+  const nodes = [];
+  const by = {};
+  cols.forEach((c, d) => {
+    let at = 0;
     for (const s of c) {
       const sz = sizeOf(s);
-      nodes.push({ id: s.path, screen: s, x: x + (w - sz.w) / 2, y, ...sz, col: d });
-      y += sz.h + ROW_GAP;
+      const n = { id: s.path, screen: s, ...sz, col: d, r: rank[d].start + (rank[d].size - along(sz)) / 2, c: at, A: along(sz), C: across(sz) };
+      nodes.push(n);
+      by[n.id] = n;
+      at += n.C + SIDE;
     }
-    x += w + COL_GAP;
   });
-  const by = Object.fromEntries(nodes.map((n) => [n.id, n]));
-  // Ports: several moves leaving (or entering) one card spread down its side.
+  // Across: each card level with the cards it is reached from (and leads to), without overlaps.
+  const centre = (n) => n.c + n.C / 2;
+  const place = (d, list) => {
+    const col = cols[d].map((s) => by[s.path]);
+    if (!col.length) return;
+    const want = col.map((n) => {
+      const ns = near(n.screen, list === inn ? d - 1 : d + 1, list).map((p) => by[p]);
+      return ns.length ? ns.reduce((a, m) => a + centre(m), 0) / ns.length - n.C / 2 : n.c;
+    });
+    let edge = -Infinity;
+    col.forEach((n, i) => { n.c = Math.max(want[i], edge + SIDE); edge = n.c + n.C; });
+    const drift = col.reduce((a, n, i) => a + (n.c - want[i]), 0) / col.length;
+    col.forEach((n) => { n.c -= drift; });
+  };
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let d = 1; d < cols.length; d += 1) place(d, inn);
+    for (let d = cols.length - 2; d >= 0; d -= 1) place(d, out);
+  }
+  for (let d = 1; d < cols.length; d += 1) place(d, inn);
+  const low = Math.min(0, ...nodes.map((n) => n.c));
+  nodes.forEach((n) => { n.c -= low; });
+
+  // Ports: several moves leaving (or entering) one card spread along its side.
   const outs = {};
   const ins = {};
   for (const e of edges) { (outs[e.from] ||= []).push(e); (ins[e.to] ||= []).push(e); }
   const port = (list, e, n) => {
     const i = list.indexOf(e);
-    const spread = Math.min(12, (n.h - 24) / Math.max(1, list.length));
-    return n.y + n.h / 2 + (i - (list.length - 1) / 2) * spread;
+    const spread = Math.min(12, (n.C - 24) / Math.max(1, list.length));
+    return n.c + n.C / 2 + (i - (list.length - 1) / 2) * spread;
   };
+  // A line through a step it skips: the middle of the free gap nearest to where the line is.
+  const lane = (d, want) => {
+    const col = cols[d].map((s) => by[s.path]).sort((a, b) => a.c - b.c);
+    const gaps = [col.length ? col[0].c - SIDE / 2 : want];
+    for (let i = 1; i < col.length; i += 1) gaps.push((col[i - 1].c + col[i - 1].C + col[i].c) / 2);
+    if (col.length) gaps.push(col[col.length - 1].c + col[col.length - 1].C + SIDE / 2);
+    return gaps.reduce((best, g) => (Math.abs(g - want) < Math.abs(best - want) ? g : best), gaps[0]);
+  };
+  const curve = (r1, c1, r2, c2) => { const k = (r2 - r1) * 0.5; return ` C${P(r1 + k, c1)} ${P(r2 - k, c2)} ${P(r2, c2)}`; };
   const links = edges.map((e) => {
     const a = by[e.from];
     const b = by[e.to];
     if (!a || !b) return null;
     if (b.col > a.col) {
-      const x1 = a.x + a.w;
-      const y1 = port((outs[e.from] || []).filter((f) => by[f.to].col > a.col).sort((p, q) => by[p.to].y - by[q.to].y), e, a);
-      const x2 = b.x;
-      const y2 = port((ins[e.to] || []).filter((f) => by[f.from].col < b.col).sort((p, q) => by[p.from].y - by[q.from].y), e, b);
-      const dx = x2 - x1;
-      const d = `M${x1},${y1} C${x1 + dx * 0.45},${y1} ${x2 - dx * 0.45},${y2} ${x2},${y2}`;
-      return { ...e, a, b, d, mid: [(x1 + 3 * (x1 + dx * 0.45) + 3 * (x2 - dx * 0.45) + x2) / 8, (y1 + 3 * y1 + 3 * y2 + y2) / 8] };
+      const r1 = a.r + a.A;
+      const c1 = port((outs[e.from] || []).filter((f) => by[f.to] && by[f.to].col > a.col).sort((p, q) => by[p.to].c - by[q.to].c), e, a);
+      const r2 = b.r;
+      const c2 = port((ins[e.to] || []).filter((f) => by[f.from] && by[f.from].col < b.col).sort((p, q) => by[p.from].c - by[q.from].c), e, b);
+      let d = `M${P(r1, c1)}`;
+      let pr = r1;
+      let pc = c1;
+      let mid = null;
+      for (let k = a.col + 1; k < b.col; k += 1) {
+        const t = (rank[k].start - r1) / Math.max(1, r2 - r1);
+        const lc = lane(k, c1 + (c2 - c1) * t);
+        d += curve(pr, pc, rank[k].start - 10, lc) + ` L${P(rank[k].end + 10, lc)}`;
+        if (!mid) mid = [(rank[k].start + rank[k].end) / 2, lc];
+        pr = rank[k].end + 10;
+        pc = lc;
+      }
+      d += curve(pr, pc, r2, c2);
+      const [mr, mc] = mid || [(pr + r2) / 2, (pc + c2) / 2];
+      return { ...e, a, b, d, mid: down ? [mc, mr] : [mr, mc] };
     }
-    // Back (or within a column): an arch over the cards.
-    const x1 = a.x + a.w / 2 + 14;
-    const y1 = a.y;
-    const x2 = b.x + b.w / 2 - 14;
-    const y2 = b.y;
-    const top = Math.min(y1, y2) - 56 - Math.min(80, Math.abs(x2 - x1) * 0.12);
-    const d = `M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`;
-    return { ...e, a, b, d, back: true, mid: [(x1 + 3 * x1 + 3 * x2 + x2) / 8, (y1 + 3 * top + 3 * top + y2) / 8] };
+    // Back (or within a step): an arch beside the cards (above them, or left of them going down).
+    const r1 = a.r + a.A / 2 + 14;
+    const c1 = a.c;
+    const r2 = b.r + b.A / 2 - 14;
+    const c2 = b.c;
+    const arch = Math.min(c1, c2) - 56 - Math.min(80, Math.abs(r2 - r1) * 0.12);
+    const d = `M${P(r1, c1)} C${P(r1, arch)} ${P(r2, arch)} ${P(r2, c2)}`;
+    const mc = (c1 + 6 * arch + c2) / 8;
+    return { ...e, a, b, d, back: true, arch, mid: down ? [mc, (r1 + r2) / 2] : [(r1 + r2) / 2, mc] };
   }).filter(Boolean);
-  const minY = Math.min(0, ...links.filter((l) => l.back).map((l) => l.mid[1] - 20));
-  const shift = -minY;
-  if (shift) {
-    nodes.forEach((n) => { n.y += shift; });
-    return layoutShift({ nodes, links, width: Math.max(0, x - COL_GAP), height: maxH + shift, shift });
-  }
-  return { nodes, links, width: Math.max(0, x - COL_GAP), height: maxH };
-}
+  for (const n of nodes) { n.x = down ? n.c : n.r; n.y = down ? n.r : n.c; }
+  let width = Math.max(0, ...nodes.map((n) => n.x + n.w));
+  let height = Math.max(0, ...nodes.map((n) => n.y + n.h));
 
-// Arches above the first row push everything down: move the links with the cards.
-function layoutShift({ nodes, links, width, height, shift }) {
-  const moved = links.map((l) => ({
-    ...l,
-    d: l.d.replace(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g, (_, px, py) => `${px},${Number(py) + shift}`),
-    mid: [l.mid[0], l.mid[1] + shift],
-  }));
-  return { nodes, links: moved, width, height };
+  // Screens nothing leads to or from: a row of their own under the map, in address order.
+  const labels = [];
+  if (loose.length) {
+    const top0 = nodes.length ? height + LOOSE_GAP : 0;
+    if (nodes.length) labels.push({ x: 0, y: top0 - 30, text: `Not linked from other screens yet (${loose.length})` });
+    const rowW = Math.max(width, 4 * (CARD_W + ROW_GAP));
+    let lx = 0;
+    let ly = top0;
+    let rowH = 0;
+    const first = nodes.length;
+    for (const s of [...loose].sort((a, b) => (a.state === 'unvisited') - (b.state === 'unvisited') || a.path.localeCompare(b.path))) {
+      const sz = sizeOf(s);
+      if (lx > 0 && lx + sz.w > rowW) { lx = 0; ly += rowH + ROW_GAP; rowH = 0; }
+      nodes.push({ id: s.path, screen: s, x: lx, y: ly, ...sz, col: -1 });
+      lx += sz.w + ROW_GAP;
+      rowH = Math.max(rowH, sz.h);
+    }
+    width = Math.max(width, ...nodes.slice(first).map((n) => n.x + n.w));
+    height = ly + rowH;
+  }
+  // Arches outside the cards push everything over: move the links and labels with the cards.
+  const reach0 = Math.min(0, ...links.filter((l) => l.back).map((l) => l.arch - 20));
+  const dx = down ? -reach0 : 0;
+  const dy = down ? 0 : -reach0;
+  if (!dx && !dy) return { nodes, links, labels, width, height, into, down };
+  nodes.forEach((n) => { n.x += dx; n.y += dy; });
+  return {
+    nodes, width: width + dx, height: height + dy, into, down,
+    labels: labels.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy })),
+    links: links.map((l) => ({
+      ...l,
+      d: l.d.replace(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g, (_, px, py) => `${Number(px) + dx},${Number(py) + dy}`),
+      mid: [l.mid[0] + dx, l.mid[1] + dy],
+    })),
+  };
 }
 
 function usePanZoom(box, size, content, key) {
@@ -462,7 +614,7 @@ function usePanZoom(box, size, content, key) {
     const byW = (size.w - pad * 2) / content.width;
     const byH = (size.h - pad * 2) / Math.max(1, content.height);
     const whole = Math.min(1, byW, byH);
-    const z = all || whole >= 0.72 ? Math.max(0.3, whole) : Math.max(0.6, Math.min(1, byW));
+    const z = all || whole >= 0.72 ? Math.max(0.2, whole) : Math.max(0.6, Math.min(1, byW));
     const w = content.width * z;
     const h = content.height * z;
     setAnimate(smooth);
@@ -478,11 +630,11 @@ function usePanZoom(box, size, content, key) {
   const zoomTo = (pick, cx = size.w / 2, cy = size.h / 2) => {
     touched.current = true;
     setView((v) => {
-      const z = Math.max(0.3, Math.min(1.6, pick(v.z)));
+      const z = Math.max(0.2, Math.min(1.6, pick(v.z)));
       return { z, x: cx - (cx - v.x) * (z / v.z), y: cy - (cy - v.y) * (z / v.z) };
     });
   };
-  const step = (up) => { setAnimate(true); zoomTo((z) => (up ? ZOOM_STEPS.find((x) => x > z + 0.001) ?? 1.5 : [...ZOOM_STEPS].reverse().find((x) => x < z - 0.001) ?? 0.3)); };
+  const step = (up) => { setAnimate(true); zoomTo((z) => (up ? ZOOM_STEPS.find((x) => x > z + 0.001) ?? 1.5 : [...ZOOM_STEPS].reverse().find((x) => x < z - 0.001) ?? 0.2)); };
   return { view, setView, animate, setAnimate, fit, zoomTo, step, touched };
 }
 
@@ -533,7 +685,7 @@ function FlowCanvas({ data, selected, onSelect, onOpen }) {
   // Bring a screen picked elsewhere (the panel, a problem) into view.
   useEffect(() => {
     if (selected.kind !== 'screen') return;
-    const n = flow.nodes.find((x) => x.id === selected.path);
+    const n = flow.nodes.find((x) => x.id === (flow.into[selected.path] || selected.path));
     if (!n) return;
     const left = view.x + n.x * view.z;
     const top = view.y + n.y * view.z;
@@ -572,7 +724,9 @@ function FlowCanvas({ data, selected, onSelect, onOpen }) {
     else if (e.key === '-') step(false);
     else if (e.key === '0') fit(true, true);
   };
-  const sel = selected.kind === 'screen' ? selected.path : null;
+  // A folded card (pages of one kind) stands for each of its pages.
+  const sel = selected.kind === 'screen' ? (flow.into[selected.path] || selected.path) : null;
+  const pathOf = (n) => n.screen.group?.rep || n.id;
   const hot = (l) => sel && (l.from === sel || l.to === sel);
   const width = (l) => Math.min(3.2, 1.2 + Math.log2(1 + (l.count || 0)) * 0.55);
   return (
@@ -610,9 +764,12 @@ function FlowCanvas({ data, selected, onSelect, onOpen }) {
               {l.link ? 'Linked, no test went there' : `“${l.via[0][0]}”${l.count > 1 ? `, ${l.count}×` : ''}`}
             </span>
           ))}
+          {flow.labels.map((l) => (
+            <span key={l.text} className="absolute whitespace-nowrap text-[12px] font-semibold text-muted" style={{ left: l.x, top: l.y }}>{l.text}</span>
+          ))}
           {flow.nodes.map((n) => (
             <div key={n.id} className={cn('absolute', fresh.has(n.id) && 'animate-pop-in')} style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
-              <ScreenCard n={n} selected={sel === n.id} onClick={() => onSelect({ kind: 'screen', path: n.id })} onOpen={() => onOpen(n.id)} />
+              <ScreenCard n={n} selected={sel === n.id} onClick={() => onSelect({ kind: 'screen', path: pathOf(n) })} onOpen={() => onOpen(pathOf(n))} />
             </div>
           ))}
         </div>
@@ -655,10 +812,16 @@ function ScreenCard({ n, selected, onClick, onOpen }) {
   const tone = toneOf(s.pct);
   const probs = (s.problems?.high || 0) + (s.problems?.medium || 0) + (s.problems?.low || 0);
   const platforms = s.platforms || [];
+  const group = s.group;
   return (
     <div className="group/card relative h-full">
+      {/* Pages of one kind: the cards of the others peek out behind the first. */}
+      {group && <>
+        <span aria-hidden="true" className={cn('absolute inset-x-3 -bottom-[10px] top-3 rounded-[12px] border bg-surface', unvisited ? 'border-dashed border-faint' : 'border-line')} />
+        <span aria-hidden="true" className={cn('absolute inset-x-1.5 -bottom-[5px] top-1.5 rounded-[12px] border bg-surface', unvisited ? 'border-dashed border-faint' : 'border-line')} />
+      </>}
       <button type="button" onClick={onClick} onDoubleClick={onOpen} aria-pressed={selected} aria-label={`${screenName(s)}, ${s.path}`}
-        className={cn(NODE, selected ? 'border-accent ring-1 ring-accent' : unvisited ? 'border-dashed border-faint hover:border-fg-2' : 'border-line hover:border-line-strong')}>
+        className={cn(NODE, 'relative', selected ? 'border-accent ring-1 ring-accent' : unvisited ? 'border-dashed border-faint hover:border-fg-2' : 'border-line hover:border-line-strong')}>
         {n.img > 0 && (
           <span className="relative block w-full shrink-0 overflow-hidden border-0 border-b border-solid border-line bg-sunken" style={{ height: n.img }}>
             <img src={s.capture.url} alt="" loading="lazy" draggable={false} className="block h-full w-full object-cover object-top" />
@@ -675,7 +838,12 @@ function ScreenCard({ n, selected, onClick, onOpen }) {
             <span className={cn('min-w-0 flex-1 truncate text-[12.5px] font-semibold', unvisited ? 'text-fg-2' : 'text-fg')}>{screenName(s)}</span>
             {!unvisited && <span className={cn('shrink-0 text-[12px] font-bold tabular-nums', TEXT[tone])}>{s.pct == null ? '–' : `${s.pct}%`}</span>}
           </span>
-          {!n.tall && <span className="shrink-0 truncate font-mono text-[11px] text-muted" title={s.path}>{s.path}</span>}
+          {!n.tall && (
+            <span className="flex min-w-0 shrink-0 items-center gap-1.5">
+              <span className="min-w-0 truncate font-mono text-[11px] text-muted" title={group ? group.members.join('\n') : s.path}>{group ? s.path.replaceAll(':id', '…') : s.path}</span>
+              {group && <span className="ml-auto shrink-0 rounded-full bg-muted-bg px-1.5 text-[10.5px] font-semibold tabular-nums text-fg-2" title={`${group.visited} of ${group.count} opened by tests`}>{plural(group.count, 'page')}</span>}
+            </span>
+          )}
           <span className="flex h-4 shrink-0 items-center gap-1.5">
             <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted-bg" aria-hidden="true">
               {!unvisited && <span className="block h-full rounded-full" style={{ width: `${Math.max(s.pct || 0, s.pct ? 4 : 0)}%`, background: BAR[tone] }} />}
@@ -684,7 +852,7 @@ function ScreenCard({ n, selected, onClick, onOpen }) {
             {platforms.includes('android') && <AndroidLogo className="size-3 shrink-0" />}
             {s.design && <span className={cn('inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-semibold', s.design.differences ? 'text-danger-text' : 'text-muted')} title={s.design.differences ? `${plural(s.design.differences, 'difference')} from the design` : 'Design linked'}><FigmaLogo className="size-3" />{s.design.differences || ''}</span>}
             {n.img === 0 && probs > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-semibold text-danger-text"><AlertTriangle className="size-3" aria-hidden="true" />{probs}</span>}
-            {unvisited && <span className="shrink-0 text-[10.5px] font-medium text-muted">{s.explored ? 'Explored' : 'Not opened'}</span>}
+            {unvisited && <span className="shrink-0 text-[10.5px] font-medium text-muted">{s.explored ? 'Explored' : group ? 'No test opens them' : 'Not opened'}</span>}
           </span>
         </span>
       </button>

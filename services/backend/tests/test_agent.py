@@ -39,7 +39,7 @@ def env(monkeypatch):
     async def fake_ticket(ctx, tokens, key):
         return {**TICKET, "key": key}
 
-    async def fake_comment(installation, key, body):
+    async def fake_comment(installation, key, body, fallback=None):
         comments.append((key, body))
         return "c1"
 

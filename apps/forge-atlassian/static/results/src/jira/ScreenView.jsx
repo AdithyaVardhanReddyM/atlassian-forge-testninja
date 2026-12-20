@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-  ArrowDownLeft, ArrowUpRight, ExternalLink, Link2, Loader2, Monitor, RefreshCw, Smartphone, Sparkles, Tablet, Unlink, X,
+  ArrowDownLeft, ArrowUpRight, ExternalLink, Link2, Loader2, Monitor, RefreshCw, ListPlus, Smartphone, Tablet, Unlink, X,
 } from 'lucide-react';
 import { checkDesignNow, getScreen, linkDesign, reviewDesign, unlinkDesign } from '../api.js';
 import { ago, cn, openLink, plural } from '@/lib/utils';
@@ -190,10 +190,10 @@ function Overview({ data, s, onSelect, onCover }) {
           </div>
           <span className="block h-1 w-full overflow-hidden rounded-full bg-muted-bg"><span className="block h-full rounded-full" style={{ width: `${s.pct || 0}%`, background: s.pct < 50 ? 'var(--tn-danger)' : s.pct < 80 ? 'var(--tn-warning)' : 'var(--tn-success)' }} /></span>
           <span className="text-xs text-muted">{plural(s.tests?.length || 0, 'test')} reach it, {plural(s.checked?.length || 0, 'check')} judged here</span>
-          {gaps > 0 && <Button size="sm" variant="secondary" className="mt-1 self-start" onClick={() => onCover(data.path)}><Sparkles aria-hidden="true" />Cover its {plural(gaps, 'gap')} with TestNinja</Button>}
+          {gaps > 0 && <Button size="sm" variant="secondary" className="mt-1 self-start" onClick={() => onCover(data.path)}><ListPlus aria-hidden="true" />Cover its {plural(gaps, 'gap')} with TestNinja</Button>}
         </div>
       ) : (
-        <Message tone="warning" title="No test opens this screen" action={<Button size="sm" variant="primary" onClick={() => onCover(data.path)}><Sparkles aria-hidden="true" />Cover it</Button>}>
+        <Message tone="warning" title="No test opens this screen" action={<Button size="sm" variant="primary" onClick={() => onCover(data.path)}><ListPlus aria-hidden="true" />Cover it</Button>}>
           {data.foundBy === 'explore' ? 'Explorers found it; TestNinja can propose tests that go there.' : 'Tests went there before, but not in this period.'}
         </Message>
       )}

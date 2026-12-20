@@ -164,3 +164,17 @@ def test_an_exploration_fills_the_map(client):
     assert "costUsd" not in e["summary"] and e["summary"]["notes"]["1"] == "Covered tasks and settings."
     listed = forge(client, "/forge/map/explorations", {"app": f"web:{host}"}, installation=inst).json()
     assert listed["running"] is None and listed["explorations"][0]["id"] == e["id"]
+
+    # Gaps sent to TestNinja show as being explored on the map, and are not offered again.
+    gaps = forge(client, "/forge/coverage/map", {"app": f"web:{host}", "days": 30},
+                 installation=inst).json()["gaps"]
+    assert gaps and not any(g.get("covering") for g in gaps)
+    pick = [g["id"] for g in gaps[:2]]
+    c = forge(client, "/forge/coverage/cover", {"app": f"web:{host}", "days": 30, "gaps": pick,
+                                                "suiteName": "Map gaps"}, installation=inst)
+    assert c.status_code == 200, c.text
+    assert {k: v["state"] for k, v in c.json()["covering"].items()} == dict.fromkeys(pick, "exploring")
+    again = forge(client, "/forge/coverage/map", {"app": f"web:{host}", "days": 30},
+                  installation=inst).json()["gaps"]
+    on = {g["id"]: g["covering"] for g in again if g.get("covering")}
+    assert set(on) == set(pick) and all(v["suiteId"] == c.json()["suiteId"] for v in on.values())

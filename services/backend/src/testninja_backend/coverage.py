@@ -770,6 +770,13 @@ async def build_map(installation_id: str, app: str | None, days: int,
     data["summary"]["problems"] = problems
     data["summary"]["explored"] = sum(1 for s in data["screens"] if s.get("explored"))
     info = next(a for a in apps if a["id"] == app)
+    try:
+        cover_state = await covering(installation_id, app)
+    except Exception:  # noqa: BLE001  (before the table exists the map still loads)
+        cover_state = {}
+    for g in data["gaps"]:
+        if g["id"] in cover_state:
+            g["covering"] = cover_state[g["id"]]
     return {"apps": apps, "app": app, "appInfo": info,
             "period": {"days": days, "from": since.isoformat(), "to": now.isoformat()},
             "published": bool(page), "moves": moves, **data}
@@ -996,7 +1003,43 @@ async def cover(body: CoverIn, ctx: Annotated[ForgeContext, Depends(forge_contex
                                      steering=steering_text(lines))
     except CannotRun as err:
         raise HTTPException(409, {"error": str(err)}) from err
-    return {"suiteId": suite_id, "runId": run_id, "gaps": sum(len(s["items"]) for s in lines)}
+    # Which gaps this run is for, so the map shows them as being covered.
+    known = {g["id"] for g in data["gaps"]}
+    async with db.pool.connection() as conn, conn.cursor() as cur:
+        await cur.executemany(
+            """insert into gap_covers (installation_id, app, gap_id, run_id, suite_id, asked_by)
+               values (%s, %s, %s, %s, %s, %s) on conflict do nothing""",
+            [(ctx.installation_id, data["app"], g, run_id, suite_id, ctx.account_id)
+             for g in dict.fromkeys(body.gaps) if g in known])
+    return {"suiteId": suite_id, "runId": run_id, "gaps": sum(len(s["items"]) for s in lines),
+            "covering": await covering(ctx.installation_id, data["app"])}
+
+
+async def covering(installation_id: str, app: str) -> dict[str, dict]:
+    """Gaps being covered: {gap id: {state, runId, suiteId, suite, at}}. "exploring" while the
+    run goes on, "proposed" once it has finished with tests waiting in the suite (two weeks at
+    most; a gap that tests now cover has left the map anyway)."""
+    async with db.pool.connection() as conn:
+        rows = await (await conn.execute(
+            """select distinct on (g.gap_id) g.gap_id, r.id, r.state, g.suite_id, s.name,
+                      g.created_at
+               from gap_covers g join runs r on r.id = g.run_id
+               left join test_suites s on s.id = g.suite_id
+               where g.installation_id = %s and g.app = %s
+                 and g.created_at > now() - interval '14 days'
+               order by g.gap_id, g.created_at desc""", (installation_id, app))).fetchall()
+    out = {}
+    for gap_id, run_id, state, suite_id, suite, at in rows:
+        if state in ("queued", "running"):
+            word = "exploring"
+        elif state == "finished":
+            word = "proposed"
+        else:
+            continue                      # stopped or failed: the gap is open again
+        out[gap_id] = {"state": word, "runId": str(run_id),
+                       "suiteId": str(suite_id) if suite_id else None, "suite": suite,
+                       "at": at.isoformat()}
+    return out
 
 
 def task_adf(app: str, lines: list[dict], hub: str | None) -> dict:

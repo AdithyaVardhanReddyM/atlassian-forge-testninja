@@ -9,7 +9,7 @@
 // rule marked.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot, ChevronDown, ExternalLink, Info, MessagesSquare, Pencil, Play, Plus, RotateCw, Sparkles, Trash2, X,
+  Bot, ChevronDown, ClipboardList, ExternalLink, Info, MessagesSquare, Pencil, Play, Plus, RotateCw, Trash2, X,
 } from 'lucide-react';
 import { aiDelete, aiPlan, aiRun, aiRunGet, aiSave, aiState } from '../api.js';
 import { cn, openLink, plural } from '@/lib/utils';
@@ -84,7 +84,7 @@ export default function AiChecks({ issueKey, previewUrl, readOnly }) {
           </p>
           {!readOnly && (
             <Button variant={data.aboutAi ? 'primary' : 'secondary'} onClick={() => setEditing({ url: previewUrl || '', name: '', howToOpen: '' })}>
-              <Sparkles aria-hidden="true" />Plan AI checks
+              <ClipboardList aria-hidden="true" />Plan AI checks
             </Button>
           )}
         </Card>
@@ -211,7 +211,7 @@ function PlanForm({ initial, issueKey, previewUrl, limits, personas, onCancel, o
       {!plan ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-[13px] text-muted">TestNinja proposes rules and conversations from the work item and its Confluence pages. Nothing is sent yet.</span>
-          <Button variant="primary" loading={busy === 'plan'} disabled={!/^https?:\/\/\S+\.\S+/.test(url.trim())} onClick={suggest}><Sparkles aria-hidden="true" />Suggest a plan</Button>
+          <Button variant="primary" loading={busy === 'plan'} disabled={!/^https?:\/\/\S+\.\S+/.test(url.trim())} onClick={suggest}><ClipboardList aria-hidden="true" />Suggest a plan</Button>
         </div>
       ) : (
         <>

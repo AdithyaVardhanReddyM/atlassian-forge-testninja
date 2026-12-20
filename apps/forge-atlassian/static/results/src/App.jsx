@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { view } from '@forge/bridge';
 import {
   ArrowDown, Check, Clock3, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest,
-  Bot, Footprints, Globe, Hand, History as HistoryIcon, Layers, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw, Sparkles, UserRoundCheck,
+  Bot, Footprints, Globe, Hand, History as HistoryIcon, Layers, ListChecks, Lock, LockOpen, Monitor, MousePointerClick, Palette, Pencil, Pin, Play, RotateCw, UserRoundCheck,
   MonitorSmartphone, Smartphone, Square, SlidersHorizontal, Tablet, Target, User, Users,
 } from 'lucide-react';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, HostLogo, SafariLogo } from '@/components/brands';
@@ -491,7 +491,7 @@ function SuggestCriteria({ ticket, draft, onDraft, onAsked }) {
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" loading={busy === 'draft'} onClick={() => act('draft', async () => onDraft((await draftCriteria(ticket.key)).criteria))}>
-          {busy !== 'draft' && <Sparkles aria-hidden="true" />}Suggest criteria
+          {busy !== 'draft' && <ListChecks aria-hidden="true" />}Suggest criteria
         </Button>
         {who && (
           <Button size="sm" variant="subtle" loading={busy === 'ask'} disabled={asked}
