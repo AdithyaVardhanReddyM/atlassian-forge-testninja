@@ -314,13 +314,20 @@ def render(pr: dict, st: dict, ctx: dict) -> str:
             quoted = [f"**{CALLOUT[kind]}:** {lines[0]}", *lines[1:]]
             out += [y for x in quoted for y in (">", f"> {x}")][1:] + [""]
 
-    # The criteria.
-    if results:
+    # The criteria. GitHub sizes a table's columns to fit, so it gets one; Bitbucket gives each
+    # column the same width (the icon column took a third of the comment), so there each
+    # criterion is a line: its mark, its words and its result.
+    if results and gh:
         out += ["| | Criterion | Result |", "|:-:|:--|:--|"]
         for r in results:
             out.append(f"| {ICON.get(r['status'], '')} | "
                        f"{cell(check_name(r, run_screens, ctx.get('places')))} | "
                        f"{result_label(r, run, branch)} |")
+        out.append("")
+    elif results:
+        for r in results:
+            name = cell(check_name(r, run_screens, ctx.get("places")))
+            out.append(f"- {ICON.get(r['status'], '')} {name} · {result_label(r, run, branch)}")
         out.append("")
 
     # What the change reaches, and the suite tests picked for it.

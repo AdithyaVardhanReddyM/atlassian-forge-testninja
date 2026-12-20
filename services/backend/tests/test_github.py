@@ -421,6 +421,8 @@ def test_comment_layout(monkeypatch):
     bb = comment.render(pr, st, {**ctx, "flavor": "bitbucket"})
     assert "> **Failed:** **1 of 2 criteria passed, 1 failed.**" in bb
     assert "<details>" not in bb and "<img" not in bb and "[![Criterion 2" in bb
+    # Bitbucket gives table columns equal widths, so the criteria are a list there.
+    assert "- ❌ Search ignores case · **Failed**, passes on `main`" in bb and "| ❌ |" not in bb
     # Pictures off: no picture addresses, a pointer to Jira instead.
     off = comment.render(pr, st, {**ctx, "media": False})
     assert "/media/" not in off and "/watch/" not in off

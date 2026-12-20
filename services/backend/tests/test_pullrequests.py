@@ -184,7 +184,7 @@ def test_pull_request_flow(env):
     c.post(f"/runner/runs/{run_id}/events", json={"type": "finished", "usage": {}}, headers=h)
     c.drain()
     last_id, body = FakeBitbucket.comments_posted[-1]
-    assert last_id == "c-1" and "Awaiting approval" in body and "| ❌ |" in body
+    assert last_id == "c-1" and "Awaiting approval" in body and "\n- ❌ " in body and "| ❌ |" not in body
 
     # The author cannot approve; approving with a failure needs a reason.
     r = post(c, "/forge/jira/review", {"pullRequestId": pr["id"], "decision": "approved"},
