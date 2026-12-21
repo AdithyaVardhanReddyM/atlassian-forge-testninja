@@ -1,0 +1,1 @@
+Atlassian Forge, Jira, Confluence, Bitbucket, GitHub, Rovo, Jira Service Management, React, Python, FastAPI, Google Cloud Run, Google ADK, DeepSeek, OpenRouter, Neon, PostgreSQL, Daytona, agent-browser, agent-device, Limrun, Model Context Protocol, A2A, Vercel, FFmpeg, axe-core

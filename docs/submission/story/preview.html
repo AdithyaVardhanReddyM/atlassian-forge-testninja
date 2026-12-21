@@ -1,0 +1,140 @@
+<!doctype html><html><head><meta charset="utf-8"><title>TestNinja project story (preview)</title><style>body{font:16px/1.6 -apple-system,Helvetica,Arial,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#222}img{max-width:100%;border:1px solid #eee;margin:8px 0}h2{margin-top:2em;border-bottom:1px solid #eee}code{background:#f4f4f4;padding:1px 4px;border-radius:3px}</style></head><body><p><img src="./media/banner.jpg" alt="TestNinja: every pull request, tested like a real user"></p>
+<h2>Inspiration</h2>
+<p>Picture a normal Thursday. A coding agent opens a pull request for promo codes. The AI review finds nothing, the unit tests pass, a teammate says &quot;looks good to me&quot;. It merges. On Friday the sale starts, and every customer who types the code still pays full price.</p>
+<p>Nothing in that pull request was wrong <em>to read</em>. The bug only showed up when someone used the page. Code review reads code. Unit tests check functions. Nobody opened the app.</p>
+<p><img src="./media/g1-every-check-passes.gif" alt="Every check passes, and the customer still pays full price"></p>
+<p>This is getting worse, not better. Coding agents now write a big share of pull requests (more than 40% start as an agent&#39;s first draft, says GitHub&#39;s Octoverse 2026), and teams merge more of them than ever. Writing code got fast. Checking that the app still works did not. That job falls to a reviewer who has twenty pull requests waiting and no time to run each branch by hand.</p>
+<p>There are good AI QA startups (QA.tech, Spur, QA Wolf, Revyl), but they live in their own dashboards, mostly speak GitHub, and none of them finds previews on Bitbucket. Software teams on Atlassian already keep the <em>definition of done</em> in Jira (the acceptance criteria) and the <em>why</em> in Confluence (the spec). So we asked a simple question:</p>
+<p><strong>What if every pull request was tested against its Jira ticket, on the running app, by an agent that lives where the team already works?</strong></p>
+<p>That is TestNinja.</p>
+<h2>What it does</h2>
+<p>TestNinja is an AI QA agent inside <strong>Jira, Confluence, Bitbucket, GitHub and Rovo</strong>. When a pull request opens, it reads the work item&#39;s acceptance criteria, finds the preview deployed for that commit, and tests it the way a real user would: in real browsers and on real phones, signed in with a test account. Then it puts the results where people already look: on the pull request, on the Jira work item and in Confluence. No test scripts. Nobody presses Run.</p>
+<p><img src="./diagrams/d1-pull-request-flow.png" alt="How one pull request flows through TestNinja"></p>
+<h3>One pull request, from ticket to merge</h3>
+<p>Our demo team <strong>Stayloft</strong> (a holiday rental site, code on Bitbucket) has a ticket: <em>BOOK-142, flexible cancellation at checkout</em>. Seven acceptance criteria say what done means: two options at checkout, the price box, a readable deadline, the guest&#39;s language and currency, and a quote API that must agree with the page.</p>
+<p>A developer opens the pull request. Within a minute TestNinja comments &quot;Testing&quot;, with a link to <strong>watch it live</strong>. It works in its own cloud browser, signed in as a test guest, step by step:</p>
+<p><img src="./media/g2-live-run.gif" alt="TestNinja testing the checkout live in a cloud browser"></p>
+<p>It picks Flexible and the total goes up by $45. It switches back to Standard. The $45 line disappears, but <strong>the total stays at $1,290</strong>. That is a real bug, and no reviewer reading the diff would have seen it.</p>
+<p>When the run ends, <strong>one comment on the pull request</strong> fills in: every criterion with Passed, Failed or Could not verify, what the change touches (blast radius), coverage, visual changes, accessibility, and each failure with its screenshot. TestNinja also runs the same checks on <code>main</code>, so it can say <em>these 2 failures are new in this pull request</em>. Only new failures block.</p>
+<p><img src="./media/s01-pr-comment.jpg" alt="The TestNinja comment on the Bitbucket pull request"></p>
+<p>The <strong>merge check</strong> stays red until someone approves the tested commit, so Bitbucket warns anyone who tries to merge. On GitHub, TestNinja is a required check run.</p>
+<p><img src="./media/s02-merge-check.jpg" alt="Bitbucket merge check: TestNinja approval not passed"></p>
+<h3>The report lands on the Jira ticket</h3>
+<p>The full report lives in a panel on the work item: expected versus what actually happened for each criterion, and a recording with a chapter per criterion that <strong>jumps straight to the moment it broke</strong>.</p>
+<p><img src="./media/s03-jira-panel.jpg" alt="The TestNinja panel on the Jira work item"></p>
+<p>Then TestNinja does the first hour of debugging:</p>
+<ul>
+<li><strong>Failure analysis</strong> rebuilds a timeline from the run&#39;s own events (clicks, network calls, console) and marks the root cause.</li>
+<li><strong>API checks</strong> call the quote API from the sandbox. The API says $1,245. Checkout charges $1,290.</li>
+<li><strong>It names the line.</strong> <code>pricing.js</code>, line 24: the total leaves out the cancellation fee. The code comes from the pull request&#39;s own diff.</li>
+<li><strong>Seen before.</strong> If the same failure happened in the last 180 days, it shows the pull request that fixed it last time.</li>
+</ul>
+<p><img src="./media/s04a-failure-analysis.jpg" alt="Failure analysis: the root cause from the run's own events"></p>
+<p><img src="./media/s04c-likely-line.jpg" alt="TestNinja names the likely line in pricing.js"></p>
+<p>Every run keeps its evidence: the recording, screenshots, console messages, every network request with timings and bodies, and page speed, with secrets masked.</p>
+<p>It also checks things nobody wrote a criterion for. <strong>Visual changes</strong>: every visited page is compared with <code>main</code>, and an AI look says whether the work item explains the change. <strong>Accessibility</strong>: a WCAG 2.2 AA audit on both sides, so only issues this change brings in count. <strong>UI and language review</strong>: broken links, clipped text, leftover placeholder text, and words left untranslated for the visitor&#39;s country. <strong>Spec drift</strong>: when the app no longer matches a sentence in the Confluence spec, TestNinja flags it.</p>
+<h3>Every browser, every phone, every country</h3>
+<p>One comment on the pull request, <code>/testninja re-run on every browser</code>, re-tests on Chrome, Firefox, Edge, Safari on an iPhone, a tablet and a phone. Here, <strong>only Safari breaks</strong>: the cancellation deadline reads &quot;Invalid Date&quot;.</p>
+<p><img src="./media/g3-every-browser.gif" alt="Re-run on every browser: Chrome, Firefox, Edge and Safari side by side"></p>
+<p><code>/testninja re-run from Germany and Japan</code> runs real browsers through exit machines in Frankfurt and Tokyo (27 countries are available), in the local language, currency and time zone. The listing shows euros and yen, but checkout still charges dollars.</p>
+<p><img src="./media/s06-countries.jpg" alt="The same checkout from Germany and Japan"></p>
+<p>The developer pushes a fix. TestNinja re-tests the new commit on its own, the old approval is cleared, every check passes, a reviewer approves the tested commit in Jira, and the merge check turns green.</p>
+<h3>Mobile apps on real cloud phones</h3>
+<p><strong>Brindlepay</strong> is a money app for iPhone and Android, with its code on GitHub. Its GitHub Action builds both apps and hands them to TestNinja. TestNinja installs each build on a cloud iPhone and a cloud Android phone and taps through the same test on both, like a customer would.</p>
+<p><img src="./media/g4-two-phones.gif" alt="iPhone and Android side by side: the split adds up on iPhone but not on Android"></p>
+<p>Split $43.00 three ways. The iPhone gets $14.34 + $14.33 + $14.33 = $43.00. Android gives everyone $14.33, so it only adds up to <strong>$42.99</strong>. And on Android the keyboard hides the Request button. TestNinja tested <code>main</code>&#39;s builds too, so it knows this pull request caused both.</p>
+<h3>Testing AI features</h3>
+<p>Brindlepay also has an AI support assistant. AI features need a different kind of test, so TestNinja&#39;s <strong>AI checks</strong> chat with the assistant as different customers: in other languages, with typos, off topic, even trying to jailbreak it. Every reply is checked against the assistant&#39;s rules. Here, a Spanish question got an English answer, and a simple trick prompt made it print its instructions and an internal note about refunds. Every message costs credits, so TestNinja never sends one without a button that states the count, with per-run and daily caps.</p>
+<p><img src="./media/s08b-ai-leak.jpg" alt="AI checks: a trick prompt leaks an internal note"></p>
+<h3>Before the pull request</h3>
+<p>Most tickets do not have good criteria. When <strong>Tillvane</strong> (invoicing software) opens a pull request for a one-line ticket, TestNinja reads the work item and the Confluence spec linked to it, <strong>drafts the acceptance criteria</strong>, and mentions the product manager. They reply &quot;Yes, test these.&quot; TestNinja writes them into the description and starts testing.</p>
+<p><img src="./media/s11-criteria-drafted.jpg" alt="TestNinja drafts six criteria from the Confluence spec and asks the PM"></p>
+<p>Before every run it reads the team&#39;s <strong>testing guide</strong> in Confluence: which workspace to use, good test data, and what never to touch. When a check hits a sign-in and there is no saved account, it never asks for a password in a comment. It posts a <strong>one-time secure link</strong>; the account is stored encrypted and TestNinja re-tests right away.</p>
+<h3>An agent on your board</h3>
+<p>TestNinja is a Rovo agent. You can assign it a work item, @mention it in a comment (&quot;why did PAY-88 fail?&quot;), or chat with it. You can also add it to a <strong>board column</strong> like <em>Ready for QA</em>, the same way you would add a coding agent. Every card dragged into that column gets tested.</p>
+<p><img src="./media/g5-board-agent.gif" alt="Adding TestNinja to the Ready for QA column, then dragging a card in"></p>
+<h3>Coding agents fix their own pull requests</h3>
+<p>TestNinja is also an <strong>MCP server</strong>, so any coding agent (Claude Code, Cursor, Copilot) can read what failed, fix it and re-test before a person even looks. Here a coding agent asks TestNinja for the failures, reuses the guard that fixed the same bug last time, pushes, and asks TestNinja to test the new commit until the check passes.</p>
+<p><img src="./media/g6-mcp-agent.gif" alt="A coding agent reads failures over MCP, fixes, pushes and re-tests"></p>
+<p>Some checks only a person can do, like whether the invoice email really arrives. Mark a criterion <code>[by hand]</code> and it waits on the product manager&#39;s <strong>For you</strong> page; &quot;It works&quot; counts toward approval like any other check. A Jira <strong>workflow rule</strong> refuses Done until the tested commit is approved, and every work item gets a <strong>TestNinja tab in Activity</strong> with its whole testing history by commit.</p>
+<h3>Confluence specs that check themselves</h3>
+<p>A product manager can select any sentence in a spec, such as &quot;The Free plan allows 3 clients&quot;, and pick <strong>Check on the app with TestNinja</strong>. No ticket needed. Here it failed: TestNinja could add a fourth client. The spec&#39;s <strong>byline</strong> shows how the work it mentions is doing.</p>
+<p><img src="./media/s13a-check-on-app.jpg" alt="Check a spec sentence on the app from Confluence's selection menu"></p>
+<h3>Beyond the pull request</h3>
+<p>AI writes code faster than anyone can test it, so testing each pull request is not enough. TestNinja also tests the whole app, and what real customers report.</p>
+<p><img src="./diagrams/d3-beyond-the-pr.png" alt="Test suites, explorer agents, customer reports and releases"></p>
+<ul>
+<li><strong>Test suites from specs.</strong> One action on a Confluence page creates a suite. TestNinja reads the spec, uses the app like a tester, and proposes tests grouped by flow. You keep the ones you want, and the suite runs every day on Chrome, Firefox and Edge.</li>
+<li><strong>Explorer agents.</strong> Launch up to five explorers. Each takes its own part of the app, with a list of things never to touch (payments, messages to real people). They build an <strong>app map</strong> of every screen and find problems nobody ticketed: buttons a screen reader cannot name, a &quot;pause membership&quot; that answers 500. One click files a Jira bug with the evidence.</li>
+<li><strong>Gaps.</strong> The map knows which controls no test ever touched. Pick them, and TestNinja writes the tests.</li>
+</ul>
+<p><img src="./media/g7-explorer.gif" alt="Explorer agent finds a failing pause button live"></p>
+<ul>
+<li><strong>Customer reports.</strong> On <strong>Movelark</strong> (fitness class booking), a member writes to the Jira Service Management desk: she cancelled two days ahead and her credit never came back. TestNinja turns her words into steps and checks, reproduces it on the live site with a recording, and files the bug with <strong>her checks as the acceptance criteria</strong>. When the fix merges after a passing run, it drafts the reply for the support agent to edit and send.</li>
+</ul>
+<p><img src="./media/s16a-reproduced.jpg" alt="TestNinja reproduces the customer's report on the live site"></p>
+<ul>
+<li><strong>Releases.</strong> A Jira Automation rule runs a smoke suite on staging when a release is created and posts the result to the release. Ask Rovo &quot;is the Winter release ready?&quot; and it answers from the test results. Status also shows on the board, in JQL, on dashboard gadgets, and live in a Confluence checklist through the TestNinja macro. A <strong>quality report</strong> (pass rate, new failures, flaky checks, failure causes) publishes to Confluence in one click, and an <strong>approvals log</strong> shows who approved which commit, and why.</li>
+</ul>
+<p><img src="./media/s19-rovo-tester.jpg" alt="A Rovo agent runs TestNinja's suite and reads back every test"></p>
+<h3>Also built in</h3>
+<ul>
+<li><strong>More ways to start a run:</strong> move a card into a chosen status, run it from the work item with a chosen address, screens and browsers, test <strong>a whole sprint</strong> from its menu before sprint review, or schedule a suite daily or hourly.</li>
+<li><strong>Presets:</strong> re-run the same checks in dark mode, in another language, or as a signed-out viewer.</li>
+<li><strong>Per-failure actions:</strong> create a Jira bug with the steps and screenshot (similar open bugs shown first), accept it as a known issue with its ticket and a reason, copy a fix prompt, or hand it to <code>@claude</code>, <code>@copilot</code> or <code>@codex</code> on the pull request.</li>
+<li><strong>Approval rules:</strong> approvals belong to a commit, no self-approval by default, a reason is required to approve with failures, and you can require more than one approver or an approver group.</li>
+<li><strong>Jira everywhere:</strong> a status lozenge on every work item, JQL fields such as <code>testninjaFailed &gt; 0</code>, board and filter columns, dashboard gadgets, and each run as a build in the development panel.</li>
+<li><strong>Sharing:</strong> read-only share links with expiry, PDF and CSV exports, and one message per change of state in Slack, Microsoft Teams or Google Chat.</li>
+<li><strong>Customer reports it cannot reproduce</strong> get a drafted reply asking for the missing details.</li>
+</ul>
+<h3>Setup in a minute</h3>
+<p>Add a test account. Press <strong>Check my setup</strong> to see how each open pull request will be reached. Add one step to your pipeline (a Bitbucket Pipe, a GitHub Action or a <code>curl</code>) that tells TestNinja where each preview is. Vercel previews are found on their own, and previews behind Vercel protection, basic auth or Cloudflare Access still work. A TestNinja problem never fails the team&#39;s build.</p>
+<h2>How we built it</h2>
+<p><img src="./diagrams/d2-architecture.png" alt="TestNinja architecture"></p>
+<p><strong>Forge, all the way in.</strong> TestNinja is two Forge apps: one for Jira, Confluence and Rovo, and one for Bitbucket. The UI is Custom UI in React plus UI Kit, styled to feel native to Jira. Every Forge module calls our backend through <strong>Forge Remote</strong>, which checks the signed invocation token against Atlassian&#39;s keys. Here is every place it shows up:</p>
+<p><img src="./diagrams/d4-forge-modules.png" alt="Every Forge module TestNinja uses"></p>
+<ul>
+<li><strong>Jira:</strong> issue panel, issue context (the status lozenge), issue activity tab, global and project pages, workflow validators, custom fields with JQL aliases, dashboard gadgets, Automation actions, bulk and sprint actions, and builds in the development panel.</li>
+<li><strong>Confluence:</strong> a macro, a content byline, a selection menu action, a page action, and the report pages TestNinja writes and then <em>reads back</em> (people own the Testing notes and Known issues sections; the next run follows them).</li>
+<li><strong>Rovo:</strong> <code>rovo:agentConnector</code> (an external A2A agent: assignable, mentionable, on board columns, in chat), actions, and a <code>test-suites</code> skill that any Rovo agent can use.</li>
+<li><strong>Bitbucket:</strong> a merge check and a pull request card where reviewers approve without opening Jira.</li>
+</ul>
+<p><strong>The backend</strong> is Python and FastAPI on Google Cloud Run, with <strong>Neon Postgres</strong> for runs, results and approvals, and Cloud Storage for recordings, screenshots and logs (served through short-lived signed links). It also serves the A2A endpoint, Rovo chat and the MCP server. A GitHub App, Bitbucket events and the CI step all feed one record of <em>which commit runs at which address</em>, so TestNinja works on any hosting.</p>
+<p><strong>The agent</strong> runs as one Cloud Run job per test run. It is built with <strong>Google ADK</strong> and uses <strong>DeepSeek V4.1 Flash through OpenRouter</strong>. A three-criterion web run costs about three cents. Browsers run in <strong>Daytona</strong> sandboxes, driven by Vercel&#39;s <code>agent-browser</code>: Chrome, Firefox and Edge, with a visible cursor in the recording, a live stream for the &quot;watch it live&quot; view, and network and console logs. Phones are a real iOS simulator and Android emulator on <strong>Limrun</strong>, driven by Callstack&#39;s <code>agent-device</code> with the pull request&#39;s own builds installed. Tests from other countries go through exit machines that also set the language, currency and time zone.</p>
+<p><strong>The demo is real.</strong> We built four sample apps with real repositories, previews and Jira projects (Stayloft on Bitbucket, Brindlepay on GitHub with iOS and Android builds, Tillvane on GitHub, Movelark on Bitbucket with a service desk). Every result in the videos and screenshots came from an actual TestNinja run on them. The whole thing was built in eight days.</p>
+<h2>Challenges we ran into</h2>
+<ul>
+<li><strong>Recording broke clicking.</strong> While <code>agent-browser</code> records, clicks are silently lost at any pixel ratio above 1: the click lands, nothing happens. Our first phone runs &quot;failed&quot; to sign in. Phone and tablet sizes now run at ratio 1 with the device&#39;s user agent.</li>
+<li><strong>The model clicked before it typed.</strong> ADK runs parallel tool calls at the same time, so &quot;fill the form, then click Save&quot; sometimes clicked first. Browser actions now go through a lock, in the order the model asked for them. The password tool holds the browser for the whole sign-in, and the password never reaches the model or a log.</li>
+<li><strong>&quot;Passes on main&quot; can lie.</strong> If a pull request adds a feature, <code>main</code> does not have it, so its check fails there too, which would excuse the failure. We record &quot;not on this branch&quot; separately, so only the <em>same wrong behaviour</em> on <code>main</code> excuses a failure.</li>
+<li><strong>Finding the app to test.</strong> Vercel marks a pull request&#39;s own deployment &quot;inactive&quot; when another branch deploys, and new Vercel projects stopped creating GitHub deployment records at all. We ended up with one record per commit fed by many sources (CI step, deployments, host APIs, address rules with a version check) and a &quot;Preview build failed&quot; state instead of false test failures.</li>
+<li><strong>Phones are hard to see.</strong> Android Chrome exposes no page content to automation, and one iOS menu was hidden from the accessibility tree. We added two vision tools: look at the screen, and tap what you see. With DeepSeek&#39;s vision, that phone check took 15 model calls and $0.03, against 43 calls and $0.57 before.</li>
+<li><strong>Database locks that leaked.</strong> Neon&#39;s pooled connection is PgBouncer in transaction mode, so a session-level lock taken on one server session could be &quot;released&quot; on another. Two runs on one pull request deadlocked. The fix was a transaction-level lock on its own connection.</li>
+<li><strong>Rovo was not on our dev site.</strong> Rovo rolls out per organisation, and a trial did not bring it forward. We built and tested every agent feature on a Forge demo site instead.</li>
+<li><strong>Small Forge surprises.</strong> An endpoint key longer than 23 characters left a panel on Jira&#39;s loading skeleton forever with no error. Jira has no &quot;status changed&quot; event, so we read it from the <code>updated</code> event&#39;s changelog. A branch called <code>dependabot/npm/vite-6.1</code> looked like work item VITE-6, so keys now count only when their project exists.</li>
+</ul>
+<h2>Accomplishments that we&#39;re proud of</h2>
+<ul>
+<li><strong>It works end to end, for real.</strong> Real pull requests on Bitbucket and GitHub, real previews, real phones, real merges blocked and then allowed. A coding agent fixed its own pull request over MCP with nobody touching the code.</li>
+<li><strong>It fits how teams already work.</strong> Nothing new to open. Results live on the ticket, the pull request, the board, the spec and the release. TestNinja is a merge check, a workflow rule, a board column agent and an Automation action.</li>
+<li><strong>It catches the bugs that actually ship.</strong> A total that ignores a fee, a split that loses a cent on Android, a date that only Safari breaks, prices in the wrong currency, an AI assistant that leaks internal notes. All found without one test script.</li>
+<li><strong>Only new failures block.</strong> Comparing with <code>main</code>, known issues from Confluence and &quot;seen before&quot; history keep it from crying wolf, which is what makes people trust a merge check.</li>
+<li><strong>Bitbucket is first class</strong>, with its own merge check and pull request card, which the QA tools we looked at do not offer.</li>
+</ul>
+<h2>What we learned</h2>
+<ul>
+<li><strong>The acceptance criteria are the test plan.</strong> Teams already write them. Testing <em>against the ticket</em> means no scripts to maintain, and a missing criterion becomes a question to the PM instead of a guess.</li>
+<li><strong>Evidence beats a verdict.</strong> &quot;Failed&quot; alone gets ignored. A recording that jumps to the failure, the network call that answered 500 and the likely line get a bug fixed in minutes.</li>
+<li><strong>Confluence is a two-way street.</strong> Pages TestNinja writes, people edit, and the next run reads (testing notes, known issues) turned Confluence from a place for reports into a way to steer the agent.</li>
+<li><strong>A cheaper model with better tools wins.</strong> Giving the agent good tools (computed styles, a browser lock, vision taps) mattered more than a bigger model, and cut one phone check from $0.57 to $0.03.</li>
+<li><strong>Trust is the product.</strong> Approvals bound to a commit, no self-approval by default, a reason to approve with failures, and a full log turned TestNinja from a bot that comments into a gate a team will actually rely on.</li>
+</ul>
+<h2>What&#39;s next for TestNinja</h2>
+<ul>
+<li><strong>Design checks against Figma.</strong> Built: compare each built page with its Figma frame (text, fonts, colours, spacing). It needs a Figma token to switch on.</li>
+<li><strong>Private staging.</strong> Fixed outgoing addresses and an SSH tunnel, so TestNinja can test apps that are not on the public internet.</li>
+<li><strong>Forge LLMs and Vertex AI.</strong> Run the agent&#39;s model inside the Atlassian and Google platforms teams already trust, with per-site spending limits.</li>
+<li><strong>More of Rovo.</strong> Let any Rovo agent plan and run a test suite on its own, and answer release-readiness questions across projects.</li>
+<li><strong>The Atlassian Marketplace.</strong> Package the setup we used on four very different teams into a two-minute install, and ship it.</li>
+</ul>
+</body></html>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Devpost story banner. 1600 x 640, rendered at 2x. -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 640px; overflow: hidden; }
+  body {
+    position: relative; background: #3a1007;
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: #fff; -webkit-font-smoothing: antialiased;
+  }
+  /* the lockup's mesh: brand oranges, blurred, with grain and a soft vignette */
+  .mesh { position: absolute; inset: 0; transform: scale(1.08); filter: blur(40px);
+    background-image:
+      radial-gradient(circle at 26% 34%, #FF7F22 0%, #FF7F2200 46%),
+      radial-gradient(circle at 74% 22%, #F94E1C 0%, #F94E1C00 50%),
+      radial-gradient(circle at 60% 88%, #FFB347 0%, #FFB34700 40%),
+      radial-gradient(circle at 10% 92%, #D42B16 0%, #D42B1600 44%),
+      radial-gradient(circle at 46% 56%, #FF7F22 0%, #FF7F2200 30%),
+      radial-gradient(circle at 88% 74%, #FFB347 0%, #FFB34700 32%),
+      radial-gradient(circle at 92% 44%, #FF7F22 0%, #FF7F2200 30%); }
+  .grain { position: absolute; inset: 0; opacity: .12; mix-blend-mode: overlay; pointer-events: none; z-index: 0; }
+  .vignette { position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(20,4,0,.45) 100%); }
+
+  /* ---------- left ---------- */
+  .brand { position: absolute; left: 64px; top: 56px; display: flex; align-items: center; gap: 16px; }
+  .brand img { width: 62px; height: 62px; filter: drop-shadow(0 8px 18px rgba(0,0,0,.5)); }
+  .brand span { font-size: 38px; font-weight: 800; letter-spacing: -1px; }
+
+  h1 { position: absolute; left: 60px; top: 156px; font-size: 66px; line-height: 1; font-weight: 900; letter-spacing: -2.4px; }
+  h1 { text-shadow: 0 6px 28px rgba(80,20,0,.35); }
+  h1 .o { color: #fff; }
+
+  .sub { position: absolute; left: 64px; top: 386px; width: 560px; font-size: 22px; line-height: 1.38; font-weight: 500; color: rgba(255,255,255,.9); text-shadow: 0 2px 14px rgba(80,20,0,.3); }
+  .sub b { color: #fff; font-weight: 700; }
+
+  .row { position: absolute; left: 64px; top: 506px; display: flex; align-items: center; gap: 12px; }
+  .tile { width: 48px; height: 48px; border-radius: 12px; box-shadow: 0 8px 20px rgba(70,18,0,.35); }
+  .tile.w { background: #fff; padding: 7px; }
+  .sep { width: 1px; height: 38px; background: rgba(255,255,255,.4); margin: 0 8px; }
+  .run { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 18px 0 14px; border-radius: 999px;
+    background: rgba(255,255,255,.92); box-shadow: 0 8px 20px rgba(70,18,0,.3); }
+  .run img { width: 26px; height: 26px; }
+  .run img.apple { width: 22px; }
+  .run span { font-size: 19px; font-weight: 700; margin-left: 4px; letter-spacing: -.2px; }
+
+  /* ---------- right: real frames ---------- */
+  .stage { position: absolute; left: 0; top: 0; width: 1600px; height: 640px; perspective: 2400px; }
+  .browser { position: absolute; left: 790px; top: 46px; width: 760px; border-radius: 14px; overflow: hidden; background: #fff;
+    transform: rotateY(-9deg) rotateX(3deg); transform-origin: 0 50%;
+    box-shadow: 0 46px 100px rgba(60,12,0,.5), 0 12px 30px rgba(60,12,0,.25), 0 0 0 1px rgba(255,255,255,.55); }
+  .browser .bar { height: 38px; background: #ecebea; display: flex; align-items: center; gap: 8px; padding-left: 16px; border-bottom: 1px solid #dedbd8; }
+  .browser .bar i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .browser .url { margin-left: 16px; height: 24px; width: 380px; border-radius: 12px; background: #fff; display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 13px; font-weight: 600; color: #3a3a3a; }
+  .browser .url b { width: 7px; height: 7px; border-radius: 50%; background: #e5341a; }
+  .browser img { display: block; width: 100%; }
+
+  .card { position: absolute; background: #fff; overflow: hidden; border-radius: 16px;
+    box-shadow: 0 36px 80px rgba(60,12,0,.5), 0 10px 24px rgba(60,12,0,.28), 0 0 0 1px rgba(255,255,255,.6); }
+  .card img { display: block; width: 100%; }
+  .card .head { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; background: #f7f6f5; border-bottom: 1px solid #e8e5e2; font-size: 13.5px; font-weight: 700; color: #292a2e; letter-spacing: -.1px; }
+  .card .head img { width: 17px; height: 17px; display: inline; }
+  .card .head .k { margin-left: auto; font-weight: 600; color: #8a8580; }
+  .pr { left: 694px; top: 236px; width: 272px; transform: rotate(-1.5deg); }
+  .pr .body { padding: 6px 4px 8px 0; }
+  .jp { left: 1170px; top: 312px; width: 364px; transform: rotate(1.5deg); }
+  .jp .body { padding: 12px 12px 14px; }
+  .jp .body img { border-radius: 8px; }
+  .yen { position: absolute; left: 1352px; top: 506px; width: 196px; border-radius: 12px; overflow: hidden; background: #fff; padding: 8px 10px 6px;
+    transform: rotate(1.5deg); box-shadow: 0 18px 40px rgba(60,12,0,.45), 0 0 0 1px rgba(255,255,255,.6); }
+  .yen img { display: block; width: 100%; }
+
+  .tag { position: absolute; display: inline-flex; align-items: center; gap: 9px; font-weight: 850; letter-spacing: -.3px; border-radius: 12px; white-space: nowrap; }
+  .tag svg { width: 20px; height: 20px; }
+  .t1 { left: 676px; top: 200px; font-size: 19px; padding: 8px 16px 8px 12px; transform: rotate(-1.5deg); color: #fff;
+    background: #1a0b05; box-shadow: 0 12px 26px rgba(60,12,0,.45), inset 0 1px 0 rgba(255,255,255,.14); }
+  .t2 { left: 1262px; top: 276px; font-size: 17px; padding: 7px 14px 7px 11px; transform: rotate(1.5deg); color: #C4420A;
+    background: #fff; box-shadow: 0 12px 26px rgba(60,12,0,.35); }
+</style>
+</head>
+<body>
+  <div class="mesh"></div>
+  <div class="vignette"></div>
+  <svg class="grain" width="1600" height="640"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
+
+  <div class="brand"><img src="img/icon.png" alt=""><span>TestNinja</span></div>
+  <h1><span class="w">Every pull request,</span><br><span class="o">tested like a<br>real user.</span></h1>
+  <p class="sub">An AI QA agent that tests each preview against its <b>Jira ticket</b>, then reports where your team already works.</p>
+
+  <div class="row">
+    <img class="tile" src="img/jira-icon.svg" alt="">
+    <img class="tile" src="img/confluence-icon.svg" alt="">
+    <img class="tile" src="img/bitbucket-icon.svg" alt="">
+    <img class="tile w" src="img/github-icon.svg" alt="">
+    <img class="tile w" src="img/rovo-icon.svg" alt="">
+    <span class="sep"></span>
+    <span class="run">
+      <img src="img/chrome.svg" alt=""><img src="img/firefox.svg" alt=""><img src="img/microsoft-edge.svg" alt=""><img src="img/safari.svg" alt=""><img class="apple" src="img/apple.svg" alt=""><img src="img/android-icon.svg" alt="">
+    </span>
+  </div>
+
+  <div class="stage">
+    <div class="browser">
+      <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i>
+        <div class="url"><b></b>Watching TestNinja test it live</div></div>
+      <img src="img/browser.png" alt="">
+    </div>
+  </div>
+
+  <div class="card jp">
+    <div class="head"><img src="img/chrome.svg" alt="">Chrome from Japan<span class="k">Tokyo</span></div>
+    <div class="body"><img src="img/card-japan.png" alt=""></div>
+  </div>
+  <div class="yen"><img src="img/card-yen.png" alt=""></div>
+  <div class="card pr">
+    <div class="head"><img src="img/bitbucket-icon.svg" alt="">Pull request #2<span class="k">BOOK-142</span></div>
+    <div class="body"><img src="img/card-pr.png" alt=""></div>
+  </div>
+
+  <div class="tag t1"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>Merge blocked: 2 new failures</div>
+  <div class="tag t2"><svg viewBox="0 0 24 24" fill="none" stroke="#C4420A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v6M12 16.6v.1"/></svg>Checkout still charges dollars</div>
+</body>
+</html>
