@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Try TestNinja in Jira</title>
+<link rel="icon" href="/assets/testninja-icon-64.png">
+<style>
+* {box-sizing:border-box}
+body {margin:0; background:#faf9f6; color:#282722; font:16px/1.58 "Avenir Next","Segoe UI",sans-serif}
+main {max-width:760px; padding:28px clamp(20px,5vw,44px) 56px; margin:auto}
+header,footer {display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px}
+header {border-bottom:1px solid #dedcd5; padding-bottom:20px}
+header strong {font-size:20px; letter-spacing:-.7px}
+header a {margin-left:auto}
+h1 {font:normal clamp(38px,6vw,56px)/1.07 Georgia,serif; letter-spacing:-.045em; margin:36px 0 14px}
+h2 {font-size:21px; letter-spacing:-.6px; margin:30px 0 10px}
+p {margin:8px 0 16px}
+a {color:#a33710; text-underline-offset:3px}
+ol {padding:0; list-style:none; counter-reset:steps}
+li {counter-increment:steps; position:relative; padding-left:40px; margin:18px 0}
+li:before {content:counter(steps); position:absolute; left:0; top:0; width:26px; line-height:26px;
+background:#fce3d5; color:#932c09; border-radius:50%; text-align:center; font-size:14px; font-weight:bold}
+aside {background:#fff; border:1px solid #dedcd5; border-left:4px solid #e7571b; padding:16px 20px; margin:22px 0}
+aside p:last-child {margin-bottom:0}
+code {font: .92em/1.45 Menlo,Consolas,monospace; overflow-wrap:anywhere}
+details {border-top:1px solid #dedcd5}
+summary {font-weight:600; cursor:pointer; padding:14px 0}
+summary:hover,details[open] summary {color:#a33710}
+footer {margin-top:32px; border-top:1px solid #dedcd5; padding-top:16px; gap:20px}
+</style>
+</head>
+<body><main>
+<header><img src="/assets/testninja-icon-64.png" alt="" width="36" height="36"><strong>TestNinja</strong><a href="/support">Get help</a></header>
+<h1>Catch a search bug in Jira</h1>
+<p>Should typing <code>PLAN</code> find “Plan sprint demo”? Watch TestNinja sign in to Ninja Tasks, try the search in a real browser and bring the recording back to your Jira work item.</p>
+<p>All you need is a Jira Cloud test site, site admin access and a software project where the app can create stories or tasks. The sample includes a test account and hosted previews. You can leave the repository and AI settings untouched.</p>
+<h2>Run your first test</h2>
+<ol>
+<li>Open the <b>TestNinja</b> installation link provided to you. Choose <b>Get app</b>, select your test site and review the permissions. Jira is required. Select Confluence too if you want reports, then choose <b>Install</b>.</li>
+<li>In Jira, open <b>Apps → TestNinja</b>. Choose <b>Try it</b> under the sample project, pick a software project and select <b>Add the sample work items</b>. This adds four work items and a demo account.</li>
+<li>Open <b>Search tasks by title</b>. Expand <b>TestNinja</b> in the work item details. Check that the preview is filled in, <b>Sign in as</b> shows <b>Ninja Tasks reviewer</b> and desktop is selected. Choose <b>Run test</b>.</li>
+<li>Watch live or return to the same item in a few minutes. Open the second criterion and compare the recording with the expected result.</li>
+</ol>
+<aside><b>What to look for</b>
+<p>The first build has a case-sensitive search. The browser should find “Sharpen the release checklist” for <code>release</code>, miss “Plan sprint demo” for <code>PLAN</code>, then restore the list when the search is cleared.</p>
+<p><b>Verify the fix.</b> After the run finishes, select <b>Change setup</b> (sliders), then the pencil beside <b>Preview</b>. Paste the address below and select <b>Run test</b> again. The same uppercase search should now find the task.</p>
+<code>https://ninja-tasks.vercel.app/?reset=1</code></aside>
+<h2>Try another workflow</h2>
+<details><summary>Assign a test to the agent in Jira</summary>
+<p>On a site with Rovo and agent assignment enabled, open <b>Add tasks with a priority</b>. Use the Agents picker to assign it to <b>TestNinja</b>. Look for a comment with the results and recording. You can also open TestNinja in Rovo chat and ask “What failed on ABC-12?” using your search work item’s actual key.</p>
+<p>If agents are unavailable, the work item panel runs the same browser test. Try <b>Edit for this run</b> to add a criterion of your own.</p></details>
+<details><summary>Check a feature flag or test an AI assistant</summary>
+<p>Run <b>Bulk-archive completed tasks</b>. The archive button is hidden behind a disabled feature flag. Inspect the evidence for what the browser could verify.</p>
+<p>Open the <b>Ask Ninja</b> sample. Under <b>AI checks</b>, review the proposed conversations and run one that asks for help in a different language. The sample assistant answers only in English.</p></details>
+<details><summary>Publish a Confluence report</summary>
+<p>Connect Confluence on the same site at install time. Open <b>Jira settings → Apps → TestNinja → Confluence</b>. Choose a writable test space, enable <b>A test report page for each epic</b> and save. Run a sample again. Look under <b>TestNinja test reports</b> in that space. Items without an epic share a project page.</p></details>
+<details><summary>Test a pull request on Bitbucket or GitHub</summary>
+<p>Use a disposable repository you administer with a preview deployment. In <b>Jira settings → Apps → TestNinja → Code hosts</b>, connect one provider.</p>
+<p><b>Bitbucket.</b> As a workspace admin, first use the separate <b>TestNinja for Bitbucket</b> install link. Select your test workspace. Allow up to five minutes for registration, reopen Code hosts and click <b>Connect</b> beside your workspace. For merge enforcement, enable custom merge checks in workspace settings and require <b>TestNinja approval</b> on your test branch where supported.</p>
+<p><b>GitHub.</b> Choose <b>Connect GitHub</b> from Jira. Authorize TestNinja for Jira, select only your test repository and finish the return to Jira. To enforce approvals, require the <b>TestNinja</b> status check in a branch rule after its first run.</p>
+<p>Create a story with an <b>Acceptance criteria</b> heading and a list of browser checks. Use its key in a branch name or pull request title. Open a pull request and deploy that commit. Use a reachable preview with a GitHub deployment URL or a Bitbucket build status linking to the preview. If needed, go to <b>Previews → Report previews from your pipeline</b>, select your CI provider, create a key, save it as a secured CI variable and add the displayed step after deployment.</p>
+<p>Use test data only. For sign-in, save a test account under <b>Test accounts</b> and configure preview protection in <b>Previews</b> if needed. Review the recording on the linked item. Have another reviewer approve the commit, then push another commit to see the check require a fresh approval.</p></details>
+<details><summary>Find missing samples or troubleshoot a run</summary>
+<p>Already dismissed the welcome? Open <b>Jira settings → Apps → TestNinja → Sample project</b>, choose your project and select <b>Add sample project</b>. To find existing items, search Jira with <code>labels = testninja-sample</code>.</p>
+<p>Use a software project with standard Story or Task fields. If creation fails, check the app has permission to browse the project and create work items. If sign-in fails, check the selected sample account and use the preview on the original item. A stopped run or an unavailable preview is different from a failed search.</p></details>
+<footer><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</main></body></html>

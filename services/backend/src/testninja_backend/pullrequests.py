@@ -1460,12 +1460,15 @@ async def decide(conn, pr: dict, ctx: ForgeContext, decision: str, reason: str |
 
 @router.post("/forge/settings/bitbucket/list")
 async def bitbucket_list(ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
+    from .accounts import require_settings
+    require_settings(ctx)
     async with db.pool.connection() as conn:
         cur = await conn.execute(
             """select installation_id, workspace_uuid, workspace_slug, linked_jira_installation,
                       last_seen_at from installations where product = 'bitbucket'
+                 and app_environment = %s
                  and (linked_jira_installation is null or linked_jira_installation = %s)
-               order by last_seen_at desc""", (ctx.installation_id,))
+               order by last_seen_at desc""", (ctx.environment_type, ctx.installation_id))
         rows = await cur.fetchall()
         self_ok = await self_approval_allowed(conn, ctx.installation_id)
         media = await (await conn.execute(
@@ -1488,12 +1491,19 @@ async def bitbucket_link(body: LinkWorkspace,
     from .accounts import require_settings
     require_settings(ctx)
     async with db.pool.connection() as conn:
-        await conn.execute(
+        # Two sites can have the picker open at the same time. Only move the PRs if
+        # this transaction actually claimed (or released) the workspace.
+        changed = await conn.execute(
             """update installations set linked_jira_installation = %s
                where installation_id = %s and product = 'bitbucket'
-                 and (linked_jira_installation is null or linked_jira_installation = %s)""",
+                 and app_environment = %s
+                 and (linked_jira_installation = %s or
+                      (linked_jira_installation is null and %s))""",
             (ctx.installation_id if body.link else None, body.installationId,
-             ctx.installation_id))
+             ctx.environment_type, ctx.installation_id, body.link))
+        if changed.rowcount != 1:
+            raise HTTPException(409, {"error": "This workspace is no longer available. "
+                                              "Refresh Code hosts to see the current list."})
         await conn.execute(
             """update pull_requests set jira_installation = %s where host_installation = %s""",
             (ctx.installation_id if body.link else None, body.installationId))

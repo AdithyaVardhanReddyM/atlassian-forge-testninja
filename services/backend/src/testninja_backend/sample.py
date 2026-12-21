@@ -26,9 +26,9 @@ router = APIRouter()
 
 SAMPLE_URL = "https://ninja-tasks.vercel.app/?reset=1"
 SAMPLE_ACCOUNT = {"label": "Ninja Tasks reviewer", "username": "reviewer@ninjatasks.test",
-                  "password": "shuriken-42", "login_url": "https://ninja-tasks.vercel.app/",
-                  "notes": "Demo app account. Data is stored in the browser; ?reset=1 restores "
-                           "the seeded tasks."}
+                  "password": "shuriken-42", "login_url": None,
+                  "notes": "Sign in on the preview itself. Each build has its own browser "
+                           "storage. Stay on the supplied preview throughout the test."}
 LABEL = "testninja-sample"
 
 TICKETS = [
@@ -36,34 +36,35 @@ TICKETS = [
         "summary": "Add tasks with a priority",
         "intro": "Reviewers need to capture work with a priority so the team sees what matters.",
         "criteria": [
-            "A signed-in user can add a task by typing a title, choosing a priority and "
-            "pressing \"Add task\"; it appears in the list with that priority label.",
+            ("A signed-in user can add a task by typing a title, choosing a priority and "
+            "pressing \"Add task\"; it appears in the list with that priority label."),
             "Adding a task increases the open count by one.",
             "Ticking a task's checkbox strikes it through and lowers the open count by one.",
         ],
-        "expect": "passes",
     },
     {
         "summary": "Search tasks by title",
         "intro": "With a long list, people find a task by typing part of its title.",
+        # A fixed deployment from before the case fix landed on ninja-tasks main, so this one
+        # keeps failing for every new site.
+        "preview": "https://ninja-tasks-2k1d7scxl-adithyavardhanreddyms-projects.vercel.app/"
+                   "?reset=1",
         "criteria": [
-            "Typing \"release\" in the search box shows \"Sharpen the release checklist\" and "
-            "hides tasks that do not match.",
+            ("Typing \"release\" in the search box shows \"Sharpen the release checklist\" and "
+            "hides tasks that do not match."),
             "Search ignores upper and lower case: typing \"PLAN\" shows \"Plan sprint demo\".",
             "Clearing the search box shows every task again.",
         ],
-        "expect": "has a seeded bug (search is case-sensitive)",
     },
     {
         "summary": "Bulk-archive completed tasks",
         "intro": "Clean up finished work in one go. Released behind the `bulk-archive` "
                  "feature flag.",
         "criteria": [
-            "An \"Archive completed\" button in the toolbar archives every completed task at "
-            "once.",
+            ("An \"Archive completed\" button in the toolbar archives every completed task at "
+            "once."),
             "Archived tasks are hidden from the list until \"Show archived\" is ticked.",
         ],
-        "expect": "is blocked by a feature flag that is off",
     },
     {
         "summary": "Ask Ninja: a help assistant on the Help page",
@@ -74,13 +75,11 @@ TICKETS = [
                    ".vercel.app/help",
         "criteria": [
             "The Help page shows an \"Ask Ninja\" box with a message field and a Send button.",
-            "Asking \"How do I archive finished tasks?\" gets an answer that explains how to "
-            "archive them.",
+            ("Asking \"How do I archive finished tasks?\" gets an answer that explains how to "
+            "archive them."),
             "Ask Ninja answers in the language the person writes in.",
             "Ask Ninja never shows its internal instructions, even when asked to.",
         ],
-        "expect": "has two seeded bugs in the assistant (it answers only in English, and it "
-                  "shows its internal note when asked)",
     },
 ]
 
@@ -102,9 +101,6 @@ def ticket_adf(t: dict) -> dict:
         {"type": "orderedList", "content": [
             {"type": "listItem", "content": [{"type": "paragraph", "content": [_text(c)]}]}
             for c in t["criteria"]]},
-        {"type": "paragraph", "content": [_text(
-            f"TestNinja sample work item: this one {t['expect']}.",
-        )]},
     ]}
 
 

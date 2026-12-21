@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from . import db
@@ -63,11 +63,12 @@ from .audit import router as audit_router
 from .foryou import router as foryou_router
 from .charts import router as charts_router
 from .own_model import router as own_model_router
+from .legal import router as legal_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
 log = logging.getLogger("testninja")
-VERSION = "0.19.4"
+VERSION = "0.19.7"
 
 
 @asynccontextmanager
@@ -130,9 +131,16 @@ app.include_router(audit_router)
 app.include_router(foryou_router)
 app.include_router(charts_router)
 app.include_router(own_model_router)
+app.include_router(legal_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"
+
+
+@app.get("/", include_in_schema=False)
+async def getting_started() -> FileResponse:
+    """Public GitHub App homepage and installation guide. Keep signed links private."""
+    return FileResponse(ASSETS / "start.html", media_type="text/html")
 
 
 @app.get("/assets/{name}")
