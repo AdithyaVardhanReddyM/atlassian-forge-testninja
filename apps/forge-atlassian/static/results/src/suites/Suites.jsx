@@ -8,7 +8,7 @@
 // reach them (the blast radius picks them).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, BookOpen, Check, ChevronRight, CornerDownRight, FileCode2, FileText, Globe, Layers, Link2, Pencil, Play, Plus, RotateCw, Search, Smartphone, Trash2, X,
+  ArrowLeft, BookOpen, Check, ChevronRight, CornerDownRight, FileCode2, FileText, Globe, Layers, Link2, ListChecks, Pencil, Play, Plus, RotateCw, Search, Smartphone, Trash2, X,
 } from 'lucide-react';
 import { ChromeLogo, EdgeLogo, FirefoxLogo, SafariLogo } from '@/components/brands';
 import {
@@ -39,43 +39,89 @@ function SuiteList({ onNew, onOpen }) {
   const [suites, setSuites] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => { listSuites().then((r) => setSuites(r.suites)).catch((e) => setError(e.message)); }, []);
+  const total = (k) => (suites || []).reduce((n, s) => n + (s.counts[k] || 0), 0);
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="m-0 text-[17px] font-bold">{suites?.length ? plural(suites.length, 'suite') : 'Test suites'}</h2>
+    <section className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="m-0 text-[20px] font-bold leading-7 tracking-[-0.01em]">{suites?.length ? plural(suites.length, 'suite') : 'Test suites'}</h2>
+          {suites?.length > 0 && (
+            <p className="m-0 text-[13px] text-muted">
+              {plural(total('active'), 'test')} kept, {total('passed')} passing{total('failed') ? `, ${total('failed')} failing` : ''}{total('proposed') ? `, ${total('proposed')} proposed for review` : ''}
+            </p>
+          )}
+        </div>
         <Button variant="primary" onClick={onNew}><Plus aria-hidden="true" />New test suite</Button>
       </div>
       {error && <Message tone="danger" title="Could not load the suites">{error}</Message>}
-      {!suites ? <Skeleton className="h-32" /> : suites.length === 0 ? (
-        <Card className="flex flex-col items-start gap-3 p-6">
-          <h3 className="m-0 text-[15px] font-semibold">No test suites yet</h3>
-          <p className="m-0 max-w-[620px] text-[13px] leading-5 text-fg-2">
+      {!suites ? <div className="grid gap-4 @3xl:grid-cols-2 @6xl:grid-cols-3"><Skeleton className="h-52 rounded-2xl" /><Skeleton className="h-52 rounded-2xl" /></div> : suites.length === 0 ? (
+        <Card className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+          <span className="flex size-12 items-center justify-center rounded-2xl border border-line text-accent-text [&_svg]:size-6"><ListChecks aria-hidden="true" /></span>
+          <h3 className="m-0 text-[17px] font-bold">No test suites yet</h3>
+          <p className="m-0 max-w-[560px] text-[13px] leading-5 text-fg-2">
             Point TestNinja at a spec page in Confluence, an epic or a few links, and at your staging site. It reads them, uses the app the way a tester would, and proposes tests grouped by flow for you to keep.
           </p>
           <Button variant="primary" onClick={onNew}><Plus aria-hidden="true" />Create the first suite</Button>
         </Card>
       ) : (
-        <div className="grid gap-3 @3xl:grid-cols-2">
-          {suites.map((s) => (
-            <button key={s.id} type="button" onClick={() => onOpen(s.id)}
-              className="flex flex-col gap-2 rounded-[14px] border border-line bg-surface p-4 text-left transition-colors hover:bg-muted-bg">
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{s.name}</span>
-                {s.projectKey && <Badge tone="outline" size="sm">{s.projectKey}</Badge>}
-                {ACTIVE.includes(s.runState) && <Badge tone="information" size="sm">Running</Badge>}
-              </div>
-              <span className="truncate text-[13px] text-muted">{s.targetUrl ? shortUrl(s.targetUrl, 50) : 'No address yet'}</span>
-              <span className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-                <span className="text-fg-2">{plural(s.counts.active, 'test')} kept</span>
-                {s.counts.proposed > 0 && <span className="font-semibold text-accent-text">{s.counts.proposed} to review</span>}
-                {s.counts.passed > 0 && <span className="text-success-text">{s.counts.passed} passing</span>}
-                {s.counts.failed > 0 && <span className="font-semibold text-danger-text">{s.counts.failed} failing</span>}
-              </span>
-            </button>
-          ))}
+        <div className="grid gap-4 @3xl:grid-cols-2 @6xl:grid-cols-3">
+          {suites.map((s) => <SuiteCard key={s.id} s={s} onOpen={() => onOpen(s.id)} />)}
         </div>
       )}
     </section>
+  );
+}
+
+// One suite: its name and address, what it is for, how its kept tests did last time, and when it
+// runs.
+function SuiteCard({ s, onOpen }) {
+  const c = s.counts;
+  const notRun = Math.max(0, c.active - c.passed - c.failed);
+  const running = ACTIVE.includes(s.runState);
+  const when = [
+    s.onPullRequests === 'never' ? null : s.onPullRequests === 'all' ? 'on every pull request' : 'on pull requests that reach it',
+    s.schedule && s.schedule !== 'none' ? (s.schedule === 'weekdays' ? 'on weekdays' : s.schedule) : null,
+  ].filter(Boolean).join(' and ');
+  const part = (n, color) => (n ? <i className="block h-full" style={{ width: `${(100 * n) / c.active}%`, background: color }} /> : null);
+  return (
+    <button type="button" onClick={onOpen}
+      className="group flex min-w-0 flex-col rounded-2xl border border-line bg-surface text-left transition-colors duration-150 hover:border-line-strong">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 p-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-line text-accent-text [&_svg]:size-5">
+            {s.kinds?.includes('api') && !s.kinds?.includes('web') ? <FileCode2 aria-hidden="true" /> : <ListChecks aria-hidden="true" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-[15px] font-semibold leading-[22px]">{s.name}</span>
+              {s.projectKey && <Badge tone="outline" size="sm">{s.projectKey}</Badge>}
+            </div>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+              <Globe className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{s.targetUrl ? shortUrl(s.targetUrl, 60) : 'No address yet'}</span>
+            </span>
+          </div>
+          {running && <Badge tone="information" size="sm"><RotateCw className="animate-spin" aria-hidden="true" />Running</Badge>}
+        </div>
+        {(s.goal || s.summary) && <p className="m-0 line-clamp-2 text-[13px] leading-5 text-fg-2">{s.goal || s.summary}</p>}
+        <div className="mt-auto flex flex-col gap-2 pt-1">
+          <span className="flex h-2 gap-px overflow-hidden rounded-full bg-muted-bg">
+            {c.active > 0 && <>{part(c.passed, 'var(--tn-success)')}{part(c.failed, 'var(--tn-danger)')}{part(notRun, 'var(--tn-border-strong)')}</>}
+          </span>
+          <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <span className="font-semibold text-fg">{plural(c.active, 'test')} kept</span>
+            {c.passed > 0 && <span className="text-success-text">{c.passed} passing</span>}
+            {c.failed > 0 && <span className="font-semibold text-danger-text">{c.failed} failing</span>}
+            {notRun > 0 && <span className="text-muted">{notRun} not run yet</span>}
+          </span>
+        </div>
+      </div>
+      <div className="flex min-h-[46px] items-center gap-3 border-t border-line px-5 py-2.5 text-xs text-muted">
+        <span className="min-w-0 flex-1 truncate">{when ? `Runs ${when}` : 'Runs when you start it'}</span>
+        {c.proposed > 0 && <Badge tone="warning" size="sm">{c.proposed} to review</Badge>}
+        <ChevronRight className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
+      </div>
+    </button>
   );
 }
 

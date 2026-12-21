@@ -14,9 +14,9 @@
 // link can open it.
 import React, { useEffect, useRef, useState } from 'react';
 import { view } from '@forge/bridge';
-import { BookOpen, ExternalLink, FolderKanban, GitMerge, GitPullRequest, History, XCircle } from 'lucide-react';
+import { BookOpen, ChartColumn, ExternalLink, FolderKanban, Inbox, LayoutDashboard, ListChecks, Map as MapIcon, ShieldCheck } from 'lucide-react';
 import { getDashboard, getQuality, getWelcome, publishQuality } from '../api.js';
-import { ago, openLink } from '@/lib/utils';
+import { openLink } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input, Segmented } from '@/components/ui/controls';
 import Suites from '../suites/Suites.jsx';
@@ -24,11 +24,11 @@ import AppMap from './AppMap.jsx';
 import Report from './Report.jsx';
 import ForYou from './ForYou.jsx';
 import Audit from './Audit.jsx';
+import Overview from './Overview.jsx';
 import Welcome from './Welcome.jsx';
 import Bulk, { requestFromPath } from './Bulk.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
-import { Empty, IssueLink, ListCard, Row } from './common.jsx';
 
 const TABS = ['foryou', 'overview', 'report', 'map', 'suites', 'approvals'];
 // Older links (pull request comments, Confluence pages) open the map as /coverage.
@@ -108,45 +108,59 @@ export default function Hub({ fixedProject = null }) {
     suites: 'Lasting tests for a feature, a flow or an API, proposed from your documents and the running app',
     map: 'Every screen of your app: what tests cover, what explorers found, designs and platforms',
   };
+  const VIEWS = [
+    { value: 'foryou', label: 'For you', Icon: Inbox },
+    { value: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { value: 'report', label: 'Report', Icon: ChartColumn },
+    { value: 'map', label: 'App map', Icon: MapIcon },
+    { value: 'suites', label: 'Test suites', Icon: ListChecks },
+    { value: 'approvals', label: 'Approvals', Icon: ShieldCheck },
+  ];
   return (
     <TooltipProvider>
-      <div className="@container min-h-screen bg-bg px-6 py-7 text-fg">
-        {/* One width for every view (the coverage map needs the room), so switching views never
-            moves the title or the switcher. */}
-        <div className="mx-auto flex max-w-[1320px] flex-col gap-6">
-          {/* The header holds only the title and the view switcher, so the switcher stays in one
-              place on every view; filters live in the toolbar under it. */}
-          <header className="flex flex-wrap items-center gap-4">
+      {/* Full width: the page uses all of Jira's frame, the header and tabs on top. */}
+      <div className="@container min-h-screen bg-bg text-fg">
+        <header className="border-b border-line px-6 pt-6 @3xl:px-8">
+          <div className="flex flex-wrap items-center gap-3.5">
             <NinjaMark size={40} />
             <div className="min-w-[220px] flex-1">
               <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">{fixedProject ? `TestNinja in ${fixedProject}` : 'TestNinja'}</h1>
               <p className="m-0 text-[13px] text-muted">{SUBTITLE[tab]}</p>
             </div>
-            <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'foryou', label: 'For you' }, { value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }, { value: 'approvals', label: 'Approvals' }]} />
-          </header>
+          </div>
+          <nav role="tablist" aria-label="View" className="-mb-px mt-4 flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {VIEWS.map((v) => {
+              const on = tab === v.value;
+              return (
+                <button key={v.value} type="button" role="tab" aria-selected={on} onClick={() => setTab(v.value)}
+                  className={'inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid bg-transparent px-2.5 py-2.5 text-[13px] transition-colors duration-150 focus-visible:outline-offset-[-2px] [&_svg]:size-4 '
+                    + (on ? 'border-accent font-semibold text-fg [&_svg]:text-accent' : 'border-transparent font-medium text-muted hover:text-fg')}>
+                  <v.Icon aria-hidden="true" />{v.label}
+                </button>
+              );
+            })}
+          </nav>
+        </header>
+        <main className="flex flex-col gap-6 px-6 py-6 @3xl:px-8 @3xl:py-7">
           {bulk && <Bulk request={bulk} onDone={() => setTab('foryou')} />}
           {!bulk && welcome?.show && <Welcome state={welcome} onClose={() => setWelcome({ ...welcome, show: false })} />}
-          {tab === 'foryou' && <ForYou project={applied || null} site={site} />}
+          {tab === 'foryou' && <ForYou project={applied || null} site={site} recent={data?.recent} onOpenOverview={() => setTab('overview')} />}
           {tab === 'approvals' && <Audit project={applied || null} filter={projectFilter} />}
-          {tab !== 'suites' && tab !== 'map' && tab !== 'foryou' && tab !== 'approvals' && tab !== 'bulk' && (
+          {tab === 'report' && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 {projectFilter}
-                {tab === 'report' && (
-                  <Segmented label="Period" value={days} onChange={setDays}
-                    options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
-                )}
+                <Segmented label="Period" value={days} onChange={setDays}
+                  options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} />
               </div>
-              {tab === 'report' && (
-                <span className="flex items-center gap-2">
-                  {published && (
-                    <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>
-                  )}
-                  <Button loading={publishing} disabled={!quality?.hasData} onClick={publish} title="Write this report to a Confluence page, with the same charts">
-                    {!publishing && <BookOpen aria-hidden="true" />}{published ? 'Published, update again' : 'Publish to Confluence'}
-                  </Button>
-                </span>
-              )}
+              <span className="flex items-center gap-2">
+                {published && (
+                  <Button variant="link" size="sm" onClick={(e) => openLink(e, published.url)}>Open the page<ExternalLink aria-hidden="true" /></Button>
+                )}
+                <Button loading={publishing} disabled={!quality?.hasData} onClick={publish} title="Write this report to a Confluence page, with the same charts">
+                  {!publishing && <BookOpen aria-hidden="true" />}{published ? 'Published, update again' : 'Publish to Confluence'}
+                </Button>
+              </span>
             </div>
           )}
           {tab === 'suites' && <Suites key={suiteOpen || 'list'} site={site} openId={suiteOpen} />}
@@ -158,63 +172,9 @@ export default function Hub({ fixedProject = null }) {
             <div className="grid gap-4 @3xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-56 @3xl:col-span-2" /><Skeleton className="h-56" /></div>
           ))}
           {tab === 'overview' && error && <Message tone="danger" title="TestNinja could not load" onClose={() => setError(null)}>{error}</Message>}
-          {tab !== 'overview' ? null : !data ? <div className="grid gap-4 @3xl:grid-cols-2"><Skeleton className="h-40" /><Skeleton className="h-40" /></div> : (
-            <div className="grid gap-6 @3xl:grid-cols-2">
-              <Section icon={<GitPullRequest />} title="Waiting for a reviewer" count={data.awaiting.length}>
-                {data.awaiting.length === 0 && <Empty>Nothing is waiting for a review.</Empty>}
-                {data.awaiting.map((i) => (
-                  <Row key={`${i.key}-${i.pullRequest}`}>
-                    <IssueLink site={site} issueKey={i.key} />
-                    <span className="min-w-0 flex-1 truncate text-fg-2">{i.issueSummary}</span>
-                    <span className="shrink-0 text-xs text-muted">#{i.pullRequest}, {ago(i.waitingSince)}</span>
-                  </Row>
-                ))}
-              </Section>
-              <Section icon={<XCircle />} title={data.failed[0]?.scope === 'sprint' || data.failed.length === 0 ? 'Failing in the open sprint' : 'Failing in the last 14 days'} count={data.failed.length}>
-                {data.failed.length === 0 && <Empty>Nothing is failing.</Empty>}
-                {data.failed.map((i) => (
-                  <Row key={i.key}>
-                    <IssueLink site={site} issueKey={i.key} />
-                    <span className="min-w-0 flex-1 truncate text-fg-2">{i.failed[0]?.criterion || i.couldNotVerify[0]?.criterion || i.summary}</span>
-                    <span className="shrink-0 text-xs font-semibold text-danger-text">{i.failed.length ? `${i.failed.length} failed` : `${i.couldNotVerify.length} not verified`}</span>
-                  </Row>
-                ))}
-              </Section>
-              <Section icon={<GitMerge />} title="Merged without a run or approval" count={data.merged.length}>
-                {data.merged.length === 0 && <Empty>Every pull request merged in the last 14 days was tested and approved.</Empty>}
-                {data.merged.map((i) => (
-                  <Row key={`${i.key}-${i.pullRequest}`}>
-                    <IssueLink site={site} issueKey={i.key} />
-                    <span className="min-w-0 flex-1 truncate text-fg-2">#{i.pullRequest} {i.title}</span>
-                    <span className="shrink-0 text-xs text-warning-text">{i.reason}</span>
-                  </Row>
-                ))}
-              </Section>
-              <Section icon={<History />} title="Latest runs" count={data.recent.length}>
-                {data.recent.length === 0 && <Empty>No runs yet.</Empty>}
-                {data.recent.map((i) => (
-                  <Row key={i.runId || `${i.key}${i.createdAt}`}>
-                    <IssueLink site={site} issueKey={i.key} />
-                    <span className="min-w-0 flex-1 truncate text-fg-2">{i.issueSummary || i.title}</span>
-                    <span className="shrink-0 text-xs text-muted">{i.statusLine}, {ago(i.createdAt)}</span>
-                  </Row>
-                ))}
-              </Section>
-            </div>
-          )}
-        </div>
+          {tab === 'overview' && <Overview data={data} site={site} filter={projectFilter} />}
+        </main>
       </div>
     </TooltipProvider>
-  );
-}
-
-function Section({ icon, title, count, children }) {
-  return (
-    <section className="flex flex-col gap-2.5">
-      <h2 className="m-0 flex items-center gap-2 text-[15px] font-semibold [&_svg]:size-4 [&_svg]:text-muted">
-        {icon}{title}<span className="text-[13px] font-normal text-muted">{count}</span>
-      </h2>
-      <ListCard>{children}</ListCard>
-    </section>
   );
 }
