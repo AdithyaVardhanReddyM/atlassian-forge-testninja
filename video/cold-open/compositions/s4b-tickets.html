@@ -68,7 +68,14 @@
       tl.fromTo(b, { v: 1 }, { v: 187, duration: 2.4, ease: "power2.in", onUpdate: () => { document.querySelector("#tk-n-b").textContent = Math.round(b.v); } }, 0.25);
       // Clean exit into the comparison: both inboxes blur out.
       tl.to(["#tk-col-a", "#tk-col-b"], { opacity: 0, filter: "blur(8px)", duration: 0.15, ease: "power2.in" }, 3.14);
-      window.__timelines["s4b"] = tl;
+      // v4 speed-up (tools/retime.py): play this v3 timeline on the faster voice. Knots are [v3, v4] local seconds.
+      const WARP = [[0.0, 0.0], [0.0148, 0.0095], [2.6184, 2.5125], [3.2943, 2.9588], [3.31, 2.9739]];
+      const warped = gsap.timeline({ paused: true });
+      for (let i = 1; i < WARP.length; i++) {
+        const [o0, n0] = WARP[i - 1], [o1, n1] = WARP[i];
+        warped.fromTo(tl, { time: o0 }, { time: o1, duration: n1 - n0, ease: "none", immediateRender: false }, n0);
+      }
+      window.__timelines["s4b"] = warped;
     })();
   </script>
 </template>

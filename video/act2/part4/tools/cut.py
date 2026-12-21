@@ -135,12 +135,13 @@ SHOTS = [
     shot("covD", "T12", 47.5, [], dur=1.4, cards=kc("covtests", last=True)),
 
     # 5. Quality report and dashboard
-    shot("repA", "T16", 1.0, ["report"], dur=2.3, xfade=0.3, boxes=[(0.3, E, 310, 480, 2575, 945)], cards=k("report", "tr")),
-    shot("repB", "T16", 6.0, [], dur=2.5, speed=4, cards=kc("report", "tr", last=True)),
-    shot("repC", "T16", 28.4, [], dur=1.6),
-    shot("repD", "T16", 33.0, [], dur=1.4, boxes=[(0.2, E, 1975, 380, 2565, 450)]),
-    shot("repE", "T16", 44.7, [], dur=rest("report", 7.8, 0.3, 2.4), speed=1.6, cards=k("report", "tr", 0.3, last=True)),
-    shot("dash", "T17b", 1.0, ["dash"], dur=3.5, xfade=0.3, boxes=[(0.4, E, 50, 215, 1435, 1140)], cards=k("dash", "br", last=True)),
+    # refilmed 21 Dec 2026 (T16c, T17d) after the Pass rate sparkline fix; the numbers are live, so all three shots agree
+    shot("repA", "T16c", 1.0, ["report"], dur=2.3, xfade=0.3, boxes=[(0.3, E, 98, 580, 2782, 1040)], cards=k("report", "tr")),
+    shot("repB", "T16c", 5.0, [], dur=2.5, speed=4, cards=kc("report", "tr", last=True)),
+    shot("repC", "T16c", 22.6, [], dur=1.6),
+    shot("repD", "T16c", 26.0, [], dur=1.4, boxes=[(0.2, E, 2188, 478, 2782, 547)]),
+    shot("repE", "T16c", 40.0, [], dur=rest("report", 7.8, 0.3, 2.4), speed=1.6, cards=k("report", "tr", 0.3, last=True)),
+    shot("dash", "T17d", 1.0, ["dash"], dur=3.5, xfade=0.3, boxes=[(0.4, E, 50, 215, 1435, 1140)], cards=k("dash", "br", last=True)),
 
     # 6. Real customers
     slide("jcard", "jcard", [(0.0, "j_label"), (0.2, "j_title"), (0.6, "j_row0"), (0.6, "j_m0"), (1.1, "j_m1"),

@@ -16,3 +16,9 @@
 **/node_modules/**
 **/raw/**
 **/renders/**
+# The Remotion lockup's source (TypeScript and its config files)
+!*.ts
+!*.tsx
+!package.json
+!tsconfig.json
+!components.json

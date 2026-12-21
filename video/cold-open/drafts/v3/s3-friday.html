@@ -1,0 +1,57 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #efe7db; }
+    #s3-win { position: absolute; left: 420px; top: 64px; width: 1440px; height: 948px; border-radius: 16px; overflow: hidden; background: #fbf8f3; box-shadow: 0 30px 80px rgba(40, 30, 20, 0.18), 0 2px 6px rgba(40, 30, 20, 0.08); }
+    #s3-win .bar { position: absolute; left: 0; top: 0; width: 1440px; height: 48px; background: #f4efe7; border-bottom: 1px solid #e3dacd; display: flex; align-items: center; justify-content: center; }
+    #s3-win .url { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 18px; border-radius: 999px; background: #fff; border: 1px solid #e6ddd0; color: #4a423a; font-size: 17px; font-weight: 500; }
+    #s3-win .url svg { width: 14px; height: 14px; }
+    #s3-win img.shot { position: absolute; left: 0; top: 48px; width: 1440px; height: 900px; }
+    .s3-hl { position: absolute; border-radius: 12px; border: 3px solid #22a06b; }
+    .s3-hl.bad { border-color: #e5484d; }
+    .s3-should { position: absolute; left: 548px; top: 606px; height: 42px; display: flex; align-items: center; padding: 0 16px; border-radius: 999px; background: #e5484d; color: #fff; font-size: 21px; font-weight: 800; white-space: nowrap; }
+    .s3-day { position: absolute; left: 64px; top: 150px; font-size: 34px; font-weight: 700; color: #7a6f63; }
+    .s3-time { position: absolute; left: 60px; top: 196px; font-size: 82px; font-weight: 900; letter-spacing: -0.03em; color: #1f1b16; }
+    .s3-bags { position: absolute; left: 284px; top: 106px; width: 110px; height: 110px; }
+    .s3-sub { position: absolute; left: 64px; top: 330px; width: 330px; font-size: 40px; line-height: 1.18; font-weight: 800; color: #1f1b16; letter-spacing: -0.015em; }
+    .s3-sub .muted { color: #7a6f63; font-weight: 700; }
+  </style>
+  <div id="root" data-composition-id="s3" data-width="1920" data-height="1080">
+    <div id="s3-win" data-layout-allow-overflow>
+      <div class="bar">
+        <div class="url" data-layout-ignore><svg viewBox="0 0 24 24" fill="none" stroke="#6b6157" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>easenook.com/checkout</div>
+      </div>
+      <img class="shot" src="assets/shots/co-applied.png" alt="" />
+      <div class="s3-hl" id="s3-hl-pill" data-layout-ignore style="left: 823px; top: 432px; width: 442px; height: 56px"></div>
+      <div class="s3-hl" id="s3-hl-disc" style="left: 823px; top: 559px; width: 442px; height: 46px"></div>
+      <div class="s3-hl bad" id="s3-hl-total" style="left: 823px; top: 598px; width: 442px; height: 60px"></div>
+      <div class="s3-hl bad" id="s3-hl-pay" style="left: 823px; top: 660px; width: 442px; height: 70px"></div>
+      <div class="s3-should" id="s3-should">Should be $96.00 →</div>
+    </div>
+
+    <div class="s3-day" id="s3-day">Friday</div>
+    <div class="s3-time" id="s3-time">9:00 AM</div>
+    <img class="s3-bags" id="s3-bags" src="assets/stickers/bags.png" alt="" />
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // Hard cut on the music's drop: Friday, the real checkout with WINTER20 applied.
+      tl.fromTo("#s3-win", { scale: 1.03, transformOrigin: "50% 45%" }, { scale: 1, duration: 0.35, ease: "expo.out" }, 0);
+      tl.fromTo("#s3-day", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 0.0);
+      tl.fromTo("#s3-time", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 0.08);
+      tl.fromTo("#s3-bags", { scale: 0.3, rotation: 16, opacity: 0 }, { scale: 1, rotation: 0, opacity: 1, duration: 0.5, ease: "back.out(1.7)" }, 0.12);
+      // Punch in on the order summary.
+      tl.to(["#s3-day", "#s3-time", "#s3-bags"], { opacity: 0, filter: "blur(8px)", duration: 0.18, ease: "power2.in" }, 0.62);
+      tl.set("#s3-win", { transformOrigin: "0 0" }, 0.35);
+      tl.fromTo("#s3-win", { x: 0, y: 0, scale: 1 }, { x: -938, y: -227, scale: 1.55, duration: 0.6, ease: "power2.inOut", immediateRender: false }, 0.62);
+      // "The discount shows."
+      tl.fromTo("#s3-hl-pill", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.0);
+      tl.fromTo("#s3-hl-disc", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.16);
+      // "The total doesn't move."
+      tl.fromTo("#s3-hl-total", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.98);
+      tl.fromTo("#s3-should", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 2.14);
+      tl.fromTo("#s3-hl-pay", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 2.45);
+      window.__timelines["s3"] = tl;
+    })();
+  </script>
+</template>

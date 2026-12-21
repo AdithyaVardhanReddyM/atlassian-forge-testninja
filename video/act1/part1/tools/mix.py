@@ -34,7 +34,7 @@ def main():
     inputs = ["-i", video, "-i", music_bed(T)]
     chains, labels = [], []
     for i, (lid, at) in enumerate(plan["vo"]):
-        inputs += ["-i", f"{ROOT}/audio/lines/{lid}.wav"]
+        inputs += ["-i", f"{ROOT}/audio/{os.environ.get('VO_LINES', 'lines')}/{lid}.wav"]
         ms = int(at * 1000)
         chains.append(f"[{i + 2}:a]aresample=48000,adelay={ms}|{ms},apad[v{i}]")
         labels.append(f"[v{i}]")

@@ -28,6 +28,20 @@
         "--strictPort"
       ],
       "port": 5181
+    },
+    {
+      "name": "easenook-store",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        "/Users/maduriadithyavardhanreddy/Developer/easenook-store",
+        "vite",
+        "/Users/maduriadithyavardhanreddy/Developer/easenook-store",
+        "--port",
+        "5185",
+        "--strictPort"
+      ],
+      "port": 5185
     }
   ]
 }

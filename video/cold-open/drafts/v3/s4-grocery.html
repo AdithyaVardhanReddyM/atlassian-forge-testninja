@@ -1,0 +1,105 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #eceeea; color: #111511; }
+    .s4-week { position: absolute; left: 120px; top: 150px; font-size: 34px; font-weight: 700; color: #6b726b; }
+    .s4-app { position: absolute; left: 116px; top: 196px; font-size: 82px; font-weight: 900; letter-spacing: -0.03em; }
+    .s4-pr { position: absolute; left: 120px; top: 356px; width: 760px; background: #fff; border-radius: 18px; padding: 26px 30px 24px; box-shadow: 0 1px 2px rgba(17, 21, 17, 0.06), 0 18px 40px rgba(17, 21, 17, 0.08); }
+    .s4-pr-head { display: flex; gap: 18px; align-items: flex-start; padding-bottom: 18px; border-bottom: 1px solid #eef0ec; }
+    .s4-pr-head img { width: 64px; height: 64px; flex: none; }
+    .s4-pr-title { font-size: 30px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; }
+    .s4-pr-sub { font-size: 24px; font-weight: 500; color: #6b726b; margin-top: 6px; }
+    .s4-ck { display: flex; align-items: center; gap: 18px; height: 70px; border-bottom: 1px solid #f1f2ef; }
+    .s4-ck:last-of-type { border-bottom: 0; }
+    .s4-st { position: relative; width: 40px; height: 40px; flex: none; }
+    .s4-spin { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #e2e5df; border-top-color: #d9a21b; }
+    .s4-tick { position: absolute; inset: 0; border-radius: 50%; background: #22a06b; display: grid; place-items: center; }
+    .s4-tick svg { width: 24px; height: 24px; }
+    .s4-ck-t { font-size: 27px; font-weight: 700; }
+    .s4-ck-s { font-size: 24px; font-weight: 500; color: #6b726b; margin-left: auto; }
+    .s4-pass { display: inline-flex; align-items: center; gap: 10px; margin-top: 14px; height: 44px; padding: 0 18px; border-radius: 999px; background: #dcf5e7; color: #156c43; font-size: 22px; font-weight: 700; }
+    .s4-pass svg { width: 20px; height: 20px; }
+    /* iPhone 16 Pro: 200 x 400 viewBox drawn at 2.25x. */
+    .s4-phone { position: absolute; left: 1100px; top: 90px; width: 450px; height: 900px; }
+    .s4-frame { position: absolute; left: 0; top: 0; width: 450px; height: 900px; overflow: visible; }
+    .s4-screen { position: absolute; left: 31.68px; top: 28.82px; width: 386.96px; height: 842.33px; border-radius: 55.4px; overflow: hidden; background: #000; }
+    .s4-screen img { position: absolute; left: 0; top: 0; width: 386.96px; height: 842.33px; }
+    .s4-island { position: absolute; left: 164.25px; top: 39.4px; width: 121.5px; height: 35.5px; border-radius: 17.75px; background: #000; }
+    .s4-ring { position: absolute; border-radius: 18px; border: 4px solid #22a06b; }
+    .s4-ring.bad { border-color: #e5484d; }
+    .s4-should { position: absolute; left: 1574px; top: 471px; height: 44px; display: flex; align-items: center; padding: 0 18px; border-radius: 999px; background: #e5484d; color: #fff; font-size: 22px; font-weight: 800; white-space: nowrap; }
+  </style>
+  <div id="root" data-composition-id="s4" data-width="1920" data-height="1080">
+    <div class="s4-week" id="s4-week">Same week</div>
+    <div class="s4-app" id="s4-app">A grocery app</div>
+
+    <div class="s4-pr" id="s4-pr">
+      <div class="s4-pr-head">
+        <img src="assets/stickers/bot.png" alt="" />
+        <div>
+          <div class="s4-pr-title">GRO-311: Change delivery address at checkout</div>
+          <div class="s4-pr-sub">#127 · opened by a coding agent</div>
+        </div>
+      </div>
+      <div class="s4-ck"><div class="s4-st"><div class="s4-spin" id="s4-spin-1"></div><div class="s4-tick" id="s4-tick-1"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div><div class="s4-ck-t">AI code review</div><div class="s4-ck-s">No issues found</div></div>
+      <div class="s4-ck"><div class="s4-st"><div class="s4-spin" id="s4-spin-2"></div><div class="s4-tick" id="s4-tick-2"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div><div class="s4-ck-t">Unit tests</div><div class="s4-ck-s">5 passed</div></div>
+      <div class="s4-ck"><div class="s4-st"><div class="s4-spin" id="s4-spin-3"></div><div class="s4-tick" id="s4-tick-3"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div><div class="s4-ck-t">Riley approved</div><div class="s4-ck-s">Looks good to me</div></div>
+      <div class="s4-pass" id="s4-pass"><svg viewBox="0 0 24 24" fill="none" stroke="#156c43" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>All checks passed</div>
+    </div>
+
+    <div class="s4-phone" id="s4-phone">
+      <svg class="s4-frame" viewBox="0 0 200 400" aria-hidden="true">
+        <rect x="-1.4" y="78" width="2.6" height="13" rx="1.1" fill="#262929" />
+        <rect x="-1.4" y="100" width="2.6" height="24" rx="1.1" fill="#262929" />
+        <rect x="-1.4" y="130" width="2.6" height="24" rx="1.1" fill="#262929" />
+        <rect x="198.8" y="112" width="2.6" height="38" rx="1.1" fill="#262929" />
+        <rect x="198.8" y="214" width="2.6" height="26" rx="1.1" fill="#262929" />
+        <rect x="0.5" y="0.5" width="199" height="399" rx="34.5" fill="#303333" />
+        <rect x="2.6" y="2.6" width="194.8" height="394.8" rx="32.2" fill="#000" />
+      </svg>
+      <div class="s4-screen">
+        <img id="s4-sc-0" src="assets/phone/ph-checkout.png" alt="" />
+        <img id="s4-sc-1" src="assets/phone/ph-sheet.png" alt="" />
+        <img id="s4-sc-2" src="assets/phone/ph-sheet-home.png" alt="" />
+        <img id="s4-sc-3" src="assets/phone/ph-checkout-home.png" alt="" />
+        <img id="s4-sc-4" src="assets/phone/ph-place-pressed.png" alt="" />
+        <img id="s4-sc-5" src="assets/phone/ph-confirmed.png" alt="" />
+        <div class="s4-ring" id="s4-ring-home" style="left: 10px; top: 101px; width: 367px; height: 91px"></div>
+        <div class="s4-ring bad" id="s4-ring-work" style="left: 25px; top: 329px; width: 337px; height: 91px"></div>
+      </div>
+      <div class="s4-island"></div>
+    </div>
+    <div class="s4-should" id="s4-should">← Should be Home</div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const show = (sel, at, dur = 0.01) => tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: dur, ease: "none" }, at);
+      // "Same week, a grocery app..." The phone rises in with its real checkout.
+      tl.fromTo("#s4-phone", { y: 70, opacity: 0, filter: "blur(8px)" }, { y: 0, opacity: 1, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 0);
+      tl.fromTo("#s4-week", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power4.out" }, 0.04);
+      tl.fromTo("#s4-app", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.42);
+      // "...adds address changes at checkout": its pull request, checks running.
+      tl.fromTo("#s4-pr", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.6, ease: "expo.out" }, 1.1);
+      [1, 2, 3].forEach((n) => tl.fromTo(`#s4-spin-${n}`, { rotation: 0 }, { rotation: 900, duration: 2.6, ease: "none" }, 1.1));
+      // The shopper taps Change: the address sheet.
+      show("#s4-sc-1", 2.1, 0.16);
+      // "All green."
+      [1, 2, 3].forEach((n, i) => {
+        tl.to(`#s4-spin-${n}`, { opacity: 0, duration: 0.08 }, 3.1 + i * 0.12);
+        tl.fromTo(`#s4-tick-${n}`, { scale: 0.2, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(2)" }, 3.1 + i * 0.12);
+      });
+      tl.fromTo("#s4-pass", { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 3.5);
+      // "You pick Home." Home, Deliver here, and checkout now says Home.
+      show("#s4-sc-2", 3.95);
+      show("#s4-sc-3", 4.45, 0.12);
+      tl.fromTo("#s4-ring-home", { opacity: 0, scale: 1.06 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 4.58);
+      // "The order goes to Work."
+      tl.to("#s4-ring-home", { opacity: 0, duration: 0.1 }, 4.92);
+      show("#s4-sc-4", 4.95);
+      show("#s4-sc-5", 5.12, 0.14);
+      tl.fromTo("#s4-ring-work", { opacity: 0, scale: 1.06 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 5.45);
+      tl.fromTo("#s4-should", { opacity: 0, x: 30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 5.62);
+      window.__timelines["s4"] = tl;
+    })();
+  </script>
+</template>

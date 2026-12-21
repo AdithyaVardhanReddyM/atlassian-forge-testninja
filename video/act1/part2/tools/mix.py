@@ -25,18 +25,21 @@ def music_bed(T):
     return bed
 
 
+SPEED = float(os.environ.get("SPEED", "1.07"))  # whole-video speed-up: picture and voice together (pitch kept), music untouched
+
+
 def main():
     tag = sys.argv[1] if len(sys.argv) > 1 else ""
     plan = json.load(open(f"{ROOT}/renders/part2-vo{tag}.json"))
     video = f"{ROOT}/renders/part2-video{tag}.mp4"
     out = f"{ROOT}/part2.mp4" if not tag else f"{ROOT}/renders/part2{tag}.mp4"
-    T = plan["duration"]
+    T = round(plan["duration"] / SPEED, 3)
     inputs = ["-i", video, "-i", music_bed(T)]
     chains, labels = [], []
     for i, (lid, at) in enumerate(plan["vo"]):
         inputs += ["-i", f"{ROOT}/audio/lines/{lid}.wav"]
-        ms = int(at * 1000)
-        chains.append(f"[{i + 2}:a]aresample=48000,adelay={ms}|{ms},apad[v{i}]")
+        ms = int(at / SPEED * 1000)
+        chains.append(f"[{i + 2}:a]aresample=48000,atempo={SPEED},adelay={ms}|{ms},apad[v{i}]")
         labels.append(f"[v{i}]")
     n = len(labels)
     graph = ";".join(chains) + f";{''.join(labels)}amix=inputs={n}:normalize=0:duration=longest," \
@@ -44,9 +47,9 @@ def main():
         f"[1:a]atrim=0:{T},asetpts=PTS-STARTPTS,aresample=48000,volume=0.14," \
         f"afade=t=in:d=1.2,afade=t=out:st={T - 3}:d=3[mu];" \
         f"[mu][key]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=600[duck];" \
-        f"[vo][duck]amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=9[a]"
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph, "-map", "0:v",
-                    "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{T}", out], check=True)
+        f"[vo][duck]amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=9[a];[0:v]setpts=PTS/{SPEED},fps=30[v]"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[v]",
+                    "-map", "[a]", "-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-t", f"{T}", out], check=True)
     print(out, T)
 
 

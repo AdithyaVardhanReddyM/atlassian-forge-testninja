@@ -28,9 +28,9 @@ Scene numbers in brackets, like **[S4]**, point to [feature-showcases.md](featur
 
 ---
 
-## 0:00–0:38 · Cold open: "Every check passes" (built, v3)
+## 0:00–0:36 · Cold open: "Every check passes" (built, v4)
 
-No actors. Fluent Emoji 3D stickers (Microsoft, MIT) for the people, real screens of two demo apps with real bugs, and stats from GitHub's Octoverse 2026. Made in HyperFrames (`video/cold-open/`, render `renders/cold-open-v3.mp4`, 38.4 s). Narrated by ElevenLabs "Mike - Animation, Explainers & Gaming" (eleven_v4), over the user's track "Afro Wave Dynamics" (cut so its drop hits the first cut and its climax hits the TestNinja intro), with a few Pixabay sound effects. The video cuts after the TestNinja intro clip; what follows is the next segment.
+No actors. Fluent Emoji 3D stickers (Microsoft, MIT) for the people, real screens of two demo apps with real bugs, and stats from GitHub's Octoverse 2026. Made in HyperFrames (`video/cold-open/`, render `renders/cold-open-v4.mp4`, 35.9 s; v4 is v3 played about 7% faster). Narrated by ElevenLabs "Mike - Animation, Explainers & Gaming" (eleven_v4), over the user's track "Afro Wave Dynamics" (cut so its drop hits the first cut and its climax hits the TestNinja intro), with a few Pixabay sound effects. The video cuts after the TestNinja intro clip; what follows is the next segment.
 
 **Bug 1, web (Easenook, `~/Developer/easenook-store`):** pull request `feature/SHOP-214-promo-codes` adds promo codes. `OrderSummary` passes the promo to `computeTotals(items, promo)` in `cart.js`, a file the PR never touches, which reads `amountOff` while the promo sends `discount`. The page shows "WINTER20 applied" and "Discount −$24.00", but Total and Pay stay $120.00.
 
@@ -38,14 +38,14 @@ No actors. Fluent Emoji 3D stickers (Microsoft, MIT) for the people, real screen
 
 | Time | What you see | Narrator |
 |---|---|---|
-| 0–3 s | Thursday 4:12 PM, the real Easenook home page, "Winter Sale starts tomorrow". | "Thursday. Easenook's Winter Sale starts tomorrow." |
-| 3–8.6 s | PR #482, opened by a coding agent: the diff on the left, three checks on the right, ticking on their words (AI code review, unit tests, Riley approved), then "All checks passed" and "Merged into main". | "A coding agent adds promo codes. AI review, tests, approval… every check passes." |
-| 8.6–11.9 s | A hard cut on the music's drop: Friday 9:00 AM, the real checkout with WINTER20 applied. Punch-in: the discount is ringed green; Total and Pay $120.00 are ringed red, with "Should be $96.00". | "Friday. The discount shows. The total doesn't move." |
-| 11.9–18.1 s | "Same week / A grocery app". PR GRO-311 with the same three green checks. On an iPhone 16 Pro: Change, pick Home, checkout says Home, Place order. "Delivering to Work" is ringed red, with "Should be Home". | "Same week, a grocery app adds address changes at checkout. All green. You pick Home. The order goes to Work." |
-| 18.2–21.5 s | Two support inboxes, Easenook and the grocery app, filling with real complaints ("Used WINTER20 and still paid $120?", "I picked Home. The driver went to Work."), counts climbing to 312 and 187 open. | "Within hours, support tickets pile up." |
-| 21.5–26.9 s | "Code review reads the code." over both approved diffs. Then "It can't catch what only breaks when you use the app." as both broken screens arrive below, ringed red. | "Code review, by people or AI, reads the code. It can't catch what only breaks when you use the app." |
-| 26.9–32.7 s | On charcoal, text only: "40%+ of pull requests on GitHub now start as a coding agent's first draft (up from 17% in March)" and "3.5M pull requests merged every day (1.3 billion this year)". Source line: GitHub Octoverse 2026. "QA has to catch up." | "AI now writes the code and opens the pull requests. We ship faster than ever. QA has to catch up." |
-| 32.7–38.4 s | Intro clip (snapcn "Announce Title" in brand colours): "That's why we built" rushes in on black and lands on orange; "TestNinja" assembles on white; a macro pan across the line with the logo; close: logo + "AI QA for every pull request". Cut. | "That's why we built TestNinja." |
+| 0–2.8 s | Thursday 4:12 PM, the real Easenook home page, "Winter Sale starts tomorrow". | "Thursday. Easenook's Winter Sale starts tomorrow." |
+| 2.8–8.0 s | PR #482, opened by a coding agent: the diff on the left, three checks on the right, ticking on their words (AI code review, unit tests, Riley approved), then "All checks passed" and "Merged into main". | "A coding agent adds promo codes. AI review, tests, approval… every check passes." |
+| 8.0–11.0 s | A hard cut on the music's drop: Friday 9:00 AM, the real checkout with WINTER20 applied. Punch-in: the discount is ringed green; Total and Pay $120.00 are ringed red, with "Should be $96.00". | "Friday. The discount shows. The total doesn't move." |
+| 11.0–16.8 s | "Same week / A grocery app". PR GRO-311 with the same three green checks. On an iPhone 16 Pro: Change, pick Home, checkout says Home, Place order. "Delivering to Work" is ringed red, with "Should be Home". | "Same week, a grocery app adds address changes at checkout. All green. You pick Home. The order goes to Work." |
+| 16.8–19.7 s | Two support inboxes, Easenook and the grocery app, filling with real complaints ("Used WINTER20 and still paid $120?", "I picked Home. The driver went to Work."), counts climbing to 312 and 187 open. | "Within hours, support tickets pile up." |
+| 19.7–24.9 s | "Code review reads the code." over both approved diffs. Then "It can't catch what only breaks when you use the app." as both broken screens arrive below, ringed red. | "Code review, by people or AI, reads the code. It can't catch what only breaks when you use the app." |
+| 24.9–30.2 s | On charcoal, text only: "40%+ of pull requests on GitHub now start as a coding agent's first draft (up from 17% in March)" and "3.5M pull requests merged every day (1.3 billion this year)". Source line: GitHub Octoverse 2026. "QA has to catch up." | "AI now writes the code and opens the pull requests. We ship faster than ever. QA has to catch up." |
+| 30.2–35.9 s | Intro clip (snapcn "Announce Title" in brand colours): "That's why we built" rushes in on black and lands on orange; "TestNinja" assembles on white; a macro pan across the line with the logo; close: logo + "AI QA for every pull request". Cut. | "That's why we built TestNinja." |
 
 **Fact check:** GitHub's *Octoverse 2026* post (28 Oct 2026): "more than 40% of pull requests on GitHub started with an agent's first draft, up from 17% in March", and merged pull requests "more than tripled to 1.3 billion … an average of 3.5 million a day". Shown as text only, with no GitHub logo.
 

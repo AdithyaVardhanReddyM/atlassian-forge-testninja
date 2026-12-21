@@ -7,7 +7,7 @@ Cleanup, decided from the audio itself rather than the word timings (which can b
 - a high-pass at 70 Hz and a light FFT denoise on the take.
 Then the line is sped up by TEMPO. Writes audio/lines/<id>.wav, audio/lines.json ({id: seconds})
 and audio/lines-words.json ({id: [[word, seconds into the clip], ...]}).  usage: python3 tools/lines.py
-Part 5: one take, 15 lines.
+Part 5 v2: one take (no Delay in the automation), 15 lines. v1 ranges: tools/lines_v1.py.
 """
 import json, os, subprocess
 import numpy as np
@@ -21,10 +21,10 @@ SIL_DB = -40.0      # a 10 ms frame quieter than this is silence
 BREATH_DB = -22.0   # how far breaths are turned down
 GAIN = {"a": 0.0}
 R = lambda *r: list(r)
-LINES = [("chap", R((0, 19))), ("auto1a", R((20, 37))), ("auto1b", R((38, 58))), ("auto2", R((59, 66))), ("auto3", R((67, 84))),
-         ("auto4", R((85, 108))), ("rcard", R((109, 128))), ("rovo1", R((129, 157))), ("rovo2", R((158, 184))),
-         ("sprint", R((185, 216))), ("conf1", R((217, 241))), ("conf2", R((242, 254))), ("preset", R((255, 276))),
-         ("approve", R((277, 293))), ("stale", R((294, 313))), ("dev", R((314, 329)))]
+LINES = [("hub", R((0, 19))), ("auto1", R((20, 46))), ("auto2", R((47, 60))), ("auto3", R((61, 68))),
+         ("auto4", R((69, 96))), ("rcard", R((97, 116))), ("rovo1", R((117, 145))), ("rovo2", R((146, 182))),
+         ("sprint", R((183, 214))), ("conf1", R((215, 247))), ("conf2", R((248, 260))), ("preset", R((261, 282))),
+         ("approve", R((283, 302))), ("stale", R((303, 326))), ("dev", R((327, 342)))]
 _cache = {}
 
 

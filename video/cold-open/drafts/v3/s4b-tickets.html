@@ -1,0 +1,74 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #f4f3f0; color: #1f1b16; }
+    .tk-col { position: absolute; top: 112px; width: 790px; height: 820px; }
+    .tk-head { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+    .tk-name { font-size: 38px; font-weight: 800; letter-spacing: -0.02em; }
+    .tk-name span { color: #7a746b; font-weight: 700; }
+    .tk-count { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 20px; border-radius: 999px; background: #e5484d; color: #fff; font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .tk-view { position: absolute; left: 0; top: 92px; width: 790px; height: 680px; overflow: hidden; }
+    .tk-stack { position: absolute; left: 0; top: 0; width: 790px; }
+    .tk-card { height: 120px; margin-bottom: 16px; background: #fff; border-radius: 18px; display: flex; align-items: center; gap: 20px; padding: 0 26px 0 18px; box-shadow: 0 1px 2px rgba(31, 27, 22, 0.06), 0 10px 26px rgba(31, 27, 22, 0.07); }
+    .tk-card img { width: 80px; height: 80px; flex: none; }
+    .tk-who { font-size: 24px; font-weight: 600; color: #7a746b; }
+    .tk-who b { color: #1f1b16; font-weight: 700; }
+    .tk-msg { font-size: 28px; font-weight: 700; margin-top: 4px; letter-spacing: -0.01em; white-space: nowrap; }
+  </style>
+  <div id="root" data-composition-id="s4b" data-width="1920" data-height="1080">
+    <div class="tk-col" id="tk-col-a" style="left: 130px">
+      <div class="tk-head"><div class="tk-name">Easenook <span>· Support</span></div><div class="tk-count"><span id="tk-n-a">1</span> open</div></div>
+      <div class="tk-view" data-layout-allow-overflow>
+        <div class="tk-stack" id="tk-stack-a">
+          <div class="tk-card" id="tk-a7"><img src="assets/stickers/cust-2.png" alt="" /><div><div class="tk-who"><b>Kim</b> · 10:21 AM</div><div class="tk-msg">Promo says applied, but I paid $120.</div></div></div>
+          <div class="tk-card" id="tk-a6"><img src="assets/stickers/cust-1.png" alt="" /><div><div class="tk-who"><b>Leo</b> · 10:15 AM</div><div class="tk-msg">Do I get the $24 back?</div></div></div>
+          <div class="tk-card" id="tk-a5"><img src="assets/stickers/cust-5.png" alt="" /><div><div class="tk-who"><b>Ana</b> · 10:02 AM</div><div class="tk-msg">Sale price not applied at checkout.</div></div></div>
+          <div class="tk-card" id="tk-a4"><img src="assets/stickers/cust-4.png" alt="" /><div><div class="tk-who"><b>Jordan</b> · 9:47 AM</div><div class="tk-msg">Charged full price. Refund please.</div></div></div>
+          <div class="tk-card" id="tk-a3"><img src="assets/stickers/cust-3.png" alt="" /><div><div class="tk-who"><b>Diego</b> · 9:31 AM</div><div class="tk-msg">It says 20% off. The total didn't move.</div></div></div>
+          <div class="tk-card" id="tk-a2"><img src="assets/stickers/cust-2.png" alt="" /><div><div class="tk-who"><b>Tom</b> · 9:20 AM</div><div class="tk-msg">Your discount code doesn't work.</div></div></div>
+          <div class="tk-card" id="tk-a1"><img src="assets/stickers/cust-1.png" alt="" /><div><div class="tk-who"><b>Priya</b> · 9:14 AM</div><div class="tk-msg">Used WINTER20 and still paid $120?</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tk-col" id="tk-col-b" style="left: 1000px">
+      <div class="tk-head"><div class="tk-name">Grocery app <span>· Support</span></div><div class="tk-count"><span id="tk-n-b">1</span> open</div></div>
+      <div class="tk-view" data-layout-allow-overflow>
+        <div class="tk-stack" id="tk-stack-b">
+          <div class="tk-card" id="tk-b7"><img src="assets/stickers/cust-4.png" alt="" /><div><div class="tk-who"><b>Lucy</b> · 6:41 PM</div><div class="tk-msg">App said Home. The order said Work.</div></div></div>
+          <div class="tk-card" id="tk-b6"><img src="assets/stickers/cust-3.png" alt="" /><div><div class="tk-who"><b>Omar</b> · 6:30 PM</div><div class="tk-msg">Please redeliver to my home.</div></div></div>
+          <div class="tk-card" id="tk-b5"><img src="assets/stickers/cust-2.png" alt="" /><div><div class="tk-who"><b>Rosa</b> · 6:24 PM</div><div class="tk-msg">My milk is sitting outside an office.</div></div></div>
+          <div class="tk-card" id="tk-b4"><img src="assets/stickers/cust-1.png" alt="" /><div><div class="tk-who"><b>Ben</b> · 6:18 PM</div><div class="tk-msg">I changed my address. It didn't stick.</div></div></div>
+          <div class="tk-card" id="tk-b3"><img src="assets/stickers/cust-5.png" alt="" /><div><div class="tk-who"><b>Sara</b> · 6:11 PM</div><div class="tk-msg">Wrong address on my order.</div></div></div>
+          <div class="tk-card" id="tk-b2"><img src="assets/stickers/cust-4.png" alt="" /><div><div class="tk-who"><b>Mei</b> · 6:05 PM</div><div class="tk-msg">I picked Home. The driver went to Work.</div></div></div>
+          <div class="tk-card" id="tk-b1"><img src="assets/stickers/cust-3.png" alt="" /><div><div class="tk-who"><b>Alex</b> · 5:52 PM</div><div class="tk-msg">My groceries went to my office.</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const PITCH = 136;
+      // Both inboxes blur in on the cut, one ticket each.
+      tl.fromTo(["#tk-col-a", "#tk-col-b"], { opacity: 0.35, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.04 }, 0);
+      // "Within hours, support tickets pile up." Newest on top, pushing the rest down.
+      const pile = (side, start) => {
+        tl.fromTo(`#tk-stack-${side}`, { y: -6 * PITCH }, { y: -6 * PITCH, duration: 0.01 }, 0);
+        for (let i = 0; i < 6; i++) {
+          const at = start + i * 0.3;
+          tl.to(`#tk-stack-${side}`, { y: (-5 + i) * PITCH, duration: 0.34, ease: "expo.out" }, at);
+          tl.fromTo(`#tk-${side}${i + 2}`, { opacity: 0 }, { opacity: 1, duration: 0.16, ease: "power2.out" }, at);
+        }
+      };
+      pile("a", 0.25);
+      pile("b", 0.4);
+      // The counts climb faster and faster.
+      const a = { v: 1 }, b = { v: 1 };
+      tl.fromTo(a, { v: 1 }, { v: 312, duration: 2.5, ease: "power2.in", onUpdate: () => { document.querySelector("#tk-n-a").textContent = Math.round(a.v); } }, 0.1);
+      tl.fromTo(b, { v: 1 }, { v: 187, duration: 2.4, ease: "power2.in", onUpdate: () => { document.querySelector("#tk-n-b").textContent = Math.round(b.v); } }, 0.25);
+      // Clean exit into the comparison: both inboxes blur out.
+      tl.to(["#tk-col-a", "#tk-col-b"], { opacity: 0, filter: "blur(8px)", duration: 0.15, ease: "power2.in" }, 3.14);
+      window.__timelines["s4b"] = tl;
+    })();
+  </script>
+</template>

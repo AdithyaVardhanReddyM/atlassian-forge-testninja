@@ -51,7 +51,14 @@
       tl.fromTo("#s3-hl-total", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.98);
       tl.fromTo("#s3-should", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 2.14);
       tl.fromTo("#s3-hl-pay", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 2.45);
-      window.__timelines["s3"] = tl;
+      // v4 speed-up (tools/retime.py): play this v3 timeline on the faster voice. Knots are [v3, v4] local seconds.
+      const WARP = [[0.0, 0.0], [0.4753, 0.4569], [0.6538, 0.5771], [1.666, 1.5501], [1.8624, 1.6875], [2.9948, 2.7761], [3.26, 2.9631]];
+      const warped = gsap.timeline({ paused: true });
+      for (let i = 1; i < WARP.length; i++) {
+        const [o0, n0] = WARP[i - 1], [o1, n1] = WARP[i];
+        warped.fromTo(tl, { time: o0 }, { time: o1, duration: n1 - n0, ease: "none", immediateRender: false }, n0);
+      }
+      window.__timelines["s3"] = warped;
     })();
   </script>
 </template>

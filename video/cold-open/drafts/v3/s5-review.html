@@ -1,0 +1,90 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #f4f3f0; color: #1f1b16; }
+    .s5-t { position: absolute; left: 0; right: 0; text-align: center; letter-spacing: -0.025em; }
+    .s5-t span { display: inline-block; }
+    #s5-t1 { top: 64px; font-size: 64px; font-weight: 900; }
+    #s5-t2 { top: 150px; font-size: 50px; font-weight: 800; }
+    .s5-col { position: absolute; top: 250px; width: 760px; height: 780px; }
+    .s5-label { font-size: 28px; font-weight: 700; color: #7a746b; padding-left: 4px; }
+    .s5-code { position: absolute; left: 0; top: 52px; width: 760px; height: 236px; background: #1a1d23; border-radius: 18px; overflow: hidden; }
+    .s5-file { height: 58px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px 0 24px; border-bottom: 1px solid #262a32; font-family: "JetBrains Mono", monospace; font-size: 22px; color: #c9d1dc; }
+    .s5-ok { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; background: #22a06b; color: #fff; font-family: Inter, sans-serif; font-size: 24px; font-weight: 800; }
+    .s5-ok svg { width: 18px; height: 18px; }
+    .s5-lines { padding-top: 10px; font-family: "JetBrains Mono", monospace; font-size: 22px; line-height: 40px; }
+    .s5-l { white-space: pre; padding-left: 18px; color: #b9c2cf; height: 40px; }
+    .s5-l.a { background: #183326; color: #a9eec2; }
+    .s5-top { position: absolute; left: 0; top: 0; width: 760px; height: 290px; }
+    .s5-app { position: absolute; left: 80px; top: 330px; width: 600px; border-radius: 18px; overflow: hidden; box-shadow: 0 1px 2px rgba(31, 27, 22, 0.06), 0 18px 40px rgba(31, 27, 22, 0.1); }
+    .s5-app img { display: block; width: 600px; }
+    .s5-ring { position: absolute; border-radius: 14px; border: 4px solid #e5484d; }
+  </style>
+  <div id="root" data-composition-id="s5" data-width="1920" data-height="1080">
+    <div class="s5-t" id="s5-t1"><span>Code</span> <span>review</span> <span>reads</span> <span>the</span> <span>code.</span></div>
+    <div class="s5-t" id="s5-t2"><span>It</span> <span>can't</span> <span>catch</span> <span>what</span> <span>only</span> <span>breaks</span> <span>when</span> <span>you</span> <span>use</span> <span>the</span> <span>app.</span></div>
+
+    <div class="s5-col" id="s5-col-a" style="left: 150px">
+      <div class="s5-top" id="s5-top-a">
+      <div class="s5-label" id="s5-label-a">Easenook · promo codes</div>
+      <div class="s5-code" id="s5-code-a">
+        <div class="s5-file"><span>OrderSummary.jsx</span><span class="s5-ok" id="s5-ok-a"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Approved</span></div>
+        <div class="s5-lines">
+          <div class="s5-l a">+ const totals = computeTotals(items, promo);</div>
+          <div class="s5-l a">+ &lt;PromoCodeField promo={promo} /&gt;</div>
+          <div class="s5-l a">+ &lt;Row label="Discount" value={promo.discount} /&gt;</div>
+          <div class="s5-l">  &lt;Row label="Total" value={totals.total} /&gt;</div>
+        </div>
+      </div>
+      </div>
+      <div class="s5-app" id="s5-app-a">
+        <img src="assets/shots/co-summary-crop.png" alt="" />
+        <div class="s5-ring" id="s5-ring-a" style="left: 9px; top: 223px; width: 580px; height: 71px"></div>
+      </div>
+    </div>
+
+    <div class="s5-col" id="s5-col-b" style="left: 1010px">
+      <div class="s5-top" id="s5-top-b">
+      <div class="s5-label" id="s5-label-b">Grocery app · delivery address</div>
+      <div class="s5-code" id="s5-code-b">
+        <div class="s5-file"><span>CheckoutScreen.jsx</span><span class="s5-ok" id="s5-ok-b"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Approved</span></div>
+        <div class="s5-lines">
+          <div class="s5-l a">+ &lt;AddressSheet onPick={pickAddress} /&gt;</div>
+          <div class="s5-l">  const submit = () =&gt; {</div>
+          <div class="s5-l a">+   placeOrder(cart, account, { deliveryAddressId });</div>
+          <div class="s5-l">  };</div>
+        </div>
+      </div>
+      </div>
+      <div class="s5-app" id="s5-app-b">
+        <img src="assets/phone/ph-confirm-crop.png" alt="" />
+        <div class="s5-ring" id="s5-ring-b" style="left: 45px; top: 122px; width: 510px; height: 140px"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // "Code review, by people or AI, reads the code."
+      tl.fromTo("#s5-t1 span", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.14, ease: "power4.out", stagger: 0.08 }, 0.02);
+      [["#s5-label-a", "#s5-code-a"], ["#s5-label-b", "#s5-code-b"]].forEach((pair, i) => {
+        tl.fromTo(pair, { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.55, ease: "expo.out", stagger: 0.05 }, 0.2 + i * 0.12);
+      });
+      // What review saw: both diffs approved.
+      tl.fromTo("#s5-ok-a", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.4, ease: "back.out(2)" }, 1.0);
+      tl.fromTo("#s5-ok-b", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.4, ease: "back.out(2)" }, 1.18);
+      // The diffs start centred, then make room for what customers got.
+      tl.fromTo(["#s5-top-a", "#s5-top-b"], { y: 230 }, { y: 0, duration: 0.5, ease: "power2.inOut" }, 2.72);
+      // "It can't catch what only breaks when you use the app."
+      tl.to("#s5-t1", { color: "#a39d93", duration: 0.25, ease: "power2.out" }, 2.86);
+      [2.9, 3.01, 3.2, 3.69, 3.7, 3.92, 4.26, 4.49, 4.65, 4.82, 5.03].forEach((at, i) => {
+        tl.fromTo(`#s5-t2 span:nth-child(${i + 1})`, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.13, ease: "power4.out" }, at - 0.04);
+      });
+      // What customers got.
+      tl.fromTo("#s5-app-a", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.6, ease: "expo.out" }, 2.95);
+      tl.fromTo("#s5-app-b", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.6, ease: "expo.out" }, 3.07);
+      tl.fromTo("#s5-ring-a", { opacity: 0, scale: 1.06 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 3.45);
+      tl.fromTo("#s5-ring-b", { opacity: 0, scale: 1.06 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 3.6);
+      window.__timelines["s5"] = tl;
+    })();
+  </script>
+</template>

@@ -60,6 +60,39 @@ CARDS["c_4"] = page(f"""<div style="position:absolute;left:0;right:0;top:650px;d
   + "".join(f'<div style="{CHIP}">{t}</div>' for t in ["Jira Automation", "Rovo", "Sprints", "Confluence", "Bitbucket"])
   + "</div>")
 
+# ---- opening hub: TestNinja in the middle, wired to the six places this part shows
+HUB_NODES = [  # (title, module chip, what it does, side, row)
+    ("Jira Automation", "automation:actionProvider", "Run test suites from any rule", "l", 0),
+    ("Rovo", "rovo:agent · rovo:skill", "Agents run tests and read results", "l", 1),
+    ("Sprints", "jira:sprintAction", "Re-test every story at once", "l", 2),
+    ("Confluence", "macro", "Live results on any page", "r", 0),
+    ("Bitbucket", "bitbucket:repoPullRequestCard", "Approve on the pull request", "r", 1),
+    ("Development panel", "devops:buildInfoProvider", "Every run shows as a build", "r", 2),
+]
+HUB_CX, HUB_CY = 960, 610
+CARDS["h_label"] = page("""<div style="position:absolute;left:0;right:0;top:118px;text-align:center;font-size:26px;font-weight:700;
+  letter-spacing:.12em;color:#FF7F22">BUILT INTO ATLASSIAN</div>""")
+CARDS["h_title"] = page("""<div style="position:absolute;left:0;right:0;top:162px;text-align:center;font-size:60px;font-weight:700;
+  letter-spacing:-0.03em;color:#fff">TestNinja works where your team does</div>""")
+CARDS["h_center"] = page(f"""<div style="position:absolute;left:{HUB_CX - 150}px;top:{HUB_CY - 130}px;width:300px;height:260px;
+  border-radius:32px;background:#16171a;border:2px solid #2c2e33;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px">
+  <img src="file://{ICON}" style="width:110px;height:110px"><div style="font-size:40px;font-weight:700;letter-spacing:-0.03em;color:#fff">TestNinja</div></div>""")
+for _i, (_t, _m, _w, _side, _row) in enumerate(HUB_NODES):
+    _y = 330 + _row * 190
+    _x = 110 if _side == "l" else 1330
+    CARDS[f"h_n{_i}"] = page(f"""<div style="position:absolute;left:{_x}px;top:{_y}px;width:480px;box-sizing:border-box;background:#fff;
+  border-radius:22px;padding:22px 26px"><div style="font-size:31px;font-weight:700;letter-spacing:-0.015em;color:#16181D">{_t}</div>
+  <div style="margin-top:6px;font-size:23px;color:#5A6172">{_w}</div>
+  <div style="margin-top:12px;display:inline-block;font-family:Menlo,monospace;font-size:18px;font-weight:600;color:#E8601C;background:#FFF1E8;border-radius:8px;padding:4px 10px">{_m}</div></div>""")
+    # connector: from the card's inner edge to the centre tile's side
+    _ey = _y + 82
+    _x0, _x1 = (590, HUB_CX - 150) if _side == "l" else (HUB_CX + 150, 1330)
+    _ya, _yb = (_ey, HUB_CY + (_row - 1) * 60) if _side == "l" else (HUB_CY + (_row - 1) * 60, _ey)
+    CARDS[f"h_l{_i}"] = page(f"""<svg width="1920" height="1080" style="position:absolute;left:0;top:0">
+  <path d="M{_x0} {_ya} C {(_x0 + _x1) / 2} {_ya}, {(_x0 + _x1) / 2} {_yb}, {_x1} {_yb}" stroke="#FF7F22" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <circle cx="{_x0 if _side == 'l' else _x1}" cy="{_ya if _side == 'l' else _yb}" r="7" fill="#FF7F22"/></svg>""")
+
+
 # ---- feature intro slides (dark): text left, a mock on the right; layers rise one by one
 IL = "position:absolute;left:150px;width:760px"
 ROW = ('display:flex;gap:22px;align-items:flex-start;font-size:30px;line-height:1.35;color:#C9CCD3')
@@ -99,18 +132,18 @@ mock_cards("r", [("Skill · test-suites", None, "Create, run and read test suite
 
 # callout id -> (label, title, sub)
 CALLOUTS = {
-    "auto": ("JIRA AUTOMATION", "Four TestNinja actions in every rule", "Run · Get result · Run a suite · Get suite result"),
-    "release": ("JIRA RELEASES", "Create a release, the rule fires", None),
-    "audit": ("AUDIT LOG", "Every step ran", "Result read back 10 minutes later"),
-    "relpage": ("RELEASE 1.4", "The release says how staging did", "Release smoke test: 5 of 5 passed"),
+    "auto": ("JIRA AUTOMATION", "A release gate in two steps", "Release created → run the smoke test on staging"),
+    "release": ("JIRA RELEASES", "Create a release, the gate runs", None),
+    "post": ("WHEN IT FINISHES", "TestNinja posts to the release", "One optional field in the same action"),
+    "relpage": ("RELEASE 1.5", "The release says how staging did", "3 of 5 passed, failures named, report linked"),
     "rovo": ("ROVO · RELEASE TESTER", "Rovo picks the suite and runs it", "Through TestNinja's skill and actions"),
-    "rovo2": ("ROVO", "Results, read back by Rovo", "3 passed, 1 could not be verified"),
+    "rovo2": ("ROVO", "Every test, read back by Rovo", "With the recording and what to fix"),
     "sprint": ("WHOLE SPRINT", "Every story, re-tested at once", "From the sprint's own menu"),
-    "conf": ("CONFLUENCE MACRO", "Live results for a release", "Or an epic, or any Jira search"),
+    "conf": ("CONFLUENCE MACRO", "Live results for a release", "Previewed before you insert"),
     "paste": ("PASTED LINK", "A recording link becomes live results", None),
     "preset": ("PRESETS", "Dark mode, German, signed-out viewer", "The same checks, another setup"),
-    "approve": ("BITBUCKET", "Approve from the pull request card", "No trip to Jira"),
-    "stale": ("NEW COMMIT", "Earlier approval no longer counts", "The merge is blocked again"),
+    "approve": ("BITBUCKET", "Approve from the pull request card", "With a note, no trip to Jira"),
+    "stale": ("NEW COMMIT", "Earlier approval no longer counts", "The new commit is tested again"),
     "dev": ("DEVELOPMENT PANEL", "Every run is a build", "With its test results"),
 }
 

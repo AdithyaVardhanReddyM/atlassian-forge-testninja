@@ -46,7 +46,14 @@
       });
       // Clean exit: the whole stage blurs out on the cut to the pull request.
       tl.to(["#s1-win", "#s1-day", "#s1-time", "#s1-clock", "#s1-sub"], { opacity: 0, filter: "blur(8px)", duration: 0.16, ease: "power2.in" }, 2.78);
-      window.__timelines["s1"] = tl;
+      // v4 speed-up (tools/retime.py): play this v3 timeline on the faster voice. Knots are [v3, v4] local seconds.
+      const WARP = [[0.0, 0.0], [2.6437, 2.5416], [2.9384, 2.7562], [2.95, 2.7674]];
+      const warped = gsap.timeline({ paused: true });
+      for (let i = 1; i < WARP.length; i++) {
+        const [o0, n0] = WARP[i - 1], [o1, n1] = WARP[i];
+        warped.fromTo(tl, { time: o0 }, { time: o1, duration: n1 - n0, ease: "none", immediateRender: false }, n0);
+      }
+      window.__timelines["s1"] = warped;
     })();
   </script>
 </template>

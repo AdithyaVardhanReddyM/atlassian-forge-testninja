@@ -1,4 +1,14 @@
-# Review: cold open v3 (19 Dec 2026)
+# Review: cold open v4 (21 Dec 2026)
+
+Render: `renders/cold-open-v4.mp4`, 35.93 s (v3: 38.4 s), 1920 x 1080, 30 fps. v3, v2 and draft 1 are kept (`drafts/v3/` holds v3's source).
+
+## What changed from v3 (the user: "speed it up a bit, while still staying pleasant to hear")
+- Nothing on screen or in the words changed. The voice is 1.165x (v3: 1.12x, a 4% step) and the sentence pauses are about a quarter shorter; the beat before "That's why we built TestNinja" stays at 0.34 s.
+- `tools/retime.py` moves every scene, animation and sound-effect hit onto the new voice through the speech segments, so each event still lands on its word. Frames were compared against v3 at matching moments.
+- The tempo was solved so the music's drop and climax are exactly 12 bars apart. The music is now one continuous clip (no repeated bar), plus the song's last bar. Kick timing checked: first kick 1 frame after the first cut, the climax's first kick on the intro's first frame, and an unbroken beat into the ending.
+- Measured: -13.6 LUFS, true peak -1.1 dBTP, no clipping. **Measured, not heard.**
+
+## v3 review (still applies)
 
 Render: `renders/cold-open-v3.mp4`, 38.4 s, 1920 x 1080, 30 fps. v2 (`renders/cold-open-v2.mp4`, 35.7 s) and draft 1 are kept.
 

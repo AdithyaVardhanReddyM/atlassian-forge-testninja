@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; }
+  body {
+    position: relative;
+    background:
+      radial-gradient(1000px 760px at 1480px 600px, rgba(249,78,28,.62), transparent 68%),
+      radial-gradient(720px 520px at 1900px 1080px, rgba(255,179,71,.42), transparent 70%),
+      radial-gradient(560px 420px at 1900px 40px, rgba(212,43,22,.35), transparent 70%),
+      radial-gradient(620px 440px at 60px 1120px, rgba(212,43,22,.30), transparent 70%),
+      linear-gradient(180deg, #121215 0%, #0b0b0d 100%);
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: #fff;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* film grain + vignette for depth */
+  .grain { position: absolute; inset: 0; opacity: .07; mix-blend-mode: overlay; pointer-events: none; z-index: 50; }
+  .vignette { position: absolute; inset: 0; pointer-events: none; z-index: 49;
+    background: radial-gradient(1400px 900px at 960px 540px, transparent 60%, rgba(0,0,0,.45) 100%); }
+
+  /* ---------- left: brand + headline ---------- */
+  .brand { position: absolute; left: 88px; top: 74px; display: flex; align-items: center; gap: 24px; }
+  .brand img { width: 112px; height: 112px; filter: drop-shadow(0 12px 26px rgba(0,0,0,.55)); }
+  .brand span { font-size: 70px; font-weight: 800; letter-spacing: -1.8px; }
+
+  h1 {
+    position: absolute; left: 80px; top: 240px;
+    font-size: 184px; line-height: .93; font-weight: 900; letter-spacing: -6.5px;
+  }
+  h1 .w { text-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  h1 .o {
+    background: linear-gradient(180deg, #FFCB70 5%, #FF9A30 45%, #FF6A1F 80%, #F94E1C 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+
+  .tools { position: absolute; left: 88px; top: 684px; display: flex; gap: 14px; }
+  .tools b {
+    height: 64px; padding: 0 26px 0 20px; border-radius: 999px; display: inline-flex; align-items: center; gap: 12px;
+    font-size: 33px; font-weight: 700; letter-spacing: -.4px;
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.07));
+    border: 2px solid rgba(255,255,255,.24);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .tools svg { width: 34px; height: 34px; }
+  .tiles { position: absolute; left: 88px; top: 786px; display: flex; align-items: center; gap: 16px; }
+  .tiles img, .tiles .gh { width: 72px; height: 72px; border-radius: 18px; box-shadow: 0 10px 24px rgba(0,0,0,.4); }
+  .tiles .rovo { background: #fff; padding: 9px; }
+  .tiles .gh { background: #fff; display: grid; place-items: center; }
+  .tiles .gh svg { width: 46px; height: 46px; }
+  .tiles .forge { margin-left: 10px; font-size: 27px; line-height: 1.22; font-weight: 600; color: rgba(255,255,255,.72); }
+  .tiles .forge b { color: #fff; font-weight: 750; }
+
+  .blocked {
+    position: absolute; left: 88px; top: 908px;
+    height: 104px; padding: 0 44px 0 32px; border-radius: 24px;
+    display: inline-flex; align-items: center; gap: 22px;
+    background: linear-gradient(180deg, #EE3E1E 0%, #C9260F 100%);
+    font-size: 52px; font-weight: 850; letter-spacing: -1px;
+    box-shadow: 0 18px 44px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.22), 0 0 0 2px rgba(255,255,255,.08);
+  }
+  .blocked svg { width: 52px; height: 52px; }
+
+  /* ---------- right: real frames ---------- */
+  .shot { position: absolute; box-shadow: 0 44px 100px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.3); }
+
+  .browser {
+    left: 1020px; top: 30px; width: 1000px; border-radius: 18px; overflow: hidden;
+    transform: rotate(4deg); transform-origin: 0 0; filter: blur(.7px);
+  }
+  .browser img { display: block; width: 100%; }
+  .browser .bar { height: 56px; background: #e9ebef; display: flex; align-items: center; gap: 10px; padding-left: 22px; }
+  .browser .bar i { width: 15px; height: 15px; border-radius: 50%; display: block; }
+  .browser .url { margin-left: 26px; height: 34px; width: 560px; border-radius: 17px; background: #fff; display: flex; align-items: center; gap: 10px; padding-left: 16px; font-size: 19px; font-weight: 600; color: #333; }
+  .browser .url b { width: 10px; height: 10px; border-radius: 50%; background: #e5341a; }
+  .browser .shade { position: absolute; inset: 0; background: linear-gradient(100deg, rgba(12,12,14,.32) 0%, rgba(12,12,14,.14) 55%, rgba(12,12,14,.04) 100%); }
+
+  /* device frames drawn in CSS around the real screens */
+  .dev { position: absolute; padding: 4px; box-shadow: 0 46px 100px rgba(0,0,0,.62), 0 12px 30px rgba(0,0,0,.35); }
+  .dev .bezel { padding: 12px; background: #050506; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.07); }
+  .dev img { display: block; width: 349px; height: 760px; object-fit: cover; }
+  .dev .btn { position: absolute; width: 6px; border-radius: 3px; }
+
+  .iphone { left: 1352px; top: 222px; transform: rotate(3deg); border-radius: 62px;
+    background: linear-gradient(145deg, #e3e6ea 0%, #7d828a 22%, #cfd3d8 48%, #5a5e65 74%, #b9bdc3 100%); }
+  .iphone .bezel { border-radius: 58px; }
+  .iphone img { border-radius: 46px; }
+  .iphone .btn { background: linear-gradient(90deg, #6d7279, #c9cdd2); }
+
+  .android { left: 956px; top: 246px; transform: rotate(-5deg); border-radius: 50px;
+    background: linear-gradient(145deg, #5b5f66 0%, #1d1e21 30%, #43464c 55%, #17181a 80%, #4b4e54 100%); }
+  .android .bezel { border-radius: 46px; }
+  .android img { border-radius: 36px; }
+  .android .btn { background: linear-gradient(90deg, #2a2c30, #55595f); }
+  .android .cam { position: absolute; left: 50%; top: 21px; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #3a3f4a, #050506 60%); box-shadow: 0 0 0 2px #0b0b0d; }
+
+  .card {
+    position: absolute; left: 1172px; top: 762px; width: 720px; border-radius: 24px; overflow: hidden; background: #fff;
+    transform: rotate(-1.5deg);
+    box-shadow: 0 44px 100px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.3);
+  }
+  .card img { display: block; width: 100%; }
+
+  /* callout on the Android phone: where the button should be */
+  .ring {
+    position: absolute; left: 985px; top: 694px; width: 300px; height: 112px;
+    border: 8px solid #FF5A1F; border-radius: 28px; transform: rotate(-5deg);
+    box-shadow: 0 0 0 5px rgba(0,0,0,.28), inset 0 0 0 3px rgba(0,0,0,.12);
+  }
+  .tag {
+    position: absolute; left: 892px; top: 592px; transform: rotate(-5deg);
+    display: inline-flex; align-items: center; gap: 14px;
+    background: linear-gradient(180deg, #FF6A28 0%, #F2441A 100%); color: #fff;
+    font-size: 40px; font-weight: 900; letter-spacing: -.7px;
+    padding: 13px 28px 13px 20px; border-radius: 18px;
+    box-shadow: 0 16px 36px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.25);
+  }
+  .tag svg { width: 40px; height: 40px; }
+</style>
+</head>
+<body>
+  <svg class="grain" width="1920" height="1080"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
+  <div class="vignette"></div>
+
+  <div class="brand"><img src="img/icon.png" alt=""><span>TestNinja</span></div>
+
+  <h1><span class="w">AI QA for</span><br><span class="o">every PR</span></h1>
+
+  <div class="tools">
+    <b><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 13.99h19.59A22 22 0 0 0 5.54 12.04l9.79 16.97A10.01 10.01 0 0 1 24 13.99Z"/><path fill="#34A853" d="M15.33 29 5.54 12.04a22 22 0 0 0 17.33 33.93L32.67 29a10.01 10.01 0 0 1-17.34 0Z"/><path fill="#FBBC04" d="M32.67 29 22.87 45.97A22 22 0 0 0 43.59 13.99H24A10.01 10.01 0 0 1 32.67 29Z"/><circle cx="24" cy="24" r="10.01" fill="#fff"/><circle cx="24" cy="24" r="7.92" fill="#1A73E8"/></svg>Web</b>
+    <b><svg viewBox="0 0 24 24" fill="#fff"><path d="M16.37 12.62c-.02-2.4 1.960-3.55 2.050-3.6-1.12-1.64-2.86-1.860-3.47-1.88-1.47-.15-2.88.87-3.63.87-.76 0-1.9-.85-3.13-.83a4.630 4.630 0 0 0-3.9 2.38c-1.680 2.9-.43 7.18 1.19 9.53.8 1.150 1.740 2.440 2.970 2.390 1.2-.05 1.65-.77 3.1-.77 1.43 0 1.85.77 3.11.75 1.29-.02 2.1-1.16 2.88-2.32a10.1 10.1 0 0 0 1.31-2.69 4.18 4.18 0 0 1-2.48-3.83ZM14 5.58A4.2 4.2 0 0 0 14.97 2.5a4.3 4.3 0 0 0-2.8 1.45 4 4 0 0 0-1 2.98A3.56 3.56 0 0 0 14 5.58Z"/></svg>iPhone</b>
+    <b><svg viewBox="0 0 24 24" fill="#3DDC84"><path d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.860 3.22a11.4 11.4 0 0 0-9.84 0L5.22 5.92a.38.38 0 1 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg>Android</b>
+    <b><svg viewBox="0 0 24 24" fill="none" stroke="#FF8A2A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>APIs</b>
+  </div>
+  <div class="tiles">
+    <img src="img/jira-icon.svg" alt="">
+    <img src="img/confluence-icon.svg" alt="">
+    <img src="img/bitbucket-icon.svg" alt="">
+    <img src="img/rovo-icon.svg" alt="" class="rovo">
+    <span class="gh"><svg viewBox="0 0 24 24" fill="#15161a"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.220-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.020.006 2.040.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.610-2.805 5.625-5.475 5.920.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></span>
+    <span class="forge">Built on<br><b>Atlassian Forge</b></span>
+  </div>
+
+  <div class="blocked">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>
+    Merge blocked: 3 bugs
+  </div>
+
+  <div class="shot browser">
+    <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i>
+      <div class="url"><b></b>Live preview · pull request #2</div></div>
+    <img src="img/browser.png" alt="">
+    <div class="shade"></div>
+  </div>
+
+  <div class="dev android">
+    <span class="btn" style="right:-5px;top:150px;height:70px"></span>
+    <span class="btn" style="right:-5px;top:250px;height:110px"></span>
+    <div class="bezel"><img src="img/android-screen.png" alt=""></div>
+    <span class="cam"></span>
+  </div>
+  <div class="dev iphone">
+    <span class="btn" style="left:-5px;top:140px;height:40px"></span>
+    <span class="btn" style="left:-5px;top:205px;height:72px"></span>
+    <span class="btn" style="left:-5px;top:292px;height:72px"></span>
+    <span class="btn" style="right:-5px;top:230px;height:110px"></span>
+    <div class="bezel"><img src="img/iphone-screen.png" alt=""></div>
+  </div>
+
+  <div class="ring"></div>
+  <div class="card"><img src="img/needswork.png" alt=""></div>
+
+  <div class="tag"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v6M12 16.6v.1"/></svg>Button hidden on Android</div>
+</body>
+</html>

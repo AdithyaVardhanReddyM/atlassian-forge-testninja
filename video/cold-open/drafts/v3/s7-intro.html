@@ -1,0 +1,96 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #0b0b0c; color: #fff; }
+    .s7-shot { position: absolute; inset: 0; overflow: hidden; }
+    #s7-shot1 { background: #0b0b0c; perspective: 700px; }
+    #s7-shot2 { background: #ff7f22; opacity: 0; }
+    #s7-shot3 { background: #fcfcfa; opacity: 0; }
+    #s7-shot4 { background: #0b0b0c; opacity: 0; }
+    #s7-shot5 { background: #0b0b0c; opacity: 0; }
+    .s7-center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+    .s7-eyebrow { font-size: 96px; font-weight: 700; letter-spacing: -0.045em; white-space: pre; color: #fff; text-rendering: geometricPrecision; }
+    .s7-eyebrow span { display: inline-block; }
+    .s7-name { display: flex; font-size: 168px; font-weight: 700; letter-spacing: -0.055em; color: #f94e1c; text-rendering: geometricPrecision; }
+    .s7-name span { display: inline-block; }
+    #s7-macro { position: absolute; left: -1640px; top: 330px; font-size: 520px; font-weight: 700; letter-spacing: -0.05em; white-space: nowrap; color: #fff; line-height: 1; }
+    #s7-macro-logo { position: absolute; left: 230px; top: -150px; width: 560px; height: 560px; }
+    .s7-row { display: flex; align-items: center; gap: 34px; }
+    #s7-logo { width: 132px; height: 132px; }
+    .s7-line { position: relative; font-size: 80px; font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; }
+    .s7-line span { display: inline-block; }
+    #s7-line-o { color: #ff7f22; }
+    #s7-line-w { position: absolute; left: 0; top: 0; color: #fff; }
+  </style>
+  <div id="root" data-composition-id="s7" data-width="1920" data-height="1080">
+    <!-- Shot 1: the eyebrow rushes past the camera on a raked plane. -->
+    <div class="s7-shot" id="s7-shot1" data-layout-allow-overflow>
+      <div class="s7-center"><div class="s7-eyebrow" id="s7-rush">That's why we built</div></div>
+    </div>
+    <!-- Shot 2: it lands flat on the orange field, then tears off to the left. -->
+    <div class="s7-shot" id="s7-shot2" data-layout-allow-overflow>
+      <div class="s7-center"><div class="s7-eyebrow" id="s7-field"><span>T</span><span>h</span><span>a</span><span>t</span><span>'</span><span>s</span><span> </span><span>w</span><span>h</span><span>y</span><span> </span><span>w</span><span>e</span><span> </span><span>b</span><span>u</span><span>i</span><span>l</span><span>t</span></div></div>
+    </div>
+    <!-- Shot 3: the name assembles on paper. -->
+    <div class="s7-shot" id="s7-shot3">
+      <div class="s7-center"><div class="s7-name"><span id="s7-name-1">Test</span><span id="s7-name-2">Ninja</span></div></div>
+    </div>
+    <!-- Shot 4: a macro pan across the line, the mark crossing the other way. -->
+    <div class="s7-shot" id="s7-shot4" data-layout-allow-overflow>
+      <img id="s7-macro-logo" src="assets/stickers/testninja-icon.png" alt="" />
+      <div id="s7-macro">AI QA for every pull request</div>
+    </div>
+    <!-- Shot 5: the closing line, built last word first, then swept to white. -->
+    <div class="s7-shot" id="s7-shot5">
+      <div class="s7-center">
+        <div class="s7-row">
+          <img id="s7-logo" src="assets/stickers/testninja-icon.png" alt="" />
+          <div class="s7-line">
+            <div id="s7-line-o"><span>AI</span> <span>QA</span> <span>for</span> <span>every</span> <span>pull</span> <span>request</span></div>
+            <div id="s7-line-w" data-layout-allow-overlap>AI QA for every pull request</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const CUT2 = 0.4, CUT3 = 1.05, CUT4 = 2.25, CUT5 = 3.05;
+
+      // Shot 1: the rush. Huge and raked at first, slowing, then speeding into the cut.
+      tl.fromTo("#s7-rush", { scale: 16, rotationX: 64, filter: "blur(14px)", transformOrigin: "50% 50%" }, { scale: 2.0, rotationX: 6, filter: "blur(2px)", duration: 0.28, ease: "power3.out" }, 0);
+      tl.to("#s7-rush", { scale: 1.6, rotationX: 0, filter: "blur(0px)", duration: 0.12, ease: "power2.in" }, 0.28);
+
+      // Shot 2: the same words settle flat on orange, then tear off left, first letter first.
+      tl.set("#s7-shot2", { opacity: 1 }, CUT2);
+      tl.set("#s7-shot1", { opacity: 0 }, CUT2);
+      tl.fromTo("#s7-field", { scale: 1.6 }, { scale: 1, duration: 0.42, ease: "expo.out" }, CUT2);
+      tl.fromTo("#s7-field span", { x: 0, filter: "blur(0px)" }, { x: -1500, filter: "blur(6px)", duration: 0.24, ease: "power4.in", stagger: 0.007 }, 0.8);
+
+      // Shot 3: "TestNinja" slides into its slots; the lead word travels further. Lands on the voice's "TestNinja".
+      tl.set("#s7-shot3", { opacity: 1 }, CUT3);
+      tl.set("#s7-shot2", { opacity: 0 }, CUT3);
+      tl.fromTo("#s7-name-1", { x: 650, opacity: 0.45 }, { x: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, CUT3 + 0.02);
+      tl.fromTo("#s7-name-2", { x: 400, opacity: 0.45 }, { x: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, CUT3 + 0.06);
+
+      // Shot 4: macro pan left, slowing to a hold, then accelerating out; the mark crosses right.
+      tl.set("#s7-shot4", { opacity: 1 }, CUT4);
+      tl.set("#s7-shot3", { opacity: 0 }, CUT4);
+      tl.fromTo("#s7-macro", { x: 800 }, { x: 0, duration: 0.4, ease: "power3.out" }, CUT4);
+      tl.to("#s7-macro", { x: -1400, duration: 0.4, ease: "power3.in" }, CUT4 + 0.4);
+      tl.fromTo("#s7-macro-logo", { x: -800, rotation: -40 }, { x: 0, rotation: 0, duration: 0.4, ease: "power3.out" }, CUT4);
+      tl.to("#s7-macro-logo", { x: 1400, rotation: 30, duration: 0.4, ease: "power3.in" }, CUT4 + 0.4);
+
+      // Shot 5: the closing line builds last word first, then a white sweep drains the orange.
+      tl.set("#s7-shot5", { opacity: 1 }, CUT5);
+      tl.set("#s7-shot4", { opacity: 0 }, CUT5);
+      const words = gsap.utils.toArray("#s7-line-o span").reverse();
+      words.forEach((w, i) => {
+        tl.fromTo(w, { opacity: 0, x: 40, filter: "blur(6px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.22, ease: "expo.out" }, CUT5 + 0.03 + i * 0.045);
+      });
+      tl.fromTo("#s7-logo", { opacity: 0, scale: 0.6, rotation: -20 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.5, ease: "back.out(1.6)" }, CUT5 + 0.3);
+      tl.fromTo("#s7-line-w", { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: "power2.inOut" }, CUT5 + 0.5);
+      window.__timelines["s7"] = tl;
+    })();
+  </script>
+</template>

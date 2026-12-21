@@ -1,6 +1,6 @@
 # Act 2, Part 3: Tillvane, before and around the pull request
 
-Voice: ElevenLabs "Mike" (cBTYF7NiJbR8Bvmdeuse), eleven_v4: audio/take-a.mp3 plus take-b.mp3 (the board-agent and modules lines, re-voiced 20 Dec 2026), cut into lines by tools/lines.py at 1.2x (MCP lines 1.27x), pauses capped at 0.22 s, breaths turned down. v4 (tight, about 3:33): no end card, a step tracker top left, the MCP beat trimmed. Music: afro-wave, bars 13.76–59.47 s looped on the bar line, low and ducked. Every shot full frame (no zoom); boxes only after motion stops.
+Voice: ElevenLabs "Mike" (cBTYF7NiJbR8Bvmdeuse), eleven_v4: audio/take-a.mp3 plus take-b.mp3 (the board-agent and modules lines, re-voiced 20 Dec 2026), cut into lines by tools/lines.py at 1.2x (MCP lines 1.27x), pauses capped at 0.22 s, breaths turned down. v4 cut (3:33, kept as renders/part3-v4-3m33.mp4), then played at 1.07x by tools/speedup.py (picture and voice; music at normal tempo): about 3:19: no end card, a step tracker top left, the MCP beat trimmed. Music: afro-wave, bars 13.76–59.47 s looped on the bar line, low and ducked. Every shot full frame (no zoom); boxes only after motion stops.
 
 Facts behind the lines (filmed 20 Dec 2026 on one-atlas-zfhl):
 - Tillvane is invoicing for small agencies: https://tillvane.vercel.app, GitHub `AdithyaVardhanReddyM/tillvane` (public), Vercel previews per PR, Jira project TILL (board 181, "Tillvane Sprint 14"), Confluence space TILL.

@@ -4,7 +4,7 @@ App: **Movelark**, a made-up studio-booking site (Vite + React on Vercel). Code 
 
 Voice: ElevenLabs "Mike", eleven_v4, one take (`audio/take-a.mp3`), cut into lines with pauses capped at 0.22 s and breaths turned down, at 1.2x. Music: afro-wave, bars 13.76–59.47 s looped on the bar line and ducked under the voice; the mix is levelled with one fixed gain, not loudnorm.
 
-**v2 (tight, 3:48, was 5:22):** same footage and voice, with dead stretches sped up, holds shortened, a step tracker (Step 1–9) top left, and no end card. New app map take T8b (the rebuilt Flow canvas, Problems, the new Gaps tab with "TestNinja is writing a test for it"); in T4b and T14 the old canvas is swapped for the new one (`tools/patchmap.py` → T4p, T14p). The pause problem filed on camera is now MOVE-10. "For the retro," was cut from the report line.
+**v2 (tight, 3:48, was 5:22):** same footage and voice, with dead stretches sped up, holds shortened, a step tracker (Step 1–9) top left, and no end card. New app map take T8b (the rebuilt Flow canvas, Problems, the new Gaps tab with "TestNinja is writing a test for it"); in T4b and T14 the old canvas is swapped for the new one (`tools/patchmap.py` → T4p, T14p). The pause problem filed on camera is now MOVE-10. "For the retro," was cut from the report line. The quality report and dashboard were refilmed on 21 Dec (T16c, T17d) after the Pass rate card fix; those numbers are live, so the report, Confluence page and dashboard now all read 62%. Final file is played at 1.07x (`tools/speedup.py`), 3:33.
 
 | # | Picture (take) | Callout / boxes | Narration |
 |---|---|---|---|
