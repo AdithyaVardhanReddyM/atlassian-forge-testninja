@@ -162,7 +162,7 @@ function Tiles({ t, days, period, compact }) {
   const tiles = [
     <Tile key="pass" icon={<TrendingUp />} label="Pass rate" value={t.passRate.value} unit="%"
       delta={<Delta value={t.passRate.value} previous={t.passRate.previous} upIsGood unit=" pts" period={period} />}
-      spark={<Sparkline values={rates.slice(-14)} />} />,
+      spark={<Sparkline values={rates.slice(-14)} domain={[0, 100]} />} />,
     <Tile key="new" icon={<AlertTriangle />} label="New failures" value={t.newFailures.value}
       delta={<Delta value={t.newFailures.value} previous={t.newFailures.previous} period={period} />} />,
     <Tile key="always" icon={<ShieldAlert />} label="Always failing" value={t.alwaysFailing.value}
@@ -171,7 +171,7 @@ function Tiles({ t, days, period, compact }) {
       delta={<Delta value={t.flaky.value} previous={t.flaky.previous} period={period} />} />,
     <Tile key="a11y" icon={<PersonStanding />} label="Accessibility issues" value={t.a11y.value}
       delta={<Delta value={t.a11y.value} previous={t.a11y.previous} period={period} />}
-      spark={<Sparkline values={days.map((d) => d.a11y).slice(-14)} />}
+      spark={<Sparkline values={days.map((d) => (d.runs ? d.a11y : null)).slice(-14)} />}
       foot={t.a11y.new ? <span className="text-xs text-fg-2"><strong className="font-semibold text-danger-text">{t.a11y.new}</strong> came in with pull requests</span> : null} />,
     <Tile key="visual" icon={<Eye />} label="Pages changed visually" value={t.visual.value}
       delta={<span className="text-xs text-fg-2">{t.visual.unexplained ? <><strong className="font-semibold text-danger-text">{t.visual.unexplained}</strong> not explained or accepted yet</> : 'All explained or accepted'}</span>} />,
@@ -236,7 +236,7 @@ function A11ySummary({ a, days }) {
               ))}
             </ul>
           </div>
-          <Sparkline values={days.map((d) => d.a11y).slice(-14)} width={110} height={36} />
+          <Sparkline values={days.map((d) => (d.runs ? d.a11y : null)).slice(-14)} width={110} height={36} />
         </div>
       ) : <Quiet>No pages audited in this period.</Quiet>}
     </ChartCard>
@@ -251,7 +251,7 @@ function VisualSummary({ v, days }) {
           <span className="text-[28px] font-bold leading-8 tabular-nums">{v.changed}<span className="ml-1.5 text-[13px] font-normal text-muted">pages changed</span></span>
           <span className="text-[13px] text-fg-2">{v.unexplained.length ? <><strong className="font-semibold text-danger-text">{v.unexplained.length}</strong> not explained or accepted yet</> : 'Every change explained or accepted'}</span>
         </div>
-        <Sparkline values={days.map((d) => d.visual).slice(-14)} width={110} height={36} />
+        <Sparkline values={days.map((d) => (d.runs ? d.visual : null)).slice(-14)} width={110} height={36} />
       </div>
     </ChartCard>
   );

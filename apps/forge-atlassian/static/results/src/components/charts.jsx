@@ -225,20 +225,36 @@ export function TrendLine({ points, height = 168, label, unit = '', color = 'var
 }
 
 // A tiny trend for a stat tile: history in the secondary ink, the latest point in the accent.
-export function Sparkline({ values, height = 30, width = 96, color = 'var(--tn-text-2)', className }) {
-  const vals = values.map((v) => (v == null ? null : Number(v)));
-  const known = vals.filter((v) => v != null);
-  if (known.length < 2) return null;
-  const max = Math.max(...known);
-  const min = Math.min(...known);
-  const span = max - min || 1;
-  const x = (i) => 2 + ((width - 4) * i) / (vals.length - 1);
-  const y = (v) => height - 3 - ((v - min) / span) * (height - 8);
-  const pts = vals.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
+// Only days with data count (a day without runs is a gap, not a zero), they are spaced evenly,
+// and it needs three of them to say anything: two points are a tick, not a trend. `domain`
+// fixes the scale (a pass rate is 0 to 100, so 100 to 63 is a drop, not a cliff); counts start
+// at zero.
+export function Sparkline({ values, height = 30, width = 96, color = 'var(--tn-text-2)', domain, className }) {
+  const known = values.map((v) => (v == null || Number.isNaN(Number(v)) ? null : Number(v))).filter((v) => v != null);
+  if (known.length < 3) return null;
+  const lo = domain ? domain[0] : Math.min(0, ...known);
+  const hi = domain ? domain[1] : Math.max(...known, lo + 1) * 1.08;
+  const span = hi - lo || 1;
+  const pad = 4;
+  const x = (i) => pad + ((width - pad * 2) * i) / (known.length - 1);
+  const y = (v) => height - pad - ((Math.min(hi, Math.max(lo, v)) - lo) / span) * (height - pad * 2);
+  const pts = known.map((v, i) => [x(i), y(v)]);
   const last = pts[pts.length - 1];
+  // A smooth line through the points (Catmull-Rom as Bézier curves).
+  const d = pts.map((pt, i) => {
+    if (i === 0) return `M${pt[0]},${pt[1]}`;
+    const p0 = pts[i - 2] || pts[i - 1];
+    const p1 = pts[i - 1];
+    const p2 = pt;
+    const p3 = pts[i + 1] || pt;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    return `C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${p2[0]},${p2[1]}`;
+  }).join(' ');
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={cn('block', className)} aria-hidden="true">
-      <polyline points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke={color} strokeOpacity="0.55" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={cn('block shrink-0 overflow-visible', className)} aria-hidden="true">
+      <line x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} stroke="var(--tn-border)" strokeWidth="1" />
+      <path d={d} fill="none" stroke={color} strokeOpacity="0.6" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={last[0]} cy={last[1]} r="3" fill="var(--tn-accent)" stroke="var(--tn-surface)" strokeWidth="1.5" />
     </svg>
   );
