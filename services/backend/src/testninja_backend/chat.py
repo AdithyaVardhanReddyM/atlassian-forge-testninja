@@ -113,10 +113,12 @@ def build_model(own: dict | None = None):
             or "deepseek/deepseek-v4.1-flash-1214").strip()
     name = name if "/" in name else f"google/{name}"
     provider = os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter")
-    if provider == "openrouter":
+    if provider == "openrouter":  # Gemini Helium on Vertex AI when out of credits (fallback.py)
         from google.adk.models.lite_llm import LiteLlm
-        return LiteLlm(model=f"openrouter/{name}",
-                       extra_body={"provider": {"data_collection": "deny"}})
+
+        from .fallback import fallback_llm
+        return fallback_llm(LiteLlm(model=f"openrouter/{name}",
+                                    extra_body={"provider": {"data_collection": "deny"}}))
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
     return name.removeprefix("google/")
 

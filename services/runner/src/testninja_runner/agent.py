@@ -21,6 +21,7 @@ from google.adk.models.lite_llm import LiteLlm
 from .access import host_allowed
 from .apitools import ApiState
 from .coverage import PageLog
+from .fallback import backup_model, fallback_llm, on_backup
 from .live import StepLog, describe, element_names
 from .sandbox import BrowserSandbox, SandboxCommandError
 
@@ -100,6 +101,7 @@ FALLBACK_MODEL = "google/gemini-4-hydrogen"
 PRICES = {
     "deepseek/deepseek-v4.1-flash-1214": (0.30, 1.20),
     "google/gemini-4-hydrogen": (1.50, 7.50),
+    "google/gemini-helium": (1.50, 7.50),
     "moonshotai/kimi-k3.1-pro": (0.21, 8.10),
 }
 # Runs send screens of teams' private apps: only providers that neither keep nor train on them.
@@ -137,6 +139,8 @@ def model_prices() -> tuple[float, float]:
         except Exception as err:  # noqa: BLE001 - unknown to LiteLLM
             log.info("no list price for %s (%s); using the fallback's", SITE_MODEL["model"], err)
         return PRICES[FALLBACK_MODEL]
+    if on_backup():  # OpenRouter is out of credits (fallback.py)
+        return PRICES.get(f"google/{backup_model()}", PRICES[FALLBACK_MODEL])
     given = os.environ.get("TESTNINJA_PRICE_IN"), os.environ.get("TESTNINJA_PRICE_OUT")
     if all(given):
         return float(given[0]), float(given[1])
@@ -157,7 +161,8 @@ def litellm_model() -> tuple[str, dict]:
 
 def build_model():
     """The team's own model, else TestNinja's through OpenRouter (default) or Vertex AI (Gemini
-    only), chosen by environment."""
+    only), chosen by environment. Through OpenRouter, the model moves to Gemini Helium on
+    Vertex AI when OpenRouter runs out of credits (fallback.py)."""
     if SITE_MODEL:
         name, extra = litellm_model()
         return LiteLlm(model=name, **extra)
@@ -165,7 +170,7 @@ def build_model():
         os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
         return model_id().removeprefix("google/")
     name, extra = litellm_model()
-    return LiteLlm(model=name, **extra)
+    return fallback_llm(LiteLlm(model=name, **extra))
 
 
 @dataclass

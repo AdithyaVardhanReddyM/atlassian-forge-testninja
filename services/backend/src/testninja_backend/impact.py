@@ -100,6 +100,7 @@ async def json_completion(prompt: str, max_tokens: int = 4000, *,
     """One model call that must answer JSON; {} when it does not. With `site`, the site's own
     model when it set one (own_model.py)."""
     litellm = await load_litellm()
+    from .fallback import acompletion
     from .own_model import site_model
     own = await site_model(site)
     name = (os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL")
@@ -115,9 +116,9 @@ async def json_completion(prompt: str, max_tokens: int = 4000, *,
     # The model thinks before it answers, and the thinking counts against max_tokens: when it
     # runs out before the answer, ask once more with room to spare.
     for attempt in (1, 2):
-        res = await litellm.acompletion(model=model, max_tokens=max_tokens, temperature=0.1,
-                                        response_format={"type": "json_object"},
-                                        messages=[{"role": "user", "content": prompt}], **extra)
+        res = await acompletion(litellm, model, extra, max_tokens=max_tokens, temperature=0.1,
+                                response_format={"type": "json_object"},
+                                messages=[{"role": "user", "content": prompt}])
         text = (res.choices[0].message.content or "").strip()
         text = re.sub(r"^```(?:json)?|```$", "", text).strip()
         try:

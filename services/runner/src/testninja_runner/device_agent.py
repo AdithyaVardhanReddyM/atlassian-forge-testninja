@@ -146,11 +146,13 @@ async def see(png: bytes, question: str) -> str:
     import base64
 
     import litellm
+
     from .agent import litellm_model
+    from .fallback import acompletion
     model, extra = litellm_model()
     image = "data:image/png;base64," + base64.b64encode(png).decode()
     try:
-        res = await litellm.acompletion(model=model, max_tokens=1200, **extra, messages=[{
+        res = await acompletion(litellm, model, extra, max_tokens=1200, messages=[{
             "role": "user", "content": [{"type": "text", "text": question},
                                         {"type": "image_url", "image_url": {"url": image}}]}])
         return (res.choices[0].message.content or "").strip() or "No answer."

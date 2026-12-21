@@ -391,7 +391,9 @@ async def triage(page: dict, baseline_png: str, captured_png: str, ticket: str,
                  baseline_name: str, usage: dict) -> dict | None:
     """The model's reading of a changed page. None when it could not answer."""
     import litellm
+
     from .agent import litellm_model, model_prices
+    from .fallback import acompletion
     regions = page["visual"]["regions"]
     if not regions:
         return None
@@ -405,13 +407,13 @@ async def triage(page: dict, baseline_png: str, captured_png: str, ticket: str,
                                   captured_name="this pull request's version",
                                   ticket=ticket[:2500] or "(no description)")
     try:
-        res = await asyncio.wait_for(litellm.acompletion(
-            model=model, max_tokens=4000, temperature=0.1,
+        res = await asyncio.wait_for(acompletion(
+            litellm, model, extra, max_tokens=4000, temperature=0.1,
             response_format={"type": "json_object"},
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": prompt},
-                *({"type": "image_url", "image_url": {"url": u}} for u in images)]}],
-            **extra), timeout=90)
+                *({"type": "image_url", "image_url": {"url": u}} for u in images)]}]),
+            timeout=90)
     except Exception as err:  # the comparison stands without the model's words
         log.warning("visual triage failed: %s", err)
         return None
