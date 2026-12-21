@@ -144,6 +144,7 @@ AI writes code faster than anyone can test it, so testing each pull request is n
 - **Jira everywhere:** a status lozenge on every work item, JQL fields such as `testninjaFailed > 0`, board and filter columns, dashboard gadgets, and each run as a build in the development panel.
 - **Sharing:** read-only share links with expiry, PDF and CSV exports, and one message per change of state in Slack, Microsoft Teams or Google Chat.
 - **Customer reports it cannot reproduce** get a drafted reply asking for the missing details.
+- **Your own AI model:** a site admin can switch from TestNinja's model to OpenAI, Anthropic, Gemini, OpenRouter or any OpenAI-compatible endpoint (Azure OpenAI, a company AI gateway) with their own key, stored encrypted. Every model call follows the setting, with no silent fallback.
 
 ### Setup in a minute
 
@@ -199,6 +200,6 @@ Add a test account. Press **Check my setup** to see how each open pull request w
 
 - **Design checks against Figma.** Built: compare each built page with its Figma frame (text, fonts, colours, spacing). It needs a Figma token to switch on.
 - **Private staging.** Fixed outgoing addresses and an SSH tunnel, so TestNinja can test apps that are not on the public internet.
-- **Forge LLMs and Vertex AI.** Run the agent's model inside the Atlassian and Google platforms teams already trust, with per-site spending limits.
+- **Forge LLMs.** Add Atlassian's own models as one more choice in the AI model setting, next to the team's own provider.
 - **More of Rovo.** Let any Rovo agent plan and run a test suite on its own, and answer release-readiness questions across projects.
 - **The Atlassian Marketplace.** Package the setup we used on four very different teams into a two-minute install, and ship it.

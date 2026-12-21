@@ -86,6 +86,7 @@
 <li><strong>Jira everywhere:</strong> a status lozenge on every work item, JQL fields such as <code>testninjaFailed &gt; 0</code>, board and filter columns, dashboard gadgets, and each run as a build in the development panel.</li>
 <li><strong>Sharing:</strong> read-only share links with expiry, PDF and CSV exports, and one message per change of state in Slack, Microsoft Teams or Google Chat.</li>
 <li><strong>Customer reports it cannot reproduce</strong> get a drafted reply asking for the missing details.</li>
+<li><strong>Your own AI model:</strong> a site admin can switch from TestNinja&#39;s model to OpenAI, Anthropic, Gemini, OpenRouter or any OpenAI-compatible endpoint (Azure OpenAI, a company AI gateway) with their own key, stored encrypted. Every model call follows the setting, with no silent fallback.</li>
 </ul>
 <h3>Setup in a minute</h3>
 <p>Add a test account. Press <strong>Check my setup</strong> to see how each open pull request will be reached. Add one step to your pipeline (a Bitbucket Pipe, a GitHub Action or a <code>curl</code>) that tells TestNinja where each preview is. Vercel previews are found on their own, and previews behind Vercel protection, basic auth or Cloudflare Access still work. A TestNinja problem never fails the team&#39;s build.</p>
@@ -133,7 +134,7 @@
 <ul>
 <li><strong>Design checks against Figma.</strong> Built: compare each built page with its Figma frame (text, fonts, colours, spacing). It needs a Figma token to switch on.</li>
 <li><strong>Private staging.</strong> Fixed outgoing addresses and an SSH tunnel, so TestNinja can test apps that are not on the public internet.</li>
-<li><strong>Forge LLMs and Vertex AI.</strong> Run the agent&#39;s model inside the Atlassian and Google platforms teams already trust, with per-site spending limits.</li>
+<li><strong>Forge LLMs.</strong> Add Atlassian&#39;s own models as one more choice in the AI model setting, next to the team&#39;s own provider.</li>
 <li><strong>More of Rovo.</strong> Let any Rovo agent plan and run a test suite on its own, and answer release-readiness questions across projects.</li>
 <li><strong>The Atlassian Marketplace.</strong> Package the setup we used on four very different teams into a two-minute install, and ship it.</li>
 </ul>
