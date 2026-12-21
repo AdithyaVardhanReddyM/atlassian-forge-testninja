@@ -94,7 +94,7 @@ window.DIAGRAMS = {
     chip(1140, 272, 'starts', { size: 12 });
     arrow([[1180, 380], [1100, 380]], { dash: true });
     chip(1140, 362, 'events', { size: 12 });
-    card(1180, 0, 340, 120, { logos: ['deepseek-icon', 'openrouter-icon'], title: 'DeepSeek V4.1 Flash', sub: 'Through OpenRouter, with spend limits per run', subSize: 14 });
+    card(1180, 0, 340, 120, { logos: ['testninja', 'openai-icon', 'anthropic-icon', 'google-gemini-icon'], title: 'AI model', sub: 'TestNinja\u2019s own by default, or the team\u2019s provider and key', subSize: 14 });
     arrow([[1350, 200], [1350, 120]]);
     // targets
     eyebrow(1600, -34, 'Where tests run');
