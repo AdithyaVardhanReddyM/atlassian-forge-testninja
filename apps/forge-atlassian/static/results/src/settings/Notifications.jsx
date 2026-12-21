@@ -2,7 +2,7 @@
 // testing changes state (backend notify.py). Off until an admin adds a channel's incoming
 // webhook. The address is sealed once saved; only its host and last characters come back.
 import React, { useEffect, useState } from 'react';
-import { MessagesSquare, Pencil, Send, Trash2 } from 'lucide-react';
+import { MessagesSquare, Pencil, Send, Trash2, Workflow } from 'lucide-react';
 import { deleteChatHook, getChatHooks, saveChatHook, testChatHook } from '../api.js';
 import { ago } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -35,12 +35,18 @@ export default function Notifications() {
   };
   return (
     <div className="flex flex-col gap-5">
-      <SectionHead title="Notifications" action={!editing && data && <Button variant="primary" onClick={() => setEditing('new')}><MessagesSquare aria-hidden="true" />Add a channel</Button>}>
-        Post to a Slack, Microsoft Teams or Google Chat channel when a work item fails testing, waits for a reviewer, is approved or gets a change request, when TestNinja needs an answer, and when a customer’s problem is fixed. Once per change, not on every run.
+      <SectionHead title="Notifications" action={!editing && data && (
+        <span className="flex flex-wrap gap-2">
+          <Button onClick={() => setEditing('automation')}><Workflow aria-hidden="true" />Connect an Automation rule</Button>
+          <Button variant="primary" onClick={() => setEditing('new')}><MessagesSquare aria-hidden="true" />Add a channel</Button>
+        </span>
+      )}>
+        Post to a Slack, Microsoft Teams or Google Chat channel when a work item fails testing, waits for a reviewer, is approved or gets a change request, when TestNinja needs an answer, and when a customer’s problem is fixed. Once per change, not on every run. Or start a Jira Automation rule every time a run finishes.
       </SectionHead>
       {error && <Message tone="danger" title="That didn’t work" onClose={() => setError(null)}>{error}</Message>}
       {note && <Message tone={note.tone} onClose={() => setNote(null)}>{note.text}</Message>}
-      {editing && <HookForm hook={editing === 'new' ? null : editing} onDone={(res) => { if (res) setData(res); setEditing(null); }} onError={setError} />}
+      {editing && <HookForm hook={typeof editing === 'string' ? null : editing} automation={editing === 'automation' || editing?.kind === 'automation'}
+        onDone={(res) => { if (res) setData(res); setEditing(null); }} onError={setError} />}
       {!data ? <Skeleton className="h-28 rounded-[18px]" /> : data.hooks.length === 0 && !editing ? (
         <Card className="rounded-[18px] p-5">
           <CardHead title="No channels yet">Nothing is posted anywhere until you add one. In Slack, create an incoming webhook for the channel; in Teams, add the “Post to a channel when a webhook request is received” workflow; in Google Chat, add a webhook in the space’s Apps and integrations. Paste its address here.</CardHead>
@@ -76,7 +82,9 @@ function HookRow({ hook, onEdit, onTest, onChange, onError }) {
           </span>
         </div>
         <p className="m-0 text-[13px] text-fg-2">
-          Posts when: {EVENTS.filter((e) => hook.events.includes(e.value)).map((e) => e.label.toLowerCase()).join(', ')}.{' '}
+          {hook.kind === 'automation'
+            ? 'Starts the rule when a work item’s run or a test suite’s run finishes, with the result as {{webhookData}}. '
+            : `Posts when: ${EVENTS.filter((e) => hook.events.includes(e.value)).map((e) => e.label.toLowerCase()).join(', ')}. `}
           {hook.projects.length ? `Only ${hook.projects.join(', ')}.` : 'Every project.'}
         </p>
         <p className="m-0 flex items-center gap-2 text-xs text-muted">
@@ -90,20 +98,71 @@ function HookRow({ hook, onEdit, onTest, onChange, onError }) {
   );
 }
 
-function HookForm({ hook, onDone, onError }) {
+// What an Automation rule gets from TestNinja, for its conditions and messages.
+const FIELDS = [
+  ['status', 'Passed, Failed, Not verified or Did not finish'],
+  ['kind', '“work item” or “suite”'],
+  ['issueKey / suite', 'what was tested'],
+  ['passed, failed, notVerified, total', 'the counts'],
+  ['failing', 'names of the checks that failed'],
+  ['summary', 'one sentence'],
+  ['address', 'where it ran'],
+  ['release', 'the release it was run for'],
+  ['watchUrl', 'the recording'],
+];
+
+function HookForm({ hook, automation, onDone, onError }) {
   const [label, setLabel] = useState(hook?.label || '');
   const [url, setUrl] = useState('');
+  const [secret, setSecret] = useState('');
   const [events, setEvents] = useState(hook?.events || EVENTS.map((e) => e.value));
   const [projects, setProjects] = useState((hook?.projects || []).join(', '));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      onDone(await saveChatHook({ id: hook?.id, label: label.trim(), url: url.trim() || undefined, events,
-        projects: projects.split(/[\s,]+/).filter(Boolean) }));
+      onDone(await saveChatHook({ id: hook?.id, label: label.trim(), url: url.trim() || undefined, events: automation ? ['finished'] : events,
+        secret: automation ? secret.trim() || undefined : undefined, projects: projects.split(/[\s,]+/).filter(Boolean) }));
       onError(null);
     } catch (e) { onError(e.message); } finally { setBusy(false); }
   };
+  if (automation) {
+    return (
+      <Card className="flex flex-col gap-4 rounded-[18px] p-5">
+        <CardHead title={hook ? `Edit ${hook.label}` : 'Connect a Jira Automation rule'}>
+          In Jira Automation, start a rule with the <strong className="font-semibold text-fg">Incoming webhook</strong> trigger and pick “Issues provided in the webhook HTTP POST body”, so a work item’s run acts on that work item. Paste the rule’s address and secret here. TestNinja starts the rule every time a run finishes, so the rule reacts at once instead of waiting a guessed time.
+        </CardHead>
+        <div className="grid gap-4 @2xl:grid-cols-2">
+          <Field label="Name"><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="When a release test fails" autoFocus /></Field>
+          <Field label="Projects" optional hint="Project keys separated by commas. Empty: every project.">
+            <Input mono value={projects} onChange={(e) => setProjects(e.target.value)} placeholder="MOVE" />
+          </Field>
+          <Field label="Webhook address" optional={Boolean(hook)} hint={hook ? 'Leave empty to keep the current one.' : 'Shown on the trigger, under “Webhook URL”.'}>
+            <Input mono value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api-private.atlassian.com/automation/webhooks/…" />
+          </Field>
+          <Field label="Secret" optional={Boolean(hook)} hint={hook ? 'Leave empty to keep the current one.' : 'Shown on the trigger, under the address.'}>
+            <Input mono type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="•••••••••" />
+          </Field>
+        </div>
+        <div className="flex flex-col gap-1.5 rounded-[12px] border border-solid border-line px-4 py-3">
+          <span className="text-[13px] font-semibold text-fg">What the rule gets</span>
+          <dl className="m-0 grid gap-x-4 gap-y-1 text-xs @2xl:grid-cols-2">
+            {FIELDS.map(([k, v]) => (
+              <div key={k} className="flex min-w-0 gap-2">
+                <dt className="shrink-0 font-mono text-fg-2">{`{{webhookData.${k.split(/[ ,/]/)[0]}}}`}</dt>
+                <dd className="m-0 min-w-0 truncate text-muted" title={k}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <span className="text-xs text-muted">For example: if <span className="font-mono">{'{{webhookData.status}}'}</span> equals Failed, send a message, create a bug or move the release back.</span>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="subtle" onClick={() => onDone(null)}>Cancel</Button>
+          <Button variant="primary" loading={busy} disabled={!label.trim() || (!hook && (!url.trim() || !secret.trim()))} onClick={save}>{hook ? 'Save' : 'Connect the rule'}</Button>
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card className="flex flex-col gap-4 rounded-[18px] p-5">
       <CardHead title={hook ? `Edit ${hook.label}` : 'Add a channel'}>The address stays on the TestNinja service, encrypted. Anyone holding it can post to the channel, so it is never shown again.</CardHead>

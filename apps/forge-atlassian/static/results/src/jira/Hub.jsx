@@ -25,6 +25,7 @@ import Report from './Report.jsx';
 import ForYou from './ForYou.jsx';
 import Audit from './Audit.jsx';
 import Welcome from './Welcome.jsx';
+import Bulk, { requestFromPath } from './Bulk.jsx';
 import { Message, NinjaMark, Skeleton } from '@/components/kit';
 import { TooltipProvider } from '@/components/ui/overlays';
 import { Empty, IssueLink, ListCard, Row } from './common.jsx';
@@ -39,6 +40,8 @@ export default function Hub({ fixedProject = null }) {
   const [welcome, setWelcome] = useState(null);
   useEffect(() => { getWelcome().then(setWelcome).catch(() => setWelcome(null)); }, []);
   const [suiteOpen, setSuiteOpen] = useState(null);
+  // Opened from a sprint's or a backlog's menu: test those work items (/bulk/sprint/<id>).
+  const [bulk, setBulk] = useState(null);
   const history = useRef(null);
   useEffect(() => {
     // The page's own address: /coverage, /suites… opens that view (links from work items, pull
@@ -49,6 +52,7 @@ export default function Hub({ fixedProject = null }) {
         history.current = h;
         const first = viewOf(h.location?.pathname);
         if (TABS.includes(first)) setTabState(first);
+        if (first === 'bulk' && requestFromPath(h.location?.pathname)) { setBulk(requestFromPath(h.location?.pathname)); setTabState('bulk'); }
         off = h.listen?.((loc) => {
           const next = viewOf(loc?.pathname || loc?.location?.pathname);
           if (TABS.includes(next)) setTabState(next);
@@ -59,6 +63,7 @@ export default function Hub({ fixedProject = null }) {
   }, []);
   const setTab = (next) => {
     setTabState(next);
+    setBulk(null);
     if (next !== 'suites') setSuiteOpen(null);
     try { history.current?.push(`/${next}`); } catch { /* ignore */ }
   };
@@ -96,6 +101,7 @@ export default function Hub({ fixedProject = null }) {
   );
   const SUBTITLE = {
     foryou: 'What waits for you, and your work in progress',
+    bulk: 'Test many work items at once, each on its pull request’s preview',
     approvals: 'Who let which change through, on what evidence',
     overview: 'What needs a reviewer, what is failing, and what slipped through',
     report: 'Every run rolled up: pass rate, why checks fail, accessibility and visual changes',
@@ -118,10 +124,11 @@ export default function Hub({ fixedProject = null }) {
             </div>
             <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'foryou', label: 'For you' }, { value: 'overview', label: 'Overview' }, { value: 'report', label: 'Report' }, { value: 'map', label: 'App map' }, { value: 'suites', label: 'Test suites' }, { value: 'approvals', label: 'Approvals' }]} />
           </header>
-          {welcome?.show && <Welcome state={welcome} onClose={() => setWelcome({ ...welcome, show: false })} />}
+          {bulk && <Bulk request={bulk} onDone={() => setTab('foryou')} />}
+          {!bulk && welcome?.show && <Welcome state={welcome} onClose={() => setWelcome({ ...welcome, show: false })} />}
           {tab === 'foryou' && <ForYou project={applied || null} site={site} />}
           {tab === 'approvals' && <Audit project={applied || null} filter={projectFilter} />}
-          {tab !== 'suites' && tab !== 'map' && tab !== 'foryou' && tab !== 'approvals' && (
+          {tab !== 'suites' && tab !== 'map' && tab !== 'foryou' && tab !== 'approvals' && tab !== 'bulk' && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 {projectFilter}

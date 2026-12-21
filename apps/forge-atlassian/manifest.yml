@@ -137,7 +137,8 @@ modules:
       actionVerb: TRIGGER
       endpoint: testninja-auto-run
       config:
-        resource: results
+        resource: tn-auto-run
+        render: native
       inputs:
         issueKey:
           description: "The work item to test or read, such as {{issue.key}}."
@@ -187,7 +188,8 @@ modules:
       actionVerb: GET
       endpoint: testninja-auto-result
       config:
-        resource: results
+        resource: tn-auto-result
+        render: native
       inputs:
         issueKey:
           description: "The work item to test or read, such as {{issue.key}}."
@@ -234,11 +236,12 @@ modules:
     # Rovo: test suites (suites.py). Any Rovo agent can use these through the skill below.
     - key: testninja-suite-run-action
       name: Run a TestNinja test suite
-      description: Runs a TestNinja test suite's kept tests, on its own address or another one, and returns the run's id at once.
+      description: Runs a TestNinja test suite's kept tests, on its own address or another one. When it finishes, TestNinja can post the result to a release; a rule with an Incoming webhook trigger can react to it.
       actionVerb: TRIGGER
       endpoint: testninja-auto-suite-run
       config:
-        resource: results
+        resource: tn-auto-suite-run
+        render: native
       inputs:
         suite:
           description: "The test suite's name, such as Checkout."
@@ -260,6 +263,11 @@ modules:
           title: Screens and browsers
           type: string
           required: false
+        release:
+          description: "Optional: when the run finishes, write its result onto this release, such as {{version.id}}: the description and a Related work link to the recording."
+          title: When it finishes, post to release
+          type: string
+          required: false
       outputs:
         runId:
           description: "The id of the TestNinja run."
@@ -279,17 +287,23 @@ modules:
         outputDomain: testninja
     - key: testninja-suite-result-action
       name: Get TestNinja test suite result
-      description: Reads a test suite's latest run for later steps of the rule.
+      description: Reads a test suite's latest run, to branch on its status in the same rule.
       actionVerb: GET
       endpoint: testninja-auto-suite-result
       config:
-        resource: results
+        resource: tn-auto-suite-result
+        render: native
       inputs:
         suite:
           description: "The test suite's name, such as Checkout."
           title: Test suite
           type: string
           required: true
+        release:
+          description: "Optional: a release to post a finished result to, such as {{version.id}}. TestNinja writes it into the release's description."
+          title: Post to release
+          type: string
+          required: false
       outputs:
         status:
           description: "Passed, Failed, Not verified, Running, Did not finish or Not run."
@@ -391,6 +405,47 @@ modules:
           - testninja-suite-results
           - testninja-run-action
           - testninja-result-action
+  rovo:agent:
+    # A Rovo agent that runs on Rovo itself: Rovo's model reads the request and calls TestNinja's
+    # actions through the test-suites skill ("test the booking flow on staging"). Forge skills
+    # reach Rovo only through an agent declared in the app; the agentConnector above is TestNinja's
+    # own agent and does not use them.
+    - key: testninja-release-tester
+      name: Release Tester
+      description: Tests your app with TestNinja before a release. Runs and reads test suites on staging or a preview, creates suites from your specs, and tests work items.
+      icon: resource:icon;testninja-icon.svg
+      prompt: |
+        You help a software team check their app before a release, using TestNinja, an AI tester
+        that runs tests in a real browser and records every run.
+        Use the test-suites skill for every request about testing. When someone asks to test a
+        flow or a feature, first list the test suites (testninja-suite-results with no suite),
+        pick the suite whose name matches the flow, and run it (testninja-suite-run). If they name
+        an address such as staging or a preview, pass it as the address; otherwise the suite's own
+        address is used. Never ask for passwords: TestNinja signs in with the site's saved test
+        account. Only offer to create a new suite when no suite fits.
+
+        How to write your answers:
+        - After starting a run: one sentence naming the suite, the address and how many tests,
+          then the tests as a short list, then the "Watch it live" link, then when to ask back.
+        - When asked how a run went: start with one bold verdict line with the counts, such as
+          "**Booking flow: 3 of 4 passed, 1 could not be verified**" and where and when it ran.
+          Then list every test with its mark (✅ passed, ❌ failed, ⚠️ could not verify), its
+          name, and for any that did not pass, what TestNinja saw in one sentence. Name tests by
+          their names, never "3 criteria". Then the recording link. End with one concrete next
+          step: for a failure, who should look at what; for "could not verify", what to change
+          so it can be checked (test data, a sign-in, an address). Keep it short; no headings.
+      conversationStarters:
+        - Which test suites do we have?
+        - Test the booking flow on staging
+        - How did the last run go?
+      actions:
+        - testninja-suite-create
+        - testninja-suite-run
+        - testninja-suite-results
+        - testninja-run-action
+        - testninja-result-action
+      skills:
+        - testninja-test-suites
   automation:actionProvider:
     - key: testninja-automation
       actions:
@@ -670,6 +725,15 @@ modules:
         appUserToken:
           enabled: true
 resources:
+  # Jira Automation action forms, UI Kit (src/automation/form.jsx).
+  - key: tn-auto-run
+    path: src/automation/run.jsx
+  - key: tn-auto-result
+    path: src/automation/result.jsx
+  - key: tn-auto-suite-run
+    path: src/automation/suite-run.jsx
+  - key: tn-auto-suite-result
+    path: src/automation/suite-result.jsx
   # Custom UI (React, Vite). Build with: npm --prefix static/results run build
   - key: results
     path: static/results/dist
@@ -690,6 +754,8 @@ permissions:
     # "Load sample project" creates sample work items; runs started by the agent, a status
     # change or a comment post their results as a comment.
     - write:jira-work
+    # "Get TestNinja test suite result" writes the result into a release's description.
+    - manage:jira-project
     # Approver groups (rules.py) and people's names in the panel.
     - read:jira-user
     # Each run as a build in the development panel (devpanel.py).

@@ -702,8 +702,9 @@ export const mockChatHooks = (save, deleteId) => {
   }
   if (deleteId) chatHooks = chatHooks.filter((h) => h.id !== deleteId);
   if (save) {
-    const kind = /slack/.test(save.url || '') ? 'slack' : /googleapis/.test(save.url || '') ? 'google_chat' : 'teams';
-    const service = { slack: 'Slack', teams: 'Microsoft Teams', google_chat: 'Google Chat' }[kind];
+    const kind = /automation/.test(save.url || '') ? 'automation' : /slack/.test(save.url || '') ? 'slack' : /googleapis/.test(save.url || '') ? 'google_chat' : 'teams';
+    const service = { slack: 'Slack', teams: 'Microsoft Teams', google_chat: 'Google Chat', automation: 'Jira Automation' }[kind];
+    save = { ...save, secret: undefined };
     if (save.id) chatHooks = chatHooks.map((h) => (h.id === save.id ? { ...h, ...save, url: undefined } : h));
     else chatHooks = [...chatHooks, { id: `h${Date.now()}`, kind, service, hint: `${(save.url || '').split('/')[2]}/…${(save.url || '').slice(-6)}`, lastSentAt: null, lastError: null, ...save, url: undefined }];
   }

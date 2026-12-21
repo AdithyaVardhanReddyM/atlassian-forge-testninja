@@ -1077,6 +1077,8 @@ async def runner_event(event: RunnerEvent,
         in_background(reports.on_run_finished(run_id))
         in_background(analyse_then_follow_up(run_id))
         in_background(suites.on_run_finished(run_id))
+        from . import notify
+        in_background(notify.run_finished(run_id))
         from . import aichecks
         in_background(aichecks.after_test_run(run_id))
         from . import customers, questions

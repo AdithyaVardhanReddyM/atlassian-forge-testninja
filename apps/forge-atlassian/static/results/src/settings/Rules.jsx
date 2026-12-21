@@ -138,7 +138,7 @@ function AcrossJira() {
     { title: 'Fields and board cards', text: 'TestNinja status, TestNinja failed and TestNinja approval are set on every tested work item. Add them to list views, filters and board card layouts.' },
     { title: 'Move to Done only when approved', text: 'In a workflow, add the validator “TestNinja: approved before Done” to the transition into Done. “TestNinja: tested and approved” also holds back work items never tested.' },
     { title: 'Dashboards', text: 'Add the gadgets “TestNinja: waiting for review”, “failing this sprint”, “pass rate by sprint” and “merged without approval”.' },
-    { title: 'Automation', text: 'Rules can use the actions “Run TestNinja” and “Get TestNinja result”, then branch on its status, failed count or gate.' },
+    { title: 'Automation', text: 'Rules can run a work item or a test suite (“Run TestNinja”, “Run a TestNinja test suite”, which can post its result to a release when it finishes) and read results to branch on. To act the moment a run finishes, add a rule with an Incoming webhook trigger and paste its address in Notifications.' },
     { title: 'Many at once', text: 'From a search, a sprint’s ⋯ menu or the backlog: “Test with TestNinja”. Each work item gets its own run.' },
   ];
   return (

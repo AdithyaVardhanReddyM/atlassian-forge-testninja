@@ -5,7 +5,7 @@
 // It lists the work items with their last result, starts runs one after another in the
 // background, and shows each one's progress until the dialog is closed.
 import React, { useEffect, useMemo, useState } from 'react';
-import { view } from '@forge/bridge';
+import { router, view } from '@forge/bridge';
 import { Play } from 'lucide-react';
 import { bulkPreview, bulkStart, bulkStatus, listPresets } from '../api.js';
 import { Button } from '@/components/ui/button';
@@ -22,9 +22,52 @@ function requestFor(moduleKey, ext) {
   return keys.length ? { issueKeys: keys, where: 'the selected work items' } : { jql: ext.jql, where: 'this search' };
 }
 
-export default function Bulk({ moduleKey, context }) {
+// The sprint and backlog menus: Jira's platform refuses every call from these two dialogs to the
+// TestNinja service ("Board data is inconsistent (board.type mismatch)", seen 21 Dec 2026 on
+// company-managed scrum boards), so they open the TestNinja page with the same list instead
+// (Hub.jsx renders this component at /bulk/sprint/<id> or /bulk/backlog/<project>).
+export function boardPath(moduleKey, ext) {
+  if (moduleKey.endsWith('bulk-sprint') && ext.sprint?.id) return `/bulk/sprint/${encodeURIComponent(ext.sprint.id)}`;
+  if (moduleKey.endsWith('bulk-backlog') && ext.project?.key) return `/bulk/backlog/${encodeURIComponent(ext.project.key)}`;
+  return null;
+}
+
+// The request from the TestNinja page's address (/bulk/sprint/<id>, /bulk/backlog/<project>).
+export function requestFromPath(path) {
+  const [, kind, id] = (path || '').split('/').filter(Boolean);
+  if (kind === 'sprint' && /^\d+$/.test(id || '')) return { sprintId: Number(id), where: 'this sprint' };
+  if (kind === 'backlog' && id) return { projectKey: decodeURIComponent(id), where: 'the backlog' };
+  return null;
+}
+
+function HandOver({ path, context }) {
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    const m = /extension\/([^/]+)\/([^/]+)\//.exec(context?.localId || '');
+    const site = (context?.siteUrl || '').replace(/\/$/, '');
+    if (!m) { setError('Open the TestNinja page from the Apps menu.'); return; }
+    const url = `${site}/jira/apps/${m[1]}/${m[2]}${path}`;
+    router.navigate(url).catch(() => router.open(url).catch((e) => setError(e.message)));
+  }, [path, context]);
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-surface p-5 text-fg">
+      <NinjaMark size={36} />
+      {error ? <Message tone="danger" title="That didn’t work">{error}</Message>
+        : <p className="m-0 text-[14px] text-muted">Opening TestNinja…</p>}
+    </div>
+  );
+}
+
+export default function Bulk({ moduleKey, context, request = null, onDone = null }) {
   const ext = context?.extension || {};
-  const base = useMemo(() => requestFor(moduleKey, ext), [moduleKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handOver = request ? null : boardPath(moduleKey || '', ext);
+  if (handOver) return <HandOver path={handOver} context={context} />;
+  return <BulkList moduleKey={moduleKey} ext={ext} request={request} onDone={onDone} />;
+}
+
+function BulkList({ moduleKey, ext, request, onDone }) {
+  const base = useMemo(() => request || requestFor(moduleKey, ext), [moduleKey, request]); // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => (onDone ? onDone() : view.close());
   const [items, setItems] = useState(null);
   const [limit, setLimit] = useState(30);
   const [mode, setMode] = useState('run');
@@ -66,7 +109,7 @@ export default function Bulk({ moduleKey, context }) {
   const shown = started ? (items || []).filter((i) => started.includes(i.key)) : items;
   const running = started && started.filter((k) => ['queued', 'running'].includes(states[k]?.state)).length;
   return (
-    <div className="flex min-h-screen flex-col gap-4 bg-surface p-5 text-fg">
+    <div className={onDone ? 'flex flex-col gap-4 rounded-2xl border border-line bg-surface p-6 text-fg shadow-card' : 'flex min-h-screen flex-col gap-4 bg-surface p-5 text-fg'}>
       <header className="flex items-center gap-3">
         <NinjaMark size={32} />
         <div>
@@ -113,8 +156,8 @@ export default function Bulk({ moduleKey, context }) {
           })}
         </ListCard>
       )}
-      <footer className="mt-auto flex justify-end gap-2">
-        <Button variant="subtle" onClick={() => view.close()}>{started ? 'Close' : 'Cancel'}</Button>
+      <footer className={onDone ? 'flex justify-end gap-2' : 'mt-auto flex justify-end gap-2'}>
+        <Button variant="subtle" onClick={close}>{started ? 'Close' : 'Cancel'}</Button>
         {!started && (
           <Button variant="primary" loading={busy} disabled={!items?.length} onClick={start}>
             <Play className="fill-current" aria-hidden="true" />Test {Math.min(items?.length || 0, limit)} work item{Math.min(items?.length || 0, limit) === 1 ? '' : 's'}

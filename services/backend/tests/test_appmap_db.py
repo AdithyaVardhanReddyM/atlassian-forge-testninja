@@ -178,3 +178,30 @@ def test_an_exploration_fills_the_map(client):
                   installation=inst).json()["gaps"]
     on = {g["id"]: g["covering"] for g in again if g.get("covering")}
     assert set(on) == set(pick) and all(v["suiteId"] == c.json()["suiteId"] for v in on.values())
+
+
+def test_notification_channels_and_automation_rules(client):
+    inst = f"inst-hooks-{uuid.uuid4().hex[:8]}"
+    slack = forge(client, "/forge/settings/notifications/save",
+                  {"label": "#qa", "url": "https://hooks.slack.com/services/T/B/x",
+                   "events": ["failed", "finished"]}, installation=inst)
+    assert slack.status_code == 200, slack.text
+    assert slack.json()["hooks"][0]["events"] == ["failed"]          # "finished" is for rules
+    bare = forge(client, "/forge/settings/notifications/save",
+                 {"label": "Release rule", "url": "https://api-private.atlassian.com/automation/"
+                  "webhooks/jira/a/1/2"}, installation=inst)
+    assert bare.status_code == 400 and "secret" in bare.text
+    rule = forge(client, "/forge/settings/notifications/save",
+                 {"label": "Release rule", "secret": "s3cret", "projects": ["MOVE"],
+                  "url": "https://api-private.atlassian.com/automation/webhooks/jira/a/1/2"},
+                 installation=inst)
+    assert rule.status_code == 200, rule.text
+    made = [h for h in rule.json()["hooks"] if h["kind"] == "automation"][0]
+    assert made["service"] == "Jira Automation" and made["events"] == ["finished"]
+    assert "s3cret" not in rule.text and made["projects"] == ["MOVE"]
+    # Renaming keeps the address and the secret.
+    renamed = forge(client, "/forge/settings/notifications/save",
+                    {"id": made["id"], "label": "When a release fails"}, installation=inst)
+    assert renamed.status_code == 200, renamed.text
+    again = [h for h in renamed.json()["hooks"] if h["id"] == made["id"]][0]
+    assert again["label"] == "When a release fails" and again["events"] == ["finished"]

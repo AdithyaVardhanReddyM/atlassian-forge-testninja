@@ -410,6 +410,11 @@ async def on_run_finished(run_id: str) -> None:
                          group by test_id) c
                    where t.id = c.test_id""", (run_id, run_id))
         await write_suite_page(installation_id, str(suite_id))
+        async with db.pool.connection() as conn:
+            report = (await (await conn.execute("select report_to from runs where id = %s",
+                                                (run_id,))).fetchone() or [None])[0] or {}
+        if report.get("release") and state in ("finished", "error"):
+            await release_follow_up(installation_id, str(suite_id), str(report["release"]))
     except Exception:  # noqa: BLE001
         log.exception("suite follow-up for %s", run_id)
 
@@ -973,28 +978,88 @@ async def create_for_agent(installation_id: str, *, name: str, address: str, doc
     return {"suiteId": suite_id, "runId": run_id, "sources": sources, "signedIn": bool(account)}
 
 
+MARK = {"passed": "✅", "overridden": "✅", "failed": "❌", "could_not_verify": "⚠️",
+        "not_tested": "➖", "pending": "⏳"}
+WORD = {"passed": "passed", "overridden": "accepted by a reviewer", "failed": "failed",
+        "could_not_verify": "could not verify", "not_tested": "not tested",
+        "pending": "not reached"}
+
+
+def _ago(when: datetime | None) -> str:
+    if not when:
+        return ""
+    s = int((datetime.now(UTC) - when).total_seconds())
+    return ("just now" if s < 60 else f"{s // 60} min ago" if s < 3600
+            else f"{s // 3600} h ago" if s < 86400 else f"{s // 86400} days ago")
+
+
+def _took(a: datetime | None, b: datetime | None) -> str:
+    if not a or not b:
+        return ""
+    s = int((b - a).total_seconds())
+    return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
 async def results_text(installation_id: str, suite: dict) -> tuple[str, dict]:
-    """The suite's latest run in words, and as data."""
+    """The suite's latest run in words (for Rovo and other agents), and as data: the verdict,
+    where and when it ran, every test with its result, why the ones that did not pass did not,
+    and where to watch it."""
+    from .media import has_recording, watch_url
     from .runs import load_run
     async with db.pool.connection() as conn:
         tests = await tests_of(conn, str(suite["id"]), ("active", "proposed"))
         run = await load_run(conn, str(suite["last_run_id"]), installation_id,
                              with_links=False) if suite["last_run_id"] else None
+        site = (await (await conn.execute(
+            "select site_url from installations where installation_id = %s",
+            (installation_id,))).fetchone() or [None])[0]
     kept = [t for t in tests if t["status"] == "active"]
     proposed = len(tests) - len(kept)
+    hub = hub_url(site)
     head = f"Test suite \"{suite['name']}\": {len(kept)} kept tests" + (
         f", {proposed} proposed and waiting for review" if proposed else "") + "."
+    base = {"suite": suite["name"], "kept": len(kept), "proposed": proposed, "url": hub or ""}
     if not run:
-        return head + " It has not run yet.", {"suite": suite["name"], "kept": len(kept),
-                                               "proposed": proposed, "run": None}
-    lines = [head, f"Latest run ({run['state']}): {run['summary']}"]
+        return head + " It has not run yet.", {**base, "run": None}
+    c = run["counts"]
+    passed = c["passed"] + c["overridden"]
+    total = len(run["results"])
+    when = datetime.fromisoformat(run["finishedAt"]) if run.get("finishedAt") else None
+    start = datetime.fromisoformat(run["startedAt"]) if run.get("startedAt") else None
+    active = run["state"] in ("queued", "running")
+    verdict = ("Running now" if active else "Did not finish" if run["state"] != "finished"
+               else "Failed" if c["failed"] else "Not fully verified" if c["could_not_verify"]
+               else "Passed")
+    where = run.get("previewUrl") or suite.get("target_url") or ""
+    lines = [head,
+             f"Latest run: {verdict}. {passed} of {total} tests passed"
+             + (f", {c['failed']} failed" if c["failed"] else "")
+             + (f", {c['could_not_verify']} could not be verified" if c["could_not_verify"] else "")
+             + "." + (f" Ran on {where}" if where else "")
+             + (f", finished {_ago(when)}" if when else ", started " + _ago(start) if start else "")
+             + (f", took {_took(start, when)}" if when and start else "") + "."]
+    items = []
+    lines.append("Tests:")
     for r in run["results"]:
-        if r["status"] in ("failed", "could_not_verify"):
-            lines.append(f"- {r.get('title') or r['criterion'].splitlines()[0]}: "
-                         f"{r['status'].replace('_', ' ')}. {(r.get('observed') or '')[:300]}")
-    return "\n".join(lines), {"suite": suite["name"], "kept": len(kept), "proposed": proposed,
-                              "run": {"id": run["id"], "state": run["state"],
-                                      "summary": run["summary"], "counts": run["counts"]}}
+        name = r.get("title") or r["criterion"].splitlines()[0]
+        why = (r.get("blocker") if r["status"] == "could_not_verify" else
+               r.get("observed") if r["status"] == "failed" else None) or ""
+        line = f"- {MARK.get(r['status'], '')} {name}: {WORD.get(r['status'], r['status'])}"
+        if why:
+            line += f". Seen: {why[:300]}"
+        if r["status"] == "failed" and r.get("expected"):
+            line += f" Expected: {r['expected'][:200]}"
+        lines.append(line)
+        items.append({"name": name, "status": r["status"], "why": why[:300]})
+    watch = watch_url(str(run["id"])) if has_recording(run) and not active else None
+    if watch:
+        lines.append(f"Recording of the run: {watch}")
+    if hub:
+        lines.append(f"The suite on the TestNinja page: {hub}/suites")
+    return "\n".join(lines), {**base, "run": {
+        "id": run["id"], "state": run["state"], "summary": run["summary"], "counts": c,
+        "verdict": verdict, "address": where, "tests": items, "watchUrl": watch or "",
+        "finishedAt": run.get("finishedAt"), "took": _took(start, when)}}
 
 
 # ---------------------------------------------------------------- Rovo actions
@@ -1036,13 +1101,29 @@ async def rovo_run(request: Request, ctx: Annotated[ForgeContext, Depends(forge_
     suite = await find_suite(ctx.installation_id, str(i.get("suite") or ""))
     if not suite:
         return {"message": f"No test suite called \"{i.get('suite')}\".", "runId": ""}
+    # Agents pass words such as "staging" when the person names no address: a suite's own
+    # address is its staging site, so anything that is not an address means "the suite's own".
+    asked = str(i.get("address") or "").strip()
+    address = asked if URL.match(asked) else None
     try:
         run_id = await start_suite_run(ctx.installation_id, str(suite["id"]),
                                        triggered_by=ctx.account_id, trigger="agent",
-                                       target_url=str(i.get("address") or "") or None)
+                                       target_url=address)
     except CannotRun as err:
         return {"message": str(err), "runId": ""}
-    return {"message": f"Started the test suite \"{suite['name']}\".", "runId": run_id}
+    where = address or suite["target_url"]
+    async with db.pool.connection() as conn:
+        kept = await tests_of(conn, str(suite["id"]), ("active",))
+    from .live import live_url
+    names = "\n".join(f"- {t['title']}" for t in kept[:12])
+    more = f"\n- and {len(kept) - 12} more" if len(kept) > 12 else ""
+    minutes = max(2, min(15, len(kept) + 1))
+    return {"message": (f"Started the test suite \"{suite['name']}\" on {where}: "
+                        f"{len(kept)} tests, in a real browser, recorded.\n"
+                        f"Tests:\n{names}{more}\n"
+                        f"Watch it live: {live_url(run_id)}\n"
+                        f"It usually takes about {minutes} minutes. Ask how it went after that."),
+            "runId": run_id, "liveUrl": live_url(run_id)}
 
 
 @router.post("/forge/rovo/suite-results")
@@ -1083,22 +1164,33 @@ async def automation_suite_run(request: Request,
             """select id from runs where suite_id = %s and purpose = 'suite'
                and state in ('queued', 'running') limit 1""", (suite["id"],))).fetchone()
     groups = [g.strip() for g in re.split(r"[,;\n]", str(i.get("groups") or "")) if g.strip()]
+    # "When it finishes, post to release": TestNinja writes the result onto the release itself
+    # once the run is over, so the rule needs no delay and no second step.
+    release = str(i.get("release") or "").strip()
+    if release and not re.fullmatch(r"\d+", release):
+        return automation_error("Give the release as its id, such as {{version.id}}.")
     try:
         run_id = await start_suite_run(
             ctx.installation_id, str(suite["id"]), triggered_by=ctx.account_id,
             trigger="automation", target_url=str(i.get("address") or "").strip() or None,
-            groups=groups or None, screens=from_text(str(i.get("screens") or "")) or None)
+            groups=groups or None, screens=from_text(str(i.get("screens") or "")) or None,
+            report_to={"release": release} if release else None)
     except CannotRun as err:
         return automation_error(f"TestNinja could not run {suite['name']}: {err}")
     return {"runId": run_id, "started": not busy,
             "message": ("Already running " if busy else "Running ") + f"the test suite "
-                       f"{suite['name']}"}
+                       f"{suite['name']}" + (" and will post the result to the release when it "
+                                             "finishes" if release else "")}
 
 
 @router.post("/forge/automation/suite-result")
 async def automation_suite_result(request: Request,
-                                  ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
-    """Automation action: a suite's latest run, for later steps of the rule."""
+                                  ctx: Annotated[ForgeContext, Depends(forge_context)],
+                                  tokens: Annotated[ForgeTokens, Depends(forge_tokens)]) -> dict:
+    """Automation action: a suite's latest run, for later steps of the rule. With a release
+    (`release`, such as {{version.id}}), a finished run is also written onto that release's
+    description, so the release page says how the suite went (Automation has no step that edits
+    a release)."""
     from .bulk import automation_error
     i = _inputs(await request.json())
     ref = str(i.get("suite") or "").strip()
@@ -1114,7 +1206,114 @@ async def automation_suite_result(request: Request,
     status = ("Not run" if not run else "Running" if state in ("queued", "running")
               else "Failed" if failed else "Not verified" if unsure
               else "Passed" if state == "finished" else "Did not finish")
-    return {"status": status, "passed": c.get("passed", 0) + c.get("overridden", 0),
-            "failed": failed, "notVerified": unsure, "total": sum(c.values()) if c else 0,
-            "summary": run.get("summary") or "The suite has not run yet.",
-            "runId": run.get("id") or "", "suite": suite["name"]}
+    out = {"status": status, "passed": c.get("passed", 0) + c.get("overridden", 0),
+           "failed": failed, "notVerified": unsure, "total": sum(c.values()) if c else 0,
+           "summary": run.get("summary") or "The suite has not run yet.",
+           "runId": run.get("id") or "", "suite": suite["name"]}
+    extra = {"address": run.get("address") or "", "tests": run.get("tests") or [],
+             "watchUrl": run.get("watchUrl") or "", "url": data.get("url") or ""}
+    release = str(i.get("release") or "").strip()
+    if release and status not in ("Not run", "Running"):
+        try:
+            await write_release(ctx.cloud_id, tokens.system or tokens.user, release,
+                                {**out, **extra})
+        except Exception as err:  # noqa: BLE001  (the result still goes to the rule)
+            log.warning("posting suite result to release %s: %s", release, err)
+            return automation_error(f"TestNinja read {suite['name']} but could not write to the "
+                                    f"release: {err}")
+    return out
+
+
+def release_line(out: dict, when: datetime | None = None) -> str:
+    """The release description's TestNinja part: the verdict, the counts, where it ran, which
+    tests did not pass, when, and where to see it. A release description is plain text, so it
+    is one readable line."""
+    when = when or datetime.now(UTC)
+    parts = [f"{out['passed']} of {out['total']} passed"]
+    if out["failed"]:
+        parts.append(f"{out['failed']} failed")
+    if out["notVerified"]:
+        parts.append(f"{out['notVerified']} not verified")
+    word = {"Passed": "✅ Passed", "Failed": "❌ Failed", "Not verified": "⚠️ Needs a look",
+            "Did not finish": "⚠️ Did not finish"}.get(out.get("status"), out.get("status") or "")
+    line = f"TestNinja · {out['suite']}: {word + ', ' if word else ''}{', '.join(parts)}"
+    address = (out.get("address") or "").replace("https://", "").rstrip("/")
+    if address:
+        line += f" on {address}"
+    line += f" ({when.strftime('%-d %b %Y, %H:%M')} UTC)."
+    bad = [t["name"] for t in out.get("tests") or [] if t["status"] in ("failed",
+                                                                        "could_not_verify")]
+    if bad:
+        line += " Not passing: " + "; ".join(bad[:4]) + (f" and {len(bad) - 4} more" if
+                                                         len(bad) > 4 else "") + "."
+    if out.get("watchUrl"):
+        line += f" Recording: {out['watchUrl']}"
+    return line
+
+
+async def write_release(cloud_id: str, token: str, release: str, out: dict) -> None:
+    """Write the suite's result onto a release (fix version): its description keeps the team's
+    own text and gets TestNinja's line in place of an earlier one, and the release's Related
+    work gets a link to the run (replacing an earlier TestNinja link for the same suite)."""
+    from .jira import JiraClient
+    import httpx
+    if not re.fullmatch(r"\d+", release):
+        raise CannotRun("Give the release as its id, such as {{version.id}}.")
+    jira = JiraClient(cloud_id, token)
+    version = await jira.get(f"/rest/api/3/version/{release}")
+    own = [ln for ln in (version.get("description") or "").split(" | ")
+           if ln.strip() and not ln.startswith("TestNinja · ")]
+    text = " | ".join(own + [release_line(out)])[:16000]
+    async with httpx.AsyncClient(timeout=20) as http:
+        r = await http.put(f"{jira.base}/rest/api/3/version/{release}", headers=jira.headers,
+                           json={"description": text})
+        if r.status_code >= 400:
+            raise CannotRun(f"Jira answered {r.status_code}: {r.text[:200]}")
+        link = out.get("watchUrl") or out.get("url")
+        if not link:
+            return
+        word = {"Passed": "passed", "Failed": "failed", "Not verified": "needs a look"}.get(
+            out.get("status"), (out.get("status") or "").lower())
+        title = f"TestNinja · {out['suite']}: {word}, {out['passed']} of {out['total']}"[:255]
+        try:
+            got = await http.get(f"{jira.base}/rest/api/3/version/{release}/relatedwork",
+                                 headers=jira.headers)
+            for item in (got.json() if got.status_code < 300 else []) or []:
+                if str(item.get("title") or "").startswith(f"TestNinja · {out['suite']}:"):
+                    await http.delete(f"{jira.base}/rest/api/3/version/{release}/relatedwork/"
+                                      f"{item['relatedWorkId']}", headers=jira.headers)
+            for category in ("Testing", "Other"):
+                w = await http.post(f"{jira.base}/rest/api/3/version/{release}/relatedwork",
+                                    headers=jira.headers,
+                                    json={"category": category, "title": title, "url": link})
+                if w.status_code < 300:
+                    break
+            else:
+                log.info("related work on release %s: %s %s", release, w.status_code,
+                         w.text[:200])
+        except httpx.HTTPError as err:  # the description is written; the link is extra
+            log.info("related work on release %s: %s", release, err)
+
+
+async def release_follow_up(installation_id: str, suite_id: str, release: str) -> None:
+    """A suite run started by an Automation rule with "When it finishes, post to release" has
+    finished: write the result onto the release with the app's own token."""
+    from .reports import site
+    cloud_id, token, _ = await site(installation_id)
+    if not cloud_id or not token:
+        return
+    async with db.pool.connection() as conn:
+        suite = await load_suite(conn, installation_id, suite_id)
+    if not suite:
+        return
+    _text, data = await results_text(installation_id, suite)
+    run = data.get("run") or {}
+    c = run.get("counts") or {}
+    out = {"status": {"Passed": "Passed", "Failed": "Failed", "Not fully verified": "Not verified"
+                      }.get(run.get("verdict"), "Did not finish"),
+           "passed": c.get("passed", 0) + c.get("overridden", 0), "failed": c.get("failed", 0),
+           "notVerified": c.get("could_not_verify", 0), "total": sum(c.values()) if c else 0,
+           "suite": suite["name"], "address": run.get("address") or "",
+           "tests": run.get("tests") or [], "watchUrl": run.get("watchUrl") or "",
+           "url": data.get("url") or ""}
+    await write_release(cloud_id, token, release, out)

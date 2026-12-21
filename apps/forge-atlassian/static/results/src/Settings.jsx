@@ -1,6 +1,8 @@
 // TestNinja settings (Jira settings > Apps > TestNinja, site admins only).
 //
-// Header: the app, a "Check my setup" shortcut and the last 14 days on this site.
+// Layout: a sidebar (the app, "Check my setup" and the sections in groups) beside the page, which
+//         uses the full width: the last 14 days on this site, then the open section. On a narrow
+//         frame the sidebar folds into a header with the sections in one scrolling row.
 // Tabs:   Test accounts (sign-in passes), Code hosts (Bitbucket, GitHub, Vercel), Previews, Mobile apps
 //         (phones, the build step, builds), Page checks (visual changes, accessibility), Rules
 //         (approvals, standing checks), Presets, Agent, Confluence, Notifications (Slack, Teams,
@@ -62,26 +64,42 @@ export default function Settings() {
   const checkSetup = () => { setTab('previews'); setCheckRequest((n) => n + 1); };
   const failing = accounts?.filter((a) => a.lastLoginError && (!a.lastLoginOkAt || new Date(a.lastCheckedAt) > new Date(a.lastLoginOkAt))).length || 0;
 
-  const tabs = [
-    { value: 'accounts', label: 'Test accounts', Icon: User,
-      extra: accounts?.length ? <Count n={accounts.length} danger={failing > 0} title={failing ? `${failing} cannot sign in` : undefined} /> : null },
-    { value: 'hosts', label: 'Code hosts', Icon: GitBranch,
-      extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
-    { value: 'previews', label: 'Previews', Icon: Globe,
-      extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
-    { value: 'mobile', label: 'Mobile', Icon: Smartphone },
-    { value: 'places', label: 'Places', Icon: Earth },
-    { value: 'checks', label: 'Page checks', Icon: ScanEye },
-    { value: 'ai', label: 'AI checks', Icon: MessagesSquare },
-    { value: 'design', label: 'Design', Icon: PenTool },
-    { value: 'rules', label: 'Rules', Icon: Scale },
-    { value: 'presets', label: 'Presets', Icon: Palette },
-    { value: 'agent', label: 'Agent', Icon: Bot },
-    { value: 'confluence', label: 'Confluence', Icon: BookOpen },
-    { value: 'notifications', label: 'Notifications', Icon: Bell },
-    { value: 'sample', label: 'Sample', Icon: FlaskConical },
+  // The sections, grouped the way an admin sets TestNinja up: connect it, decide how it tests,
+  // how it fits the team's workflow, and where results go.
+  const groups = [
+    { label: 'Connect', items: [
+      { value: 'accounts', label: 'Test accounts', Icon: User,
+        extra: accounts?.length ? <Count n={accounts.length} danger={failing > 0} title={failing ? `${failing} cannot sign in` : undefined} /> : null },
+      { value: 'hosts', label: 'Code hosts', Icon: GitBranch,
+        extra: hostsOk ? <StatusMark tone="success" size={14} label="Connected" /> : null },
+      { value: 'previews', label: 'Previews', Icon: Globe,
+        extra: previewProblems ? <StatusMark tone="warning" size={14} label={`${previewProblems} pull requests need setup`} /> : null },
+      { value: 'mobile', label: 'Mobile', Icon: Smartphone },
+    ] },
+    { label: 'How it tests', items: [
+      { value: 'places', label: 'Places', Icon: Earth },
+      { value: 'checks', label: 'Page checks', Icon: ScanEye },
+      { value: 'ai', label: 'AI checks', Icon: MessagesSquare },
+      { value: 'design', label: 'Design', Icon: PenTool },
+      { value: 'presets', label: 'Presets', Icon: Palette },
+    ] },
+    { label: 'Workflow', items: [
+      { value: 'rules', label: 'Rules', Icon: Scale },
+      { value: 'agent', label: 'Agent', Icon: Bot },
+    ] },
+    { label: 'Share results', items: [
+      { value: 'confluence', label: 'Confluence', Icon: BookOpen },
+      { value: 'notifications', label: 'Notifications', Icon: Bell },
+    ] },
+    { label: 'Try it', items: [
+      { value: 'sample', label: 'Sample project', Icon: FlaskConical },
+    ] },
   ];
-  // When the sections don't all fit, the row fades at its edge, so the cut is plainly "more".
+
+  // Wide enough for the sidebar? Below that the sections become one scrolling row under the
+  // header, and arrow keys follow the row.
+  const root = useRef(null);
+  const [wide, setWide] = useState(true);
   const tabRow = useRef(null);
   const [more, setMore] = useState(false);
   const measure = () => {
@@ -89,59 +107,79 @@ export default function Settings() {
     if (el) setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
   };
   useEffect(() => {
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => {
+      if (root.current) setWide(root.current.clientWidth >= 768);
+      measure();
+    });
+    if (root.current) ro.observe(root.current);
     if (tabRow.current) ro.observe(tabRow.current);
     return () => ro.disconnect();
   }, []);
 
+  const fade = !wide && more
+    ? { maskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)' }
+    : undefined;
+
   return (
     <TooltipProvider>
-      <Tabs.Root value={tab} onValueChange={setTab} className="@container min-h-screen bg-bg text-fg">
-        <header className="border-b border-line px-6 pt-7 @3xl:px-8">
-          <div className="mx-auto max-w-[1040px]">
-            <div className="flex flex-wrap items-center gap-3.5">
-              <NinjaMark size={40} />
-              <div className="min-w-[200px] flex-1">
-                <h1 className="m-0 text-[22px] font-bold leading-7 tracking-[-0.015em]">Settings</h1>
-                <p className="m-0 text-[13px] leading-[18px] text-muted">TestNinja for everyone on this Jira site</p>
+      <Tabs.Root ref={root} value={tab} onValueChange={setTab} orientation={wide ? 'vertical' : 'horizontal'}
+        className="@container min-h-screen bg-bg text-fg">
+        <div className="flex min-h-screen flex-col @3xl:flex-row">
+          <aside className="border-b border-line px-5 pt-5 @3xl:w-[248px] @3xl:shrink-0 @3xl:border-b-0 @3xl:border-r @3xl:px-3 @3xl:pb-6">
+            <div className="flex items-center gap-3 @3xl:px-2">
+              <NinjaMark size={36} />
+              <div className="min-w-0 flex-1">
+                <h1 className="m-0 text-lg font-bold leading-6 tracking-[-0.01em]">Settings</h1>
+                <p className="m-0 text-xs leading-4 text-muted">For everyone on this site</p>
               </div>
-              <Button onClick={checkSetup}><ShieldCheck aria-hidden="true" />Check my setup</Button>
+              <Button size="sm" onClick={checkSetup} className="@3xl:hidden"><ShieldCheck aria-hidden="true" />Check my setup</Button>
             </div>
-            <Overview onTrySample={() => setTab('sample')} />
-            <Tabs.List ref={tabRow} aria-label="Settings sections" onScroll={measure}
-              className="-mb-px mt-3.5 flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              style={more ? { maskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 48px), transparent)' } : undefined}>
-              {tabs.map((t) => (
-                <Tabs.Trigger key={t.value} value={t.value}
-                  className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-0 border-b-2 border-solid border-transparent bg-transparent px-1.5 py-2.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:rounded-md focus-visible:outline-offset-[-2px]',
-                    'data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg [&>svg:first-child]:size-4')}>
-                  <t.Icon aria-hidden="true" />{t.label}{t.extra}
-                </Tabs.Trigger>
+            <Button onClick={checkSetup} className="mt-4 hidden w-full @3xl:inline-flex"><ShieldCheck aria-hidden="true" />Check my setup</Button>
+            <Tabs.List ref={tabRow} aria-label="Settings sections" onScroll={measure} style={fade}
+              className="-mb-px mt-3 flex overflow-x-auto [scrollbar-width:none] @3xl:mb-0 @3xl:mt-5 @3xl:flex-col @3xl:gap-4 @3xl:overflow-visible [&::-webkit-scrollbar]:hidden">
+              {groups.map((g) => (
+                <div key={g.label} role="presentation" className="contents @3xl:flex @3xl:flex-col @3xl:gap-px">
+                  <span aria-hidden="true" className="hidden px-2.5 pb-1 text-[11px] font-semibold uppercase leading-4 tracking-[0.06em] text-faint @3xl:block">{g.label}</span>
+                  {g.items.map((t) => (
+                    <Tabs.Trigger key={t.value} value={t.value}
+                      className={cn(
+                        'group inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-0 bg-transparent text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-offset-[-2px] [&>svg:first-child]:size-4',
+                        // Narrow: underlined tabs in a row.
+                        'rounded-t-md border-b-2 border-solid border-transparent px-1.5 py-2.5 data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-fg',
+                        // Wide: a sidebar list, the open section on a grey row.
+                        '@3xl:h-9 @3xl:w-full @3xl:rounded-lg @3xl:border-b-0 @3xl:px-2.5 @3xl:py-0 @3xl:text-fg-2 @3xl:hover:bg-muted-bg @3xl:data-[state=active]:bg-muted-bg @3xl:data-[state=active]:text-fg @3xl:data-[state=active]:[&>svg:first-child]:text-accent',
+                      )}>
+                      <t.Icon aria-hidden="true" />
+                      <span className="@3xl:flex-1 @3xl:text-left">{t.label}</span>
+                      {t.extra}
+                    </Tabs.Trigger>
+                  ))}
+                </div>
               ))}
             </Tabs.List>
-          </div>
-        </header>
-        <main className="px-6 py-8 @3xl:px-8">
-          <div className="mx-auto max-w-[1040px]">
-            <Tabs.Content value="accounts" className="outline-none"><Accounts accounts={accounts} setAccounts={setAccounts} /></Tabs.Content>
-            <Tabs.Content value="hosts" className="outline-none"><Hosts onChange={setHostsOk} /></Tabs.Content>
-            <Tabs.Content value="previews" className="outline-none" forceMount hidden={tab !== 'previews'}>
-              <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
-            </Tabs.Content>
-            <Tabs.Content value="mobile" className="outline-none"><Mobile onOpenPreviews={() => setTab('previews')} /></Tabs.Content>
-            <Tabs.Content value="places" className="outline-none"><Places /></Tabs.Content>
-            <Tabs.Content value="checks" className="outline-none"><Checks /></Tabs.Content>
-            <Tabs.Content value="ai" className="outline-none"><AiLimits /></Tabs.Content>
-            <Tabs.Content value="design" className="outline-none"><DesignSettings /></Tabs.Content>
-            <Tabs.Content value="rules" className="outline-none"><Rules /></Tabs.Content>
-            <Tabs.Content value="presets" className="outline-none"><Presets /></Tabs.Content>
-            <Tabs.Content value="agent" className="outline-none"><Agent /></Tabs.Content>
-            <Tabs.Content value="confluence" className="outline-none"><Confluence /></Tabs.Content>
-            <Tabs.Content value="notifications" className="outline-none"><Notifications /></Tabs.Content>
-            <Tabs.Content value="sample" className="outline-none"><Sample onLoaded={setAccounts} /></Tabs.Content>
-          </div>
-        </main>
+          </aside>
+          <main className="min-w-0 flex-1 px-5 py-6 @3xl:px-8 @3xl:py-7 @7xl:px-10">
+            <Overview onTrySample={() => setTab('sample')} />
+            <div className="mt-8">
+              <Tabs.Content value="accounts" className="outline-none"><Accounts accounts={accounts} setAccounts={setAccounts} /></Tabs.Content>
+              <Tabs.Content value="hosts" className="outline-none"><Hosts onChange={setHostsOk} /></Tabs.Content>
+              <Tabs.Content value="previews" className="outline-none" forceMount hidden={tab !== 'previews'}>
+                <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
+              </Tabs.Content>
+              <Tabs.Content value="mobile" className="outline-none"><Mobile onOpenPreviews={() => setTab('previews')} /></Tabs.Content>
+              <Tabs.Content value="places" className="outline-none"><Places /></Tabs.Content>
+              <Tabs.Content value="checks" className="outline-none"><Checks /></Tabs.Content>
+              <Tabs.Content value="ai" className="outline-none"><AiLimits /></Tabs.Content>
+              <Tabs.Content value="design" className="outline-none"><DesignSettings /></Tabs.Content>
+              <Tabs.Content value="rules" className="outline-none"><Rules /></Tabs.Content>
+              <Tabs.Content value="presets" className="outline-none"><Presets /></Tabs.Content>
+              <Tabs.Content value="agent" className="outline-none"><Agent /></Tabs.Content>
+              <Tabs.Content value="confluence" className="outline-none"><Confluence /></Tabs.Content>
+              <Tabs.Content value="notifications" className="outline-none"><Notifications /></Tabs.Content>
+              <Tabs.Content value="sample" className="outline-none"><Sample onLoaded={setAccounts} /></Tabs.Content>
+            </div>
+          </main>
+        </div>
       </Tabs.Root>
     </TooltipProvider>
   );

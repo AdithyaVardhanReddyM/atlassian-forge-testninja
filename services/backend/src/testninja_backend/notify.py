@@ -35,7 +35,12 @@ from .secrets_box import seal, unseal
 log = logging.getLogger("testninja.notify")
 router = APIRouter()
 
-EVENTS = ("failed", "awaiting", "approved", "changes", "question", "customer")
+EVENTS = ("failed", "awaiting", "approved", "changes", "question", "customer", "finished")
+# A Jira Automation rule's "Incoming webhook" trigger gets "finished": every test run and suite
+# run that ends, with its result as {{webhookData}} (and the work item as the rule's issue), so a
+# rule reacts the moment TestNinja is done instead of waiting a guessed time.
+AUTOMATION_PATHS = {"api-private.atlassian.com": "/automation/webhooks/",
+                    "automation.atlassian.com": "/pro/hooks/"}
 # Webhook hosts per chat service. Teams' Workflows webhooks live on Power Automate's hosts.
 HOSTS = {
     "slack": (re.compile(r"^hooks\.slack\.com$"),),
@@ -44,17 +49,27 @@ HOSTS = {
               re.compile(r"^[a-z0-9-.]+\.environment\.api\.powerplatform\.com$")),
     "google_chat": (re.compile(r"^chat\.googleapis\.com$"),),
 }
-NAMES = {"slack": "Slack", "teams": "Microsoft Teams", "google_chat": "Google Chat"}
+NAMES = {"slack": "Slack", "teams": "Microsoft Teams", "google_chat": "Google Chat",
+         "automation": "Jira Automation"}
 
 
 def kind_of(url: str) -> str | None:
     u = urlparse(url.strip())
     if u.scheme != "https" or not u.hostname or u.username or u.password or u.port not in (None, 443):
         return None
+    host = u.hostname.lower()
+    if host in AUTOMATION_PATHS:
+        return "automation" if u.path.startswith(AUTOMATION_PATHS[host]) else None
     for kind, pats in HOSTS.items():
-        if any(p.match(u.hostname.lower()) for p in pats):
+        if any(p.match(host) for p in pats):
             return kind
     return None
+
+
+def sealed_parts(value: str) -> tuple[str, str | None]:
+    """A Jira Automation hook keeps its secret beside the address: "address\nsecret"."""
+    url, _, secret = value.partition("\n")
+    return url, secret or None
 
 
 def hint(url: str) -> str:
@@ -139,9 +154,11 @@ def _slack(text: str) -> str:
 
 async def post(kind: str, url: str, body: dict) -> str | None:
     """Send one message; returns the problem, or None when it went through."""
+    url, secret = sealed_parts(url)
+    headers = {"X-Automation-Webhook-Token": secret} if kind == "automation" and secret else {}
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as http:
-            r = await http.post(url, json=body)
+            r = await http.post(url, json=body, headers=headers)
         if r.status_code >= 300:
             return f"{NAMES[kind]} answered {r.status_code}: {r.text[:160]}"
     except httpx.HTTPError as err:
@@ -235,6 +252,7 @@ class Hook(BaseModel):
     id: str | None = None
     label: str = Field(min_length=1, max_length=80)
     url: str | None = Field(default=None, max_length=1000)
+    secret: str | None = Field(default=None, max_length=300)    # Jira Automation's token
     events: list[str] = Field(default_factory=lambda: list(EVENTS), max_length=len(EVENTS))
     projects: list[str] = Field(default_factory=list, max_length=30)
 
@@ -270,9 +288,18 @@ async def get_hooks(ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dic
 @router.post("/forge/settings/notifications/save")
 async def save_hook(body: Hook, ctx: Annotated[ForgeContext, Depends(forge_context)]) -> dict:
     require_settings(ctx)
-    events = [e for e in dict.fromkeys(body.events) if e in EVENTS]
+    new_kind = kind_of(body.url) if body.url else None
+    automation = new_kind == "automation" if new_kind else bool(body.id) and await _is_automation(
+        ctx.installation_id, body.id)
+    events = ["finished"] if automation else [e for e in dict.fromkeys(body.events)
+                                                 if e in EVENTS and e != "finished"]
     if not events:
         raise HTTPException(400, {"error": "Pick at least one change to post about."})
+    if new_kind == "automation" and not (body.secret or "").strip():
+        raise HTTPException(400, {"error": "Paste the rule's secret too: Jira Automation shows "
+                                           "it under the webhook address."})
+    stored = (lambda url: f"{url.strip()}\n{(body.secret or '').strip()}"
+              if new_kind == "automation" else url.strip())
     projects = [p.strip().upper() for p in body.projects if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,19}", p.strip())]
     async with db.pool.connection() as conn:
         if body.id:
@@ -282,7 +309,7 @@ async def save_hook(body: Hook, ctx: Annotated[ForgeContext, Depends(forge_conte
                 if not kind:
                     raise HTTPException(400, {"error": BAD_URL})
                 sets += ["kind = %s", "url_sealed = %s", "url_hint = %s"]
-                args += [kind, seal(ctx.installation_id, body.url.strip()), hint(body.url)]
+                args += [kind, seal(ctx.installation_id, stored(body.url)), hint(body.url)]
             await conn.execute(f"update chat_webhooks set {', '.join(sets)} "
                                "where id = %s and installation_id = %s",
                                (*args, body.id, ctx.installation_id))
@@ -300,15 +327,24 @@ async def save_hook(body: Hook, ctx: Annotated[ForgeContext, Depends(forge_conte
                                               events, projects, created_by)
                    values (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (ctx.installation_id, kind, body.label.strip(), seal(ctx.installation_id,
-                                                                     body.url.strip()),
+                                                                     stored(body.url)),
                  hint(body.url), events, projects, ctx.account_id))
     return await listing(ctx.installation_id)
 
 
 BAD_URL = ("Paste the channel's incoming webhook address: it starts with "
-           "https://hooks.slack.com/ for Slack, https://chat.googleapis.com/ for Google Chat, or "
+           "https://hooks.slack.com/ for Slack, https://chat.googleapis.com/ for Google Chat, "
            "a Workflows webhook address (…webhook.office.com, …logic.azure.com or "
-           "…powerplatform.com) for Microsoft Teams.")
+           "…powerplatform.com) for Microsoft Teams, or "
+           "https://api-private.atlassian.com/automation/webhooks/ for a Jira Automation rule.")
+
+
+async def _is_automation(installation_id: str, hook_id: str) -> bool:
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            "select kind from chat_webhooks where id = %s and installation_id = %s",
+            (hook_id, installation_id))).fetchone()
+    return bool(row and row[0] == "automation")
 
 
 @router.post("/forge/settings/notifications/delete")
@@ -336,8 +372,8 @@ async def test_hook(body: HookRef, ctx: Annotated[ForgeContext, Depends(forge_co
                         "reviewer, is approved or gets a change request, with buttons that open "
                         "it in Jira and on the pull request.",
             "url": f"{site}/jira/settings/apps" if site else None}
-    problem = await post(row[0], unseal(ctx.installation_id, row[1]),
-                         message(row[0], "test", item))
+    body_out = sample_finished(site) if row[0] == "automation" else message(row[0], "test", item)
+    problem = await post(row[0], unseal(ctx.installation_id, row[1]), body_out)
     async with db.pool.connection() as conn:
         await conn.execute(
             """update chat_webhooks set last_error = %s,
@@ -348,3 +384,75 @@ async def test_hook(body: HookRef, ctx: Annotated[ForgeContext, Depends(forge_co
     out["sent"] = problem is None
     out["problem"] = problem
     return out
+
+
+# ---------------------------------------------------------------- Jira Automation
+
+def sample_finished(site: str) -> dict:
+    """What "Send a test" sends to an Automation rule: the shape of a real run's message."""
+    return {"issues": [], "data": {
+        "event": "finished", "test": True, "kind": "suite", "suite": "Release smoke test",
+        "issueKey": "", "status": "Passed", "passed": 5, "failed": 0, "notVerified": 0,
+        "total": 5, "summary": "5 of 5 tests passed.", "address": "https://staging.example.com",
+        "release": "", "trigger": "automation", "runId": "",
+        "watchUrl": "", "url": f"{site}/jira/apps" if site else ""}}
+
+
+async def run_finished(run_id: str) -> None:
+    """A test run or a suite run ended: start every Jira Automation rule that listens. The
+    work item (for a work item's run) is the rule's issue; the result is {{webhookData}}."""
+    from .media import has_recording, watch_url
+    from .runs import load_run
+    async with db.pool.connection() as conn:
+        row = await (await conn.execute(
+            """select r.installation_id, r.purpose, r.issue_key, r.trigger, r.report_to,
+                      s.name, s.project_key, i.site_url
+               from runs r left join test_suites s on s.id = r.suite_id
+               left join installations i on i.installation_id = r.installation_id
+               where r.id = %s""",
+            (run_id,))).fetchone()
+        if not row or row[1] not in ("test", "suite"):
+            return
+        installation_id, purpose, issue_key, trigger, report, suite, suite_project, site = row
+        work_item = purpose == "test" and issue_key and not str(issue_key).startswith(
+            ("page:", "suite:", "map:"))
+        project = issue_key.split("-")[0] if work_item else (suite_project or "")
+        hooks = await (await conn.execute(
+            """select id, url_sealed from chat_webhooks where installation_id = %s
+               and kind = 'automation' and 'finished' = any(events)
+               and (cardinality(projects) = 0 or %s = any(projects))""",
+            (installation_id, project))).fetchall()
+        if not hooks:
+            return
+        run = await load_run(conn, run_id, installation_id, with_links=False)
+    if not run:
+        return
+    c = run["counts"]
+    status = ("Did not finish" if run["state"] != "finished" else "Failed" if c["failed"]
+              else "Not verified" if c["could_not_verify"] else "Passed")
+    from .suites import hub_url
+    body = {"issues": [issue_key] if work_item else [], "data": {
+        "event": "finished", "kind": "work item" if work_item else "suite",
+        "issueKey": issue_key if work_item else "", "suite": suite or "",
+        "status": status, "passed": c["passed"] + c["overridden"], "failed": c["failed"],
+        "notVerified": c["could_not_verify"], "total": len(run["results"]),
+        "summary": run.get("summary") or "", "address": run.get("previewUrl") or "",
+        "release": (report or {}).get("release") or "", "trigger": trigger or "",
+        "runId": str(run_id),
+        "watchUrl": watch_url(str(run_id)) if has_recording(run) else "",
+        "failing": [r.get("title") or r["criterion"].splitlines()[0] for r in run["results"]
+                    if r["status"] == "failed"][:10],
+        "url": hub_url(site) or ""}}
+    for hook_id, sealed in hooks:
+        try:
+            problem = await post("automation", unseal(installation_id, sealed), body)
+        except Exception as err:  # noqa: BLE001
+            problem = f"Could not send: {type(err).__name__}"
+        async with db.pool.connection() as conn:
+            if problem:
+                await conn.execute("""update chat_webhooks set last_error = %s,
+                                      last_error_at = now() where id = %s""", (problem, hook_id))
+                log.info("automation webhook %s: %s", hook_id, problem)
+            else:
+                await conn.execute("""update chat_webhooks set last_sent_at = now(),
+                                      last_error = null where id = %s""", (hook_id,))

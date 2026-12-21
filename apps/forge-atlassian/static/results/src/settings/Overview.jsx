@@ -1,4 +1,4 @@
-// The last 14 days on this site, in the settings header: four numbers and runs per day by
+// The last 14 days on this site, at the top of the settings page: four numbers and runs per day by
 // verdict. Model cost is deliberately not shown (see services/backend overview.py).
 import React, { useEffect, useState } from 'react';
 import { CircleCheck, Clock3, FileText, Play } from 'lucide-react';
@@ -23,7 +23,7 @@ export default function Overview({ onTrySample }) {
   if (failed) return null;
 
   return (
-    <section aria-label="Last 14 days" className="mt-5 flex flex-col gap-2.5 rounded-[14px] border border-line px-5 pb-3 pt-3.5">
+    <section aria-label="Last 14 days" className="flex flex-col gap-2.5 rounded-[14px] border border-line px-5 pb-3 pt-3.5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <span className="text-[13px] font-semibold leading-5">Last 14 days</span>
         <span className="flex flex-wrap gap-4 text-xs leading-[18px] text-muted">
