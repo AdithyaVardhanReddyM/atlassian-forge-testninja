@@ -235,7 +235,7 @@ export function Sparkline({ values, height = 30, width = 96, color = 'var(--tn-t
   const lo = domain ? domain[0] : Math.min(0, ...known);
   const hi = domain ? domain[1] : Math.max(...known, lo + 1) * 1.08;
   const span = hi - lo || 1;
-  const pad = 4;
+  const pad = 5;
   const x = (i) => pad + ((width - pad * 2) * i) / (known.length - 1);
   const y = (v) => height - pad - ((Math.min(hi, Math.max(lo, v)) - lo) / span) * (height - pad * 2);
   const pts = known.map((v, i) => [x(i), y(v)]);
@@ -252,8 +252,9 @@ export function Sparkline({ values, height = 30, width = 96, color = 'var(--tn-t
     return `C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${p2[0]},${p2[1]}`;
   }).join(' ');
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={cn('block shrink-0 overflow-visible', className)} aria-hidden="true">
-      <line x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} stroke="var(--tn-border)" strokeWidth="1" />
+    // Fluid: as wide as `width` at most, narrower when the card is (it scales down evenly).
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMaxYMax meet" style={{ width: '100%', maxWidth: width, height: 'auto' }}
+      className={cn('block min-w-0', className)} aria-hidden="true">
       <path d={d} fill="none" stroke={color} strokeOpacity="0.6" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={last[0]} cy={last[1]} r="3" fill="var(--tn-accent)" stroke="var(--tn-surface)" strokeWidth="1.5" />
     </svg>

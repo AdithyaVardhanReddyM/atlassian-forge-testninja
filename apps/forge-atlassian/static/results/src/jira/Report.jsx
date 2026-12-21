@@ -148,8 +148,8 @@ function Tile({ icon, label, value, unit, delta, spark, foot }) {
     <Card className="flex min-w-0 flex-col gap-1.5 p-4">
       <span className="flex items-center gap-1.5 text-xs font-medium text-muted [&_svg]:size-3.5">{icon}{label}</span>
       <div className="flex items-end justify-between gap-2">
-        <span className="text-[28px] font-bold leading-8 tracking-[-0.02em] tabular-nums text-fg">{value ?? '–'}{value != null && unit}</span>
-        {spark}
+        <span className="shrink-0 text-[28px] font-bold leading-8 tracking-[-0.02em] tabular-nums text-fg">{value ?? '–'}{value != null && unit}</span>
+        {spark && <span className="flex min-w-0 max-w-[96px] flex-1 justify-end pb-1">{spark}</span>}
       </div>
       {delta}
       {foot}
@@ -236,7 +236,7 @@ function A11ySummary({ a, days }) {
               ))}
             </ul>
           </div>
-          <Sparkline values={days.map((d) => (d.runs ? d.a11y : null)).slice(-14)} width={110} height={36} />
+          <span className="flex min-w-0 max-w-[110px] flex-1 justify-end"><Sparkline values={days.map((d) => (d.runs ? d.a11y : null)).slice(-14)} width={110} height={36} /></span>
         </div>
       ) : <Quiet>No pages audited in this period.</Quiet>}
     </ChartCard>
@@ -251,7 +251,7 @@ function VisualSummary({ v, days }) {
           <span className="text-[28px] font-bold leading-8 tabular-nums">{v.changed}<span className="ml-1.5 text-[13px] font-normal text-muted">pages changed</span></span>
           <span className="text-[13px] text-fg-2">{v.unexplained.length ? <><strong className="font-semibold text-danger-text">{v.unexplained.length}</strong> not explained or accepted yet</> : 'Every change explained or accepted'}</span>
         </div>
-        <Sparkline values={days.map((d) => (d.runs ? d.visual : null)).slice(-14)} width={110} height={36} />
+        <span className="flex min-w-0 max-w-[110px] flex-1 justify-end"><Sparkline values={days.map((d) => (d.runs ? d.visual : null)).slice(-14)} width={110} height={36} /></span>
       </div>
     </ChartCard>
   );
