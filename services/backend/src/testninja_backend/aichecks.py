@@ -223,7 +223,8 @@ async def ai_plan(body: PlanIn, ctx: Annotated[ForgeContext, Depends(forge_conte
         how=f"How to open it: {body.howToOpen}" if body.howToOpen else "",
         summary=ticket.get("summary") or "", context=(ticket.get("context") or "")[:2500],
         criteria="\n".join(f"- {c}" for c in ticket.get("criteria", [])[:20]) or "(none)",
-        docs=docs, n=n, personas="; ".join(personas)), max_tokens=6000)
+        docs=docs, n=n, personas="; ".join(personas)), max_tokens=6000,
+        site=ctx.installation_id)
     rules = [{"id": f"r{i}", "text": " ".join(str(r.get("text") or "").split())[:240]}
              for i, r in enumerate(answer.get("rules") or [], 1)
              if isinstance(r, dict) and str(r.get("text") or "").strip()][:8]

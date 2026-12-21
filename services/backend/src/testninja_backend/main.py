@@ -62,6 +62,7 @@ from .customers import router as customers_router
 from .audit import router as audit_router
 from .foryou import router as foryou_router
 from .charts import router as charts_router
+from .own_model import router as own_model_router
 from .forge_auth import ForgeContext, forge_context
 
 load_dotenv()
@@ -128,6 +129,7 @@ app.include_router(customers_router)
 app.include_router(audit_router)
 app.include_router(foryou_router)
 app.include_router(charts_router)
+app.include_router(own_model_router)
 
 
 ASSETS = Path(__file__).resolve().parent / "static"

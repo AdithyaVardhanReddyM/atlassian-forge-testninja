@@ -190,7 +190,7 @@ be fast", nothing that needs access to the database or another system.
 
 Answer JSON only: {{"criteria": ["...", "..."]}}"""
     try:
-        answer = await json_completion(prompt, max_tokens=3000)
+        answer = await json_completion(prompt, max_tokens=3000, site=installation_id)
     except Exception as err:  # noqa: BLE001
         log.warning("drafting criteria for %s failed: %s", ticket["key"], err)
         answer = {}

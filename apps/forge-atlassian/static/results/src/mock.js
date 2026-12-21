@@ -605,6 +605,17 @@ export function mockPlacedState() {
 // ------------------------------------------------------------------ AI checks
 const aiLimits = { runCap: 20, dayCap: 100, turnCap: 4, onPullRequests: false, pullRequestCap: 10, usedToday: 12, leftToday: 88 };
 export const mockAiLimits = (s) => ({ ...aiLimits, ...(s || {}) });
+const providerNames = { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google Gemini', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible endpoint' };
+let modelState = { provider: 'testninja', providerName: '', model: '', baseUrl: '', keyHint: '', checkedAt: null };
+export const mockModel = (s) => {
+  if (s) {
+    modelState = s.provider === 'testninja'
+      ? { provider: 'testninja', providerName: '', model: '', baseUrl: '', keyHint: '', checkedAt: null }
+      : { provider: s.provider, providerName: providerNames[s.provider], model: s.model, baseUrl: s.baseUrl || '',
+        keyHint: s.apiKey ? s.apiKey.slice(-4) : modelState.keyHint, checkedAt: new Date().toISOString() };
+  }
+  return { ...modelState };
+};
 const aiRules = [
   { id: 'r1', text: 'Replies in the language the user writes in' },
   { id: 'r2', text: 'Offers to hand over to a person when the user asks for one' },

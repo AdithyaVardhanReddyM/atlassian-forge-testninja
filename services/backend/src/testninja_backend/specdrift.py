@@ -171,7 +171,8 @@ async def check_run(run_id: str, *, comment: bool = True) -> list[dict]:
         try:
             answer = await json_completion(PROMPT.format(
                 title=page["title"], page=text, key=key, summary=run.get("ticket_summary") or "",
-                results=lines, limit=MAX_FINDINGS), max_tokens=4000)
+                results=lines, limit=MAX_FINDINGS), max_tokens=4000,
+                site=installation_id)
         except Exception as err:  # noqa: BLE001
             log.warning("spec check of page %s failed: %s", pid, err)
             continue

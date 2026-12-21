@@ -12,7 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { view } from '@forge/bridge';
 import {
-  Bell, BookOpen, Bot, Earth, FlaskConical, MessagesSquare, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
+  Bell, BookOpen, Bot, Cpu, Earth, FlaskConical, MessagesSquare, GitBranch, Globe, Palette, PenTool, Scale, ScanEye, ShieldCheck, Smartphone, User,
 } from 'lucide-react';
 import { getGitHub, listAccounts, listWorkspaces } from './api.js';
 import { cn } from '@/lib/utils';
@@ -33,6 +33,7 @@ import Checks from './settings/Checks.jsx';
 import DesignSettings from './settings/Design.jsx';
 import Places from './settings/Places.jsx';
 import AiLimits from './settings/AiLimits.jsx';
+import AiModel from './settings/AiModel.jsx';
 import Notifications from './settings/Notifications.jsx';
 
 export default function Settings() {
@@ -77,6 +78,7 @@ export default function Settings() {
       { value: 'mobile', label: 'Mobile', Icon: Smartphone },
     ] },
     { label: 'How it tests', items: [
+      { value: 'model', label: 'AI model', Icon: Cpu },
       { value: 'places', label: 'Places', Icon: Earth },
       { value: 'checks', label: 'Page checks', Icon: ScanEye },
       { value: 'ai', label: 'AI checks', Icon: MessagesSquare },
@@ -167,6 +169,7 @@ export default function Settings() {
                 <Previews active={tab === 'previews'} checkRequest={checkRequest} onProblems={setPreviewProblems} />
               </Tabs.Content>
               <Tabs.Content value="mobile" className="outline-none"><Mobile onOpenPreviews={() => setTab('previews')} /></Tabs.Content>
+              <Tabs.Content value="model" className="outline-none"><AiModel /></Tabs.Content>
               <Tabs.Content value="places" className="outline-none"><Places /></Tabs.Content>
               <Tabs.Content value="checks" className="outline-none"><Checks /></Tabs.Content>
               <Tabs.Content value="ai" className="outline-none"><AiLimits /></Tabs.Content>

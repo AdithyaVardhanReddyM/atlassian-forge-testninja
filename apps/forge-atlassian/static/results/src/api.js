@@ -132,6 +132,8 @@ export const aiRun = async (id, messages, places) => (DEV ? (await mock).mockAiR
 export const aiRunGet = async (runId) => (DEV ? (await mock).mockAiRun() : call('/forge/jira/ai/run/get', { runId }));
 export const getAiSettings = async () => (DEV ? (await mock).mockAiLimits() : call('/forge/settings/ai', {}));
 export const saveAiSettings = async (s) => (DEV ? (await mock).mockAiLimits(s) : call('/forge/settings/ai/save', s));
+export const getModelSettings = async () => (DEV ? (await mock).mockModel() : call('/forge/settings/model', {}));
+export const saveModelSettings = async (s) => (DEV ? (await mock).mockModel(s) : call('/forge/settings/model/save', s));
 export const listPlaces = async () => (DEV ? (await mock).mockPlaces() : call('/forge/jira/places', {}));
 export const savePlace = async (place) => (DEV ? (await mock).mockPlaces(place) : call('/forge/jira/places/save', place));
 export const deletePlace = async (id) => (DEV ? (await mock).mockPlaces(null, id) : call('/forge/jira/places/delete', { id }));

@@ -231,7 +231,8 @@ async def plan(body: KeyRef, ctx: Annotated[ForgeContext, Depends(forge_context)
     ticket = await read_ticket(ctx, tokens, body.issueKey)
     answer = await json_completion(PLAN.format(
         key=body.issueKey, summary=ticket.get("summary") or "",
-        body=_body_text(ticket)[:3000] or "(no description)", n=MAX_CHECKS), max_tokens=3000)
+        body=_body_text(ticket)[:3000] or "(no description)", n=MAX_CHECKS), max_tokens=3000,
+        site=ctx.installation_id)
     steps = [str(s).strip() for s in answer.get("steps") or [] if str(s).strip()][:8]
     criteria = [str(c).strip() for c in answer.get("criteria") or [] if str(c).strip()]
     criteria = criteria[:MAX_CHECKS]
@@ -361,7 +362,7 @@ async def after_run(run_id: str) -> None:
                 summary=ticket.get("summary") or "", body=_body_text(ticket)[:2000],
                 tried="; ".join(report.get("steps") or []) + " / "
                 + "; ".join(report.get("criteria") or []),
-                seen=seen[:800]), max_tokens=2000)
+                seen=seen[:800]), max_tokens=2000, site=installation_id)
             draft, kind = signed(answer.get("reply")), "more_info"
         except Exception:  # noqa: BLE001
             log.exception("drafting a reply for %s", key)
@@ -569,7 +570,8 @@ async def fixed(installation_id: str, key: str, pr: dict, run_id: str | None,
             or (pr.get("title") or "")
         answer = await json_completion(REPLY_FIXED.format(
             when="with our next release", summary=ticket.get("summary") or "",
-            body=_body_text(ticket)[:2000], fixed=fixed_what), max_tokens=2000)
+            body=_body_text(ticket)[:2000], fixed=fixed_what), max_tokens=2000,
+            site=installation_id)
         draft = signed(answer.get("reply"))
     except Exception:  # noqa: BLE001
         log.exception("drafting the fixed reply for %s", key)

@@ -60,6 +60,9 @@ Rules:
   item key.
 - "What's waiting for me?", "what should I review?": call my_reviews.
 - If you are asked something unrelated to testing, say what you can help with.
+- If you are asked which AI model or company you run on, say TestNinja uses its own model, or
+  the team's own provider when an admin chose one in TestNinja settings. Never name a model or
+  a model company.
 """
 
 # Follow-up questions offered under an answer, by the tool the answer used (the first that
@@ -98,10 +101,14 @@ MAX_CALLS = 8
 TIMEOUT_S = 45
 
 
-def build_model():
-    """The model through OpenRouter (default) or Vertex AI, chosen as the runner chooses it: an
-    OpenRouter id such as deepseek/deepseek-v4.1-flash-1214 (the default), or a bare Gemini name.
-    Only OpenRouter providers that neither keep nor train on the conversation are used."""
+def build_model(own: dict | None = None):
+    """The site's own model when it set one (own_model.py); otherwise the model through
+    OpenRouter (default) or Vertex AI, chosen as the runner chooses it: an OpenRouter id such as
+    deepseek/deepseek-v4.1-flash-1214 (the default), or a bare Gemini name. Only OpenRouter
+    providers that neither keep nor train on the conversation are used."""
+    if own:
+        from google.adk.models.lite_llm import LiteLlm
+        return LiteLlm(**own)
     name = (os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL")
             or "deepseek/deepseek-v4.1-flash-1214").strip()
     name = name if "/" in name else f"google/{name}"
@@ -417,7 +424,9 @@ async def _ask_model(ctx: ForgeContext, tokens: ForgeTokens, text: str, context_
         return json.dumps({"site": site, "questionsForYou": asked, "checksForYou": checks,
                            "waitingForAReviewer": waiting[:10]}, default=str)
 
-    agent = LlmAgent(name="testninja_chat", model=build_model(), instruction=INSTRUCTION,
+    from .own_model import site_model
+    agent = LlmAgent(name="testninja_chat", model=build_model(await site_model(installation)),
+                     instruction=INSTRUCTION,
                      tools=[failed_work_items, waiting_for_approval, work_item_results,
                             test_work_item, create_test_suite, run_test_suite, suite_results,
                             coverage_gaps, app_problems, explore_the_app, quality_chart,

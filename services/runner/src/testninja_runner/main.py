@@ -72,6 +72,19 @@ class Backend:
         r.raise_for_status()
         return r.json()
 
+    async def site_model(self) -> dict | None:
+        """The team's own model as LiteLLM options, or None for TestNinja's (also when the
+        backend is older and has no such route)."""
+        r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/model")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        own = r.json()
+        if not own.get("model"):
+            return None
+        return {"model": own["model"], "api_key": own["apiKey"],
+                **({"api_base": own["apiBase"]} if own.get("apiBase") else {})}
+
     async def password(self) -> str | None:
         r = await self.http.get(f"{self.base}/runner/runs/{self.run_id}/secret")
         return r.json().get("password") if r.status_code == 200 else None
@@ -251,6 +264,10 @@ async def test_run(backend: Backend) -> None:
     if inputs["state"] not in ("queued", "running"):
         log.info("run is %s; nothing to do", inputs["state"])
         return
+    global PRICE_IN, PRICE_OUT
+    from .agent import use_site_model
+    use_site_model(await backend.site_model())
+    PRICE_IN, PRICE_OUT = model_prices()
     if inputs.get("purpose") == "explore":
         from .explore import explore_run
         await explore_run(backend, inputs)
@@ -921,6 +938,11 @@ def plain_error(err: Exception) -> str:
     if "Sandbox" in name or "Daytona" in name:
         return ("The browser TestNinja tests in stopped working. Re-run it; if it keeps "
                 f"happening, TestNinja's logs have the details ({name}).")
+    from .agent import SITE_MODEL
+    if SITE_MODEL and any(k in name for k in ("Authentication", "PermissionDenied", "NotFound",
+                                              "RateLimit", "BadRequest")):
+        return ("Your AI provider refused TestNinja's request "
+                f"({name}). Check the key and model in TestNinja settings, AI model.")
     if any(k in name for k in ("HTTP", "Connect", "Timeout", "Network")):
         return ("TestNinja lost its connection to the browser or the model halfway. Re-run it "
                 f"({name}).")

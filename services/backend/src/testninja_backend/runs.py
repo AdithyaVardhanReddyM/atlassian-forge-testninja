@@ -213,7 +213,7 @@ async def present_run(run: dict, results: list[dict], evidence: dict, with_links
         "createdAt": run["created_at"].isoformat(),
         "startedAt": run["started_at"].isoformat() if run["started_at"] else None,
         "finishedAt": run["finished_at"].isoformat() if run["finished_at"] else None,
-        "model": run["model"], "modelCalls": run["model_calls"],
+        "modelCalls": run["model_calls"],
         "costUsd": float(run["cost_usd"] or 0), "browserActions": run["browser_actions"],
         "results": res,
         "live": bool(run.get("live")) and state in ("queued", "running"),

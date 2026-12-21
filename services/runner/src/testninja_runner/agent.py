@@ -106,13 +106,37 @@ PRICES = {
 OPENROUTER_PROVIDER = {"data_collection": "deny"}
 
 
+# The team's own model (settings → AI model), set once at the start of a run from the backend:
+# LiteLLM options {model, api_key, api_base?}. None: TestNinja's model, chosen by environment.
+# There is no fallback from the team's model to ours: the team chose where its screens go.
+SITE_MODEL: dict | None = None
+
+
+def use_site_model(own: dict | None) -> None:
+    global SITE_MODEL
+    SITE_MODEL = own or None
+
+
 def model_id() -> str:
+    if SITE_MODEL:
+        return SITE_MODEL["model"]
     name = (os.environ.get("TESTNINJA_MODEL") or DEFAULT_MODEL).strip()
     return name if "/" in name else f"google/{name}"
 
 
 def model_prices() -> tuple[float, float]:
-    """$ per million input and output tokens: TESTNINJA_PRICE_IN/OUT, else the list price."""
+    """$ per million input and output tokens: TESTNINJA_PRICE_IN/OUT, else the list price. For
+    the team's own model, LiteLLM's price list when it knows the model (the spending limit then
+    guards the team's bill), else the fallback's price."""
+    if SITE_MODEL:
+        try:
+            import litellm
+            info = litellm.get_model_info(SITE_MODEL["model"])
+            if info.get("input_cost_per_token") and info.get("output_cost_per_token"):
+                return info["input_cost_per_token"] * 1e6, info["output_cost_per_token"] * 1e6
+        except Exception as err:  # noqa: BLE001 - unknown to LiteLLM
+            log.info("no list price for %s (%s); using the fallback's", SITE_MODEL["model"], err)
+        return PRICES[FALLBACK_MODEL]
     given = os.environ.get("TESTNINJA_PRICE_IN"), os.environ.get("TESTNINJA_PRICE_OUT")
     if all(given):
         return float(given[0]), float(given[1])
@@ -121,6 +145,8 @@ def model_prices() -> tuple[float, float]:
 
 def litellm_model() -> tuple[str, dict]:
     """The model name and extra request options for LiteLLM (also used for screenshots)."""
+    if SITE_MODEL:
+        return SITE_MODEL["model"], {k: v for k, v in SITE_MODEL.items() if k != "model"}
     provider = os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter")
     if provider == "openrouter":
         return f"openrouter/{model_id()}", {"extra_body": {"provider": OPENROUTER_PROVIDER}}
@@ -130,7 +156,11 @@ def litellm_model() -> tuple[str, dict]:
 
 
 def build_model():
-    """The model through OpenRouter (default) or Vertex AI (Gemini only), chosen by environment."""
+    """The team's own model, else TestNinja's through OpenRouter (default) or Vertex AI (Gemini
+    only), chosen by environment."""
+    if SITE_MODEL:
+        name, extra = litellm_model()
+        return LiteLlm(model=name, **extra)
     if os.environ.get("TESTNINJA_MODEL_PROVIDER", "openrouter") == "vertex":
         os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
         return model_id().removeprefix("google/")

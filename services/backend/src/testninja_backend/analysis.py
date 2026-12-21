@@ -335,7 +335,7 @@ async def analyse_run(run_id: str, positions: list[int] | None = None) -> int:
                              f"{e['kind']}: {e['title']}" for e in events),
             diff_part=_diff_for_prompt(diff))
         try:
-            answer = await json_completion(prompt, max_tokens=4000)
+            answer = await json_completion(prompt, max_tokens=4000, site=installation_id)
         except Exception as err:
             log.warning("analysis of %s/%s failed: %s", run_id, p["position"], err)
             continue

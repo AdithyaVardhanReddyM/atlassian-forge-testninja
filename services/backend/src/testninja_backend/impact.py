@@ -95,9 +95,13 @@ async def load_litellm():
     return await asyncio.to_thread(importlib.import_module, "litellm")
 
 
-async def json_completion(prompt: str, max_tokens: int = 4000) -> dict:
-    """One model call that must answer JSON; {} when it does not."""
+async def json_completion(prompt: str, max_tokens: int = 4000, *,
+                          site: str | None = None) -> dict:
+    """One model call that must answer JSON; {} when it does not. With `site`, the site's own
+    model when it set one (own_model.py)."""
     litellm = await load_litellm()
+    from .own_model import site_model
+    own = await site_model(site)
     name = (os.environ.get("TESTNINJA_CHAT_MODEL") or os.environ.get("TESTNINJA_MODEL")
             or "deepseek/deepseek-v4.1-flash-1214").strip()
     name = name if "/" in name else f"google/{name}"
@@ -106,6 +110,8 @@ async def json_completion(prompt: str, max_tokens: int = 4000) -> dict:
     else:
         model, extra = f"openrouter/{name}", {"extra_body": {"provider": {"data_collection":
                                                                           "deny"}}}
+    if own:
+        model, extra = own["model"], {k: v for k, v in own.items() if k != "model"}
     # The model thinks before it answers, and the thinking counts against max_tokens: when it
     # runs out before the answer, ask once more with room to spare.
     for attempt in (1, 2):
@@ -186,7 +192,7 @@ async def analyze(conn, pr: dict, ticket: dict) -> dict | None:
                         for ref, t in refs.items()) or "(no suites yet)",
         max_picked=MAX_PICKED)
     try:
-        answer = await json_completion(prompt)
+        answer = await json_completion(prompt, site=installation)
     except Exception as err:
         log.warning("impact analysis failed: %s", err)
         answer = {}
