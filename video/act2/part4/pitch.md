@@ -1,0 +1,23 @@
+# Part 4 pitch: Beyond the pull request (Movelark)
+
+App: **Movelark**, book fitness classes at local studios with one membership (credits per month). Bitbucket (testninja1/movelark-web) + Vercel, Jira MOVE, JSM "Movelark Support", Confluence space MOVE, all on one-atlas.
+
+| # | Picture | Callout | Narration (short) |
+|---|---|---|---|
+| 0 | Chapter card: CONSUMER WEB APP · BITBUCKET · SERVICE DESK / Movelark | — | Movelark lets people book fitness classes at studios across the city with one membership. Code on Bitbucket, specs in Confluence, and members write to a support desk in Jira Service Management. |
+| 0b | Infographic: BEYOND THE PULL REQUEST (suites from specs · explorers · coverage gaps · customer reports) | — | AI writes code faster than anyone can test it, so testing each pull request isn't enough. TestNinja also tests the whole app every night, and what real customers report. |
+| 1 | Confluence spec → ••• → "Create a test suite with TestNinja" → proposed tests grouped by flow (Finding a class, Booking, Membership, Settings), each linked to its spec sentence → keep/drop → accept | Confluence page action / Proposed tests, grouped by flow | It reads the spec, uses the app like a tester, and proposes tests grouped by flow. You review them and keep the ones you want. |
+| 1b | Suite settings: every day, Chrome + Firefox + Safari → first run results → the suite's own Confluence page (→ Automation rule "When a version is created → Run TestNinja suite", if it works live) | Runs every night on 3 browsers / Its own Confluence page / Jira Automation | Every night on three browsers, with its own page next to the spec. Jira Automation runs it whenever a release is created. |
+| 2 | Infographic: EXPLORER AGENTS (5 strategies, never-touch rules, own account each) → App map › Explore: 5 explorers, "never touch: Change plan, Sign out" → the map filling in screen by screen | Explorer agents / App map | Five explorers, each with a strategy and things it must never touch, spread across the app; the map builds itself, a picture of every screen and the moves between them. |
+| 3 | Problems tab: e.g. "Pausing a membership answers 500", "Gift cards link is broken", "Heart buttons have no name" → File as Jira bug → the MOVE bug with its picture | Problems nobody ticketed / One click to Jira | They also find problems nobody wrote a ticket for. One click files each as a Jira bug with its picture. |
+| 4 | Coverage: "Settings: 2 of 5 controls tested; Language never changed" → pick gaps → Cover with TestNinja → new tests → the Language test fails (setting not kept) | Coverage map / Gaps become tests | It knows what no test touches. Pick the gaps, they become tests, and the first run finds the language setting isn't kept. |
+| 5 | Report tab (pass rate, new failures, flaky checks, causes) → Publish to Confluence → the page → Jira dashboard with TestNinja gadgets | Quality report / Confluence / Dashboard gadgets | The quality report for the retro, published to Confluence, and on the team's Jira dashboard. |
+| 6 | Infographic: REAL CUSTOMERS (reproduce · file · test the fix · reply) | — | And it listens to customers. |
+| 6a | Portal request from a member: "I cancelled two days ahead and lost my credit" → agent view, TestNinja panel: steps + checks → Reproduce → Reproduced, the recording plays → internal note | JSM · customer request / Reproduced on the live site | TestNinja turns her words into steps, reproduces it on the live site, and adds the recording as an internal note. |
+| 6b | File the bug in MOVE → bug with steps, recording, checks as acceptance criteria | Bug with the customer's checks | The bug lands in the dev backlog with her checks as acceptance criteria. |
+| 6c | Bitbucket fix PR (one line) → TestNinja card and merge check "3 of 3 passed" → approve → merge | Fix tested and approved | The fix is tested against exactly what she needed, approved and merged. |
+| 6d | Back on the request: internal note (PR, 3 of 3, approver) + drafted "Fixed" reply → agent edits, sends → portal shows it | Drafted reply | Support sends "fixed" with confidence. |
+| 6e | Second request "Saturday classes don't show" → not reproduced → drafted reply asking for details | Not reproduced | When it can't reproduce it, it drafts a reply asking for details. |
+| 7 | Infographic: SET UP IN UNDER A MINUTE → Settings: Check my setup ✓, the two-line CI step, Test accounts → end card | — | Connect your code host, check your setup, add two lines to CI and a test account. Then end card. |
+
+Rules kept: no zoom, boxes after motion stops, real clicks, slow scrolls, recordings play, Mike voice, afro-wave bed with no gaps.

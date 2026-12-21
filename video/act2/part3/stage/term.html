@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset=utf-8><title>tillvane — zsh</title>
+<style>
+html,body{margin:0;height:100%;background:#1b1d21}
+body{display:flex;flex-direction:column;font:21px/1.5 "SF Mono",Menlo,monospace;color:#d7dae0}
+.bar{height:38px;flex:none;background:#2a2d33;display:flex;align-items:center;padding:0 16px;gap:8px;border-bottom:1px solid #111}
+.bar i{width:13px;height:13px;border-radius:50%;display:inline-block;background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar span{flex:1;text-align:center;color:#9aa0a8;font:600 14px -apple-system,system-ui,sans-serif;margin-right:60px}
+#out{flex:1;overflow:hidden;padding:18px 26px;white-space:pre-wrap;word-break:break-word}
+.d{color:#7d838c}.b{font-weight:700}.g{color:#7ccf8a}.r{color:#ff7b72}.c{color:#6cc7e8}.y{color:#e5c07b}
+.cur{display:inline-block;width:11px;height:22px;background:#d7dae0;vertical-align:-4px;animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+</style></head><body><div class=bar><i></i><i></i><i></i><span>tillvane — zsh — 120×36</span></div><div id=out></div>
+<script>
+const out = document.getElementById('out');
+const map = {'2':'d','1':'b','32':'g','31':'r','36':'c','33':'y'};
+function ansi(t){ let html='', open=[]; const parts = t.split(/\x1b\[([0-9;]*)m/);
+  parts.forEach((p,i)=>{ if(i%2===0){ html += p.replace(/&/g,'&amp;').replace(/</g,'&lt;'); } else {
+    if(p==='0'||p===''){ html += '</span>'.repeat(open.length); open=[]; } else { p.split(';').forEach(c=>{ if(map[c]){ html+=`<span class=${map[c]}>`; open.push(c);} }); } } });
+  return html + '</span>'.repeat(open.length); }
+let shown = '', cmdDone = false;
+const prompt = '\x1b[2m~/tillvane\x1b[0m \x1b[36m(feature/TILL-12-recurring-invoices)\x1b[0m $ ';
+const cmd = 'coding-agent "TestNinja found failures on TILL-12. Fix them, push, and keep going until TestNinja passes it. The month-end date bug is a known issue (TILL-15), leave it."';
+let typed = '';
+function render(log){ out.innerHTML = ansi(prompt + typed) + (cmdDone ? '\n\n' + ansi(log) : '') + '<span class=cur></span>'; out.scrollTop = out.scrollHeight; }
+async function main(){
+  while(!(await fetch('go?'+Date.now()).then(r=>r.ok).catch(()=>false))) { render(''); await new Promise(r=>setTimeout(r,400)); }
+  await new Promise(r=>setTimeout(r,2200));
+  for (const ch of cmd){ typed += ch; render(''); await new Promise(r=>setTimeout(r,26)); }
+  await new Promise(r=>setTimeout(r,700)); cmdDone = true;
+  while(true){ const log = await fetch('agent.log?'+Date.now()).then(r=>r.ok?r.text():'').catch(()=>''); render(log); await new Promise(r=>setTimeout(r,250)); }
+}
+main();
+</script></body></html>

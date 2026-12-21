@@ -1,0 +1,111 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #efe7db; }
+    #s4-win { position: absolute; left: 420px; top: 64px; width: 1440px; height: 948px; border-radius: 16px; overflow: hidden; background: #fbf8f3; box-shadow: 0 30px 80px rgba(40, 30, 20, 0.18), 0 2px 6px rgba(40, 30, 20, 0.08); }
+    #s4-win .bar { position: absolute; left: 0; top: 0; width: 1440px; height: 48px; background: #f4efe7; border-bottom: 1px solid #e3dacd; }
+    #s4-win .url { position: absolute; top: 8px; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 18px; border-radius: 999px; background: #fff; border: 1px solid #e6ddd0; color: #4a423a; font-size: 17px; font-weight: 500; }
+    #s4-url-a { left: 655px; }
+    #s4-url-b { left: 616px; }
+    #s4-win .url svg { width: 14px; height: 14px; }
+    #s4-win img.shot { position: absolute; left: 0; top: 48px; width: 1440px; height: 900px; }
+    .s4-hl { position: absolute; border-radius: 12px; border: 3px solid #22a06b; }
+    .s4-hl.bad { border-color: #e5484d; }
+    .s4-should { position: absolute; left: 548px; top: 606px; height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 999px; background: #e5484d; color: #fff; font-size: 21px; font-weight: 800; white-space: nowrap; }
+    .s4-day { position: absolute; left: 64px; top: 150px; font-size: 34px; font-weight: 700; color: #7a6f63; }
+    .s4-time { position: absolute; left: 60px; top: 196px; font-size: 82px; font-weight: 900; letter-spacing: -0.03em; color: #1f1b16; }
+    .s4-bags { position: absolute; left: 284px; top: 106px; width: 110px; height: 110px; }
+    .s4-sub { position: absolute; left: 64px; top: 330px; width: 330px; font-size: 34px; line-height: 1.22; font-weight: 800; color: #1f1b16; letter-spacing: -0.01em; }
+    .s4-sub span { display: inline-block; }
+    .s4-sub .muted { color: #7a6f63; font-weight: 700; }
+    .s4-maya { position: absolute; left: 62px; top: 772px; width: 230px; height: 230px; }
+    .s4-bubble { position: absolute; left: 48px; top: 628px; background: #fff; color: #1f1b16; font-size: 30px; line-height: 1.25; font-weight: 700; padding: 18px 24px 20px; border-radius: 22px; box-shadow: 0 12px 30px rgba(31, 27, 22, 0.16); white-space: nowrap; }
+    .s4-bubble::after { content: ""; position: absolute; left: 92px; bottom: -14px; border-left: 14px solid transparent; border-right: 14px solid transparent; border-top: 16px solid #fff; }
+    .s4-cursor { position: absolute; left: 0; top: 0; width: 54px; height: 66px; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.25)); }
+  </style>
+  <div id="root" data-composition-id="s4" data-width="1920" data-height="1080">
+    <div id="s4-win">
+      <div class="bar">
+        <div class="url" id="s4-url-a" data-layout-ignore><svg viewBox="0 0 24 24" fill="none" stroke="#6b6157" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>easenook.com</div>
+        <div class="url" id="s4-url-b" data-layout-ignore><svg viewBox="0 0 24 24" fill="none" stroke="#6b6157" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>easenook.com/checkout</div>
+      </div>
+      <img class="shot" id="s4-home" src="assets/shots/home-fri.png" alt="" />
+      <img class="shot" id="s4-co00" src="assets/shots/co-00.png" alt="" />
+      <img class="shot" id="s4-co01" src="assets/shots/co-01.png" alt="" />
+      <img class="shot s4-type" id="s4-t1" src="assets/shots/co-type-01.png" alt="" />
+      <img class="shot s4-type" id="s4-t2" src="assets/shots/co-type-02.png" alt="" />
+      <img class="shot s4-type" id="s4-t3" src="assets/shots/co-type-03.png" alt="" />
+      <img class="shot s4-type" id="s4-t4" src="assets/shots/co-type-04.png" alt="" />
+      <img class="shot s4-type" id="s4-t5" src="assets/shots/co-type-05.png" alt="" />
+      <img class="shot s4-type" id="s4-t6" src="assets/shots/co-type-06.png" alt="" />
+      <img class="shot s4-type" id="s4-t7" src="assets/shots/co-type-07.png" alt="" />
+      <img class="shot s4-type" id="s4-t8" src="assets/shots/co-type-08.png" alt="" />
+      <img class="shot" id="s4-hover" src="assets/shots/co-apply-hover.png" alt="" />
+      <img class="shot" id="s4-applied" src="assets/shots/co-applied.png" alt="" />
+      <div class="s4-hl" id="s4-hl-pill" style="left: 823px; top: 432px; width: 442px; height: 56px"></div>
+      <div class="s4-hl" id="s4-hl-disc" style="left: 823px; top: 559px; width: 442px; height: 46px"></div>
+      <div class="s4-hl bad" id="s4-hl-total" style="left: 823px; top: 598px; width: 442px; height: 60px"></div>
+      <div class="s4-hl bad" id="s4-hl-pay" style="left: 823px; top: 660px; width: 442px; height: 70px"></div>
+      <div class="s4-should" id="s4-should">Should be $96.00 →</div>
+    </div>
+
+    <div class="s4-day" id="s4-day">Friday</div>
+    <div class="s4-time" id="s4-time">9:00 AM</div>
+    <img class="s4-bags" id="s4-bags" src="assets/stickers/bags.png" alt="" />
+    <div class="s4-sub" id="s4-sub"><span>The</span> <span>Winter</span> <span>Sale</span> <span class="muted">is</span> <span class="muted">live</span></div>
+
+    <div class="s4-bubble" id="s4-bubble-a">Ooh, 20% off!</div>
+    <div class="s4-bubble" id="s4-bubble-b">Wait… still $120?</div>
+    <img class="s4-maya" id="s4-maya" src="assets/stickers/maya.png" alt="" />
+    <img class="s4-maya" id="s4-maya-sad" src="assets/stickers/cust-4.png" alt="" />
+
+    <svg class="s4-cursor" id="s4-cursor" viewBox="0 0 54 66"><path d="M6 4 L6 52 L18 41 L26 60 L34 56 L26 38 L42 38 Z" fill="#111" stroke="#fff" stroke-width="3.5" stroke-linejoin="round" /></svg>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const show = (sel, at, dur = 0.01) => tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: dur, ease: "none" }, at);
+      // Friday, 9 a.m. The real home page, the sale live.
+      tl.fromTo("#s4-win", { opacity: 0, y: 26, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, 0);
+      tl.fromTo("#s4-day", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.2);
+      tl.fromTo("#s4-time", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.34);
+      tl.fromTo("#s4-sub span", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.14, ease: "power4.out", stagger: 0.08 }, 2.25);
+      tl.fromTo("#s4-bags", { scale: 0.3, rotation: 16, opacity: 0 }, { scale: 1, rotation: 0, opacity: 1, duration: 0.55, ease: "back.out(1.7)" }, 2.3);
+      // Checkout with two items in the bag.
+      tl.set("#s4-url-b", { opacity: 0 }, 0);
+      tl.set("#s4-url-a", { opacity: 0 }, 3.4);
+      tl.set("#s4-url-b", { opacity: 1 }, 3.4);
+      show("#s4-co00", 3.4, 0.15);
+      // Maya, a customer.
+      tl.fromTo("#s4-maya", { scale: 0.2, opacity: 0, transformOrigin: "50% 85%" }, { scale: 1, opacity: 1, duration: 0.6, ease: "back.out(1.7)" }, 4.55);
+      tl.fromTo("#s4-bubble-a", { scale: 0.5, opacity: 0, transformOrigin: "30% 100%" }, { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.5)" }, 4.78);
+      // The cursor clicks the discount field and types WINTER20.
+      tl.fromTo("#s4-cursor", { x: 1960, y: 1120 }, { x: 1411, y: 523, duration: 0.6, ease: "power3.out" }, 4.3);
+      tl.to("#s4-cursor", { scale: 0.86, duration: 0.06, transformOrigin: "10% 6%", yoyo: true, repeat: 1 }, 4.93);
+      show("#s4-co01", 4.95);
+      ["#s4-t1", "#s4-t2", "#s4-t3", "#s4-t4", "#s4-t5", "#s4-t6", "#s4-t7", "#s4-t8"].forEach((id, i) => show(id, 5.02 + i * 0.12));
+      // Apply.
+      tl.to("#s4-cursor", { x: 1629, y: 523, duration: 0.26, ease: "power2.inOut" }, 6.0);
+      show("#s4-hover", 6.25);
+      tl.to("#s4-cursor", { scale: 0.86, duration: 0.06, transformOrigin: "10% 6%", yoyo: true, repeat: 1 }, 6.28);
+      show("#s4-applied", 6.32);
+      tl.to("#s4-cursor", { x: 1790, y: 960, opacity: 0, duration: 0.35, ease: "power2.in" }, 6.45);
+      // Punch in on the order summary.
+      tl.to(["#s4-day", "#s4-time", "#s4-sub", "#s4-bags"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 6.4);
+      tl.set("#s4-win", { transformOrigin: "0 0" }, 0);
+      tl.to("#s4-win", { x: -938, y: -227, scale: 1.55, duration: 0.65, ease: "power2.inOut" }, 6.55);
+      // The discount shows up...
+      tl.fromTo("#s4-hl-pill", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 7.0);
+      tl.fromTo("#s4-hl-disc", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 7.2);
+      // ...the total doesn't change.
+      tl.fromTo("#s4-hl-total", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 8.3);
+      tl.fromTo("#s4-should", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 8.95);
+      tl.fromTo("#s4-hl-pay", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 9.15);
+      // Maya's face falls.
+      tl.to("#s4-bubble-a", { opacity: 0, scale: 0.8, duration: 0.15, ease: "power2.in" }, 9.2);
+      tl.to("#s4-maya", { opacity: 0, scaleY: 0.85, duration: 0.12, ease: "power2.in" }, 9.25);
+      tl.fromTo("#s4-maya-sad", { opacity: 0, scaleY: 0.85, transformOrigin: "50% 100%" }, { opacity: 1, scaleY: 1, duration: 0.4, ease: "back.out(2.2)" }, 9.32);
+      tl.fromTo("#s4-bubble-b", { scale: 0.5, opacity: 0, transformOrigin: "30% 100%" }, { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.5)" }, 9.45);
+      window.__timelines["s4"] = tl;
+    })();
+  </script>
+</template>

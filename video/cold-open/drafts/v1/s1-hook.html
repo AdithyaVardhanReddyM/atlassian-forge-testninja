@@ -1,0 +1,64 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #efe7db; }
+    #s1-win { position: absolute; left: 420px; top: 64px; width: 1440px; height: 948px; border-radius: 16px; overflow: hidden; background: #fbf8f3; box-shadow: 0 30px 80px rgba(40, 30, 20, 0.18), 0 2px 6px rgba(40, 30, 20, 0.08); }
+    #s1-win .bar { height: 48px; background: #f4efe7; border-bottom: 1px solid #e3dacd; display: flex; align-items: center; justify-content: center; }
+    #s1-win .url { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 18px; border-radius: 999px; background: #fff; border: 1px solid #e6ddd0; color: #4a423a; font-size: 17px; font-weight: 500; }
+    #s1-win .url svg { width: 14px; height: 14px; }
+    #s1-win img.shot { position: absolute; left: 0; top: 48px; width: 1440px; height: 900px; }
+    .s1-day { position: absolute; left: 64px; top: 150px; font-size: 34px; font-weight: 700; color: #7a6f63; }
+    .s1-time { position: absolute; left: 60px; top: 196px; font-size: 82px; font-weight: 900; letter-spacing: -0.03em; color: #1f1b16; }
+    .s1-clock { position: absolute; left: 286px; top: 112px; width: 104px; height: 104px; }
+    .s1-sub { position: absolute; left: 64px; top: 330px; width: 330px; font-size: 34px; line-height: 1.22; font-weight: 800; color: #1f1b16; letter-spacing: -0.01em; }
+    .s1-sub span { display: inline-block; }
+    .s1-sub .muted { color: #7a6f63; font-weight: 700; }
+    .s1-sam { position: absolute; left: 70px; top: 760px; width: 240px; height: 240px; }
+    .s1-bubble { position: absolute; left: 56px; top: 600px; width: 340px; background: #fff; color: #1f1b16; font-size: 30px; line-height: 1.25; font-weight: 700; padding: 18px 24px 20px; border-radius: 22px; box-shadow: 0 12px 30px rgba(31, 27, 22, 0.16); }
+    .s1-bubble::after { content: ""; position: absolute; left: 92px; bottom: -14px; border-left: 14px solid transparent; border-right: 14px solid transparent; border-top: 16px solid #fff; }
+    .s1-dark { position: absolute; inset: 0; background: #14161b; }
+  </style>
+  <div id="root" data-composition-id="s1" data-width="1920" data-height="1080">
+    <div id="s1-win">
+      <div class="bar">
+        <div class="url" data-layout-ignore>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#6b6157" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
+          easenook.com
+        </div>
+      </div>
+      <img class="shot" src="assets/shots/home-thu.png" alt="" />
+    </div>
+
+    <div class="s1-day" id="s1-day">Thursday</div>
+    <div class="s1-time" id="s1-time">4:12 PM</div>
+    <img class="s1-clock" id="s1-clock" src="assets/stickers/clock.png" alt="" />
+    <div class="s1-sub" id="s1-sub">
+      <span>Winter</span> <span>Sale</span> <span class="muted">starts</span> <span class="muted">tomorrow</span>
+    </div>
+
+    <div class="s1-bubble" id="s1-bubble">Promo codes at checkout? On it.</div>
+    <img class="s1-sam" id="s1-sam" src="assets/stickers/sam.png" alt="" />
+
+    <div class="s1-dark" id="s1-dark"></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // The world: the real Easenook home page, on Thursday.
+      tl.fromTo("#s1-win", { scale: 1.045, transformOrigin: "50% 40%" }, { scale: 1, duration: 0.9, ease: "expo.out" }, 0);
+      tl.fromTo("#s1-day", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.15);
+      tl.fromTo("#s1-time", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.3);
+      tl.fromTo("#s1-clock", { scale: 0.3, rotation: -18, opacity: 0 }, { scale: 1, rotation: 0, opacity: 1, duration: 0.55, ease: "back.out(1.7)" }, 0.42);
+      // "Easenook's Winter Sale launches tomorrow."
+      tl.fromTo("#s1-sub span", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.14, ease: "power4.out", stagger: 0.09 }, 1.72);
+      // Sam pops in.
+      tl.fromTo("#s1-sam", { scale: 0.2, opacity: 0, transformOrigin: "50% 85%" }, { scale: 1, opacity: 1, duration: 0.6, ease: "back.out(1.7)" }, 0.95);
+      tl.fromTo("#s1-bubble", { scale: 0.5, opacity: 0, transformOrigin: "30% 100%" }, { scale: 1, opacity: 1, duration: 0.42, ease: "back.out(1.5)" }, 1.15);
+      // Zoom through Sam's laptop into his editor.
+      tl.to(["#s1-win", "#s1-day", "#s1-time", "#s1-clock", "#s1-sub", "#s1-bubble"], { opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 3.92);
+      tl.set("#s1-sam", { transformOrigin: "52% 80%" }, 3.94);
+      tl.to("#s1-sam", { scale: 14, x: 765, y: -412, duration: 0.55, ease: "power3.in" }, 3.95);
+      tl.fromTo("#s1-dark", { opacity: 0 }, { opacity: 1, duration: 0.16, ease: "power2.in" }, 4.36);
+      window.__timelines["s1"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,127 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #14161b; color: #d8dee9; }
+    .s2-head { position: absolute; left: 60px; top: 32px; width: 1800px; height: 100px; background: #fff; color: #1f1b16; border-radius: 18px; display: flex; align-items: center; padding: 0 30px; gap: 20px; }
+    .s2-head img { width: 64px; height: 64px; }
+    .s2-head-title { font-size: 32px; font-weight: 800; letter-spacing: -0.01em; }
+    .s2-head-sub { font-size: 21px; font-weight: 500; color: #6b6157; margin-top: 4px; }
+    .s2-pill { position: absolute; right: 30px; top: 29px; height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-radius: 999px; font-size: 21px; font-weight: 700; white-space: nowrap; }
+    .s2-pill svg { width: 20px; height: 20px; }
+    .s2-pill.run { background: #fff4d6; color: #8a5a00; }
+    .s2-pill.ok { background: #dcf5e7; color: #156c43; }
+    .s2-pill.merged { background: #1b7f52; color: #fff; }
+    .s2-diff { position: absolute; left: 60px; top: 160px; width: 1110px; height: 890px; background: #1a1d23; border-radius: 18px; overflow: hidden; }
+    .s2-file { height: 60px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid #262a32; font-family: "JetBrains Mono", monospace; font-size: 20px; color: #c9d1dc; }
+    .s2-lines { position: relative; padding-top: 10px; font-family: "JetBrains Mono", monospace; font-size: 19px; line-height: 33px; }
+    .s2-l { white-space: pre; padding-left: 20px; color: #b9c2cf; height: 33px; }
+    .s2-l.h { color: #8d9cb8; background: #1d222b; }
+    .s2-l.a { background: #183326; color: #a9eec2; }
+    .s2-l.d { background: #3a1d21; color: #f2b3b6; }
+    .s2-scan { position: absolute; left: 0; right: 0; top: 10px; height: 33px; background: rgba(255, 255, 255, 0.07); border-left: 4px solid #8fb8f7; }
+    .s2-checks { position: absolute; left: 1200px; top: 160px; width: 660px; height: 890px; }
+    .s2-checks-title { font-size: 30px; font-weight: 800; color: #eef1f5; padding: 10px 6px 0; display: flex; justify-content: space-between; }
+    .s2-checks-title span { color: #8d96a5; font-weight: 600; }
+    .s2-row { position: absolute; left: 0; width: 660px; height: 200px; display: flex; align-items: center; gap: 24px; padding: 0 24px; background: #1a1d23; border-radius: 18px; }
+    .s2-av { position: relative; width: 120px; height: 120px; flex: none; }
+    .s2-av img.main { width: 120px; height: 120px; }
+    .s2-av img.badge { position: absolute; right: -10px; bottom: -6px; width: 58px; height: 58px; }
+    .s2-row-t { font-size: 32px; font-weight: 800; color: #eef1f5; }
+    .s2-row-s { font-size: 24px; font-weight: 500; color: #b3bbc6; margin-top: 8px; line-height: 1.3; width: 360px; }
+    .s2-row-s.mono { font-family: "JetBrains Mono", monospace; font-size: 22px; color: #a9eec2; }
+    .s2-status { position: absolute; right: 28px; top: 72px; width: 56px; height: 56px; }
+    .s2-spin { position: absolute; inset: 0; border-radius: 50%; border: 5px solid #333a46; border-top-color: #e3b341; }
+    .s2-tick { position: absolute; inset: 0; border-radius: 50%; background: #22a06b; display: grid; place-items: center; }
+    .s2-tick svg { width: 32px; height: 32px; }
+  </style>
+  <div id="root" data-composition-id="s2" data-width="1920" data-height="1080">
+    <div class="s2-head" id="s2-head">
+      <img src="assets/stickers/bot.png" alt="" />
+      <div>
+        <div class="s2-head-title">SHOP-214: Promo codes at checkout</div>
+        <div class="s2-head-sub">#482 · opened by a coding agent · feature/SHOP-214-promo-codes into main</div>
+      </div>
+      <div class="s2-pill run" id="s2-pill-run">Checks running</div>
+      <div class="s2-pill ok" id="s2-pill-ok"><svg viewBox="0 0 24 24" fill="none" stroke="#156c43" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>All checks passed</div>
+      <div class="s2-pill merged" id="s2-pill-merged"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2" /><circle cx="6" cy="19" r="2.2" /><circle cx="18" cy="12" r="2.2" /><path d="M6 7.2v9.6M6 9c0 3 4 3 9.8 3" /></svg>Merged into main</div>
+    </div>
+
+    <div class="s2-diff" id="s2-diff">
+      <div class="s2-file"><span>src/checkout/OrderSummary.jsx</span><span><span style="color:#3ccf8e">+4</span> <span style="color:#f07178">−2</span></span></div>
+      <div class="s2-lines">
+        <div class="s2-scan" id="s2-scan"></div>
+        <div class="s2-l h">@@ -1,5 +1,6 @@</div>
+        <div class="s2-l">  import { useMemo } from 'react';</div>
+        <div class="s2-l">  import { computeTotals, formatMoney } from '../cart/cart.js';</div>
+        <div class="s2-l a">+ import PromoCodeField from './PromoCodeField.jsx';</div>
+        <div class="s2-l h">@@ -10,8 +11,8 @@</div>
+        <div class="s2-l d">- export default function OrderSummary({ items, onPay }) {</div>
+        <div class="s2-l d">-   const totals = useMemo(() =&gt; computeTotals(items), [items]);</div>
+        <div class="s2-l a">+ export default function OrderSummary({ items, promo, …, onPay }) {</div>
+        <div class="s2-l a">+   const totals = useMemo(() =&gt; computeTotals(items, promo), [items, promo]);</div>
+        <div class="s2-l">  </div>
+        <div class="s2-l">    return (</div>
+        <div class="s2-l h">@@ -31,9 +32,11 @@</div>
+        <div class="s2-l">        &lt;/ul&gt;</div>
+        <div class="s2-l a">+       &lt;PromoCodeField subtotal={totals.subtotal} promo={promo} … /&gt;</div>
+        <div class="s2-l">        &lt;dl className="summary-rows"&gt;</div>
+        <div class="s2-l">          &lt;Row label="Subtotal" value={formatMoney(totals.subtotal)} /&gt;</div>
+        <div class="s2-l">          &lt;Row label="Shipping" value={…} /&gt;</div>
+        <div class="s2-l a">+         {promo &amp;&amp; &lt;Row label={`Discount · ${promo.code}`} value={…promo.discount} /&gt;}</div>
+        <div class="s2-l">          &lt;Row label="Total" value={formatMoney(totals.total)} strong /&gt;</div>
+        <div class="s2-l">        &lt;/dl&gt;</div>
+        <div class="s2-l">        &lt;button … onClick={() =&gt; onPay(totals.total)}&gt;</div>
+        <div class="s2-l">          Pay {formatMoney(totals.total)}</div>
+        <div class="s2-l">        &lt;/button&gt;</div>
+      </div>
+    </div>
+
+    <div class="s2-checks">
+      <div class="s2-checks-title">Checks <span>3 checks</span></div>
+      <div class="s2-row" id="s2-row-1" style="top: 100px">
+        <div class="s2-av"><img class="main" src="assets/stickers/bot.png" alt="" /></div>
+        <div><div class="s2-row-t">AI code review</div><div class="s2-row-s">“Discount math is correct. No issues found.”</div></div>
+        <div class="s2-status"><div class="s2-spin" id="s2-spin-1"></div><div class="s2-tick" id="s2-tick-1"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div>
+      </div>
+      <div class="s2-row" id="s2-row-2" style="top: 340px">
+        <div class="s2-av"><img class="main" src="assets/stickers/tube.png" alt="" /></div>
+        <div><div class="s2-row-t">Unit tests</div><div class="s2-row-s mono">✓ applyPromo · 6 passed</div></div>
+        <div class="s2-status"><div class="s2-spin" id="s2-spin-2"></div><div class="s2-tick" id="s2-tick-2"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div>
+      </div>
+      <div class="s2-row" id="s2-row-3" style="top: 580px">
+        <div class="s2-av"><img class="main" src="assets/stickers/riley-tech.png" alt="" /><img class="badge" src="assets/stickers/thumbs-up.png" alt="" /></div>
+        <div><div class="s2-row-t">Riley approved</div><div class="s2-row-s">“Looks good to me.”</div></div>
+        <div class="s2-status"><div class="s2-spin" id="s2-spin-3"></div><div class="s2-tick" id="s2-tick-3"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const check = (n, at) => {
+        tl.to(`#s2-spin-${n}`, { opacity: 0, duration: 0.1 }, at);
+        tl.fromTo(`#s2-tick-${n}`, { scale: 0.2, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.45, ease: "back.out(2)" }, at);
+      };
+      // The pull request page blurs in on the cut.
+      tl.fromTo("#s2-head", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0);
+      tl.fromTo("#s2-diff", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "power4.out" }, 0.04);
+      // "A coding agent adds promo codes": the checks queue up, spinning.
+      [1, 2, 3].forEach((n, i) => {
+        tl.fromTo(`#s2-row-${n}`, { opacity: 0, x: 60, filter: "blur(6px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, 0.3 + i * 0.07);
+        tl.fromTo(`#s2-spin-${n}`, { rotation: 0 }, { rotation: 1080, duration: 4.2, ease: "none" }, 0.3);
+      });
+      // Reviewers read the diff: a reading bar walks the changed lines.
+      tl.fromTo("#s2-scan", { y: 0 }, { y: 33 * 20, duration: 4.4, ease: "none" }, 0.2);
+      // "AI review, tests, approval..."
+      check(1, 2.08);
+      check(2, 3.0);
+      check(3, 3.68);
+      // "...every check passes."
+      tl.set("#s2-pill-run", { opacity: 0 }, 4.22);
+      tl.fromTo("#s2-pill-ok", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 4.22);
+      tl.to("#s2-scan", { opacity: 0, duration: 0.2 }, 4.3);
+      tl.set("#s2-pill-ok", { opacity: 0 }, 4.9);
+      tl.fromTo("#s2-pill-merged", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 4.9);
+      window.__timelines["s2"] = tl;
+    })();
+  </script>
+</template>

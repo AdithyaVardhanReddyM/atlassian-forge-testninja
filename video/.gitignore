@@ -1,0 +1,18 @@
+# Video work stays local except its source: footage, audio, renders, frames, logs and the
+# browser profiles used for filming (they hold sign-in cookies) are never committed.
+*
+!*/
+!*.py
+!*.sh
+!*.html
+!*.md
+!*.css
+!*.js
+!*.mjs
+!lines.json
+!.gitignore
+**/.chrome/**
+**/chrome-prof*/**
+**/node_modules/**
+**/raw/**
+**/renders/**

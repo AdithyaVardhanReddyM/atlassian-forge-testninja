@@ -1,0 +1,60 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #efe7db; color: #1f1b16; }
+    .s5-time { position: absolute; left: 80px; top: 118px; display: flex; align-items: center; gap: 16px; font-size: 34px; font-weight: 700; color: #7a6f63; }
+    .s5-time img { width: 72px; height: 72px; }
+    .s5-count { position: absolute; left: 70px; top: 196px; font-size: 230px; font-weight: 900; letter-spacing: -0.05em; color: #d23a3f; line-height: 1; font-variant-numeric: tabular-nums; }
+    .s5-money { position: absolute; left: 706px; top: 206px; width: 150px; height: 150px; }
+    .s5-cap { position: absolute; left: 80px; top: 448px; width: 760px; font-size: 52px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+    .s5-sev { position: absolute; left: 80px; top: 600px; height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 22px 0 12px; border-radius: 999px; background: #c5303a; color: #fff; font-size: 25px; font-weight: 800; white-space: nowrap; }
+    .s5-sev img { width: 48px; height: 48px; }
+    .s5-face { position: absolute; top: 790px; width: 210px; height: 210px; }
+    .s5-inbox-t { position: absolute; left: 960px; top: 112px; font-size: 30px; font-weight: 800; display: flex; gap: 14px; align-items: center; }
+    .s5-inbox-t span { background: #d23a3f; color: #fff; font-size: 20px; padding: 4px 12px; border-radius: 999px; }
+    .s5-msg { position: absolute; left: 960px; width: 880px; height: 156px; background: #fff; border-radius: 20px; box-shadow: 0 16px 40px rgba(40, 30, 20, 0.12); display: flex; align-items: center; gap: 22px; padding: 0 28px 0 20px; }
+    .s5-msg img { width: 108px; height: 108px; flex: none; }
+    .s5-who { font-size: 22px; font-weight: 700; color: #7a6f63; }
+    .s5-who b { color: #1f1b16; }
+    .s5-text { font-size: 31px; font-weight: 700; margin-top: 6px; letter-spacing: -0.01em; }
+  </style>
+  <div id="root" data-composition-id="s5" data-width="1920" data-height="1080">
+    <div class="s5-time" id="s5-time"><img src="assets/stickers/clock.png" alt="" />Friday · 12:04 PM</div>
+    <div class="s5-count" id="s5-count">0</div>
+    <img class="s5-money" id="s5-money" src="assets/stickers/money.png" alt="" />
+    <div class="s5-cap" id="s5-cap">orders charged full price</div>
+    <div class="s5-sev" id="s5-sev"><img src="assets/stickers/siren.png" alt="" />SEV-1 · Discount missing from order total</div>
+    <img class="s5-face" id="s5-sam" style="left: 80px" src="assets/stickers/sam-facepalm.png" alt="" />
+    <img class="s5-face" id="s5-riley" style="left: 310px" src="assets/stickers/riley-facepalm.png" alt="" />
+
+    <div class="s5-inbox-t" id="s5-inbox-t">Support inbox <span>+312 today</span></div>
+    <div class="s5-msg" id="s5-m1" style="top: 176px"><img src="assets/stickers/cust-1.png" alt="" /><div><div class="s5-who"><b>Priya</b> · 11:58 AM</div><div class="s5-text">Used WINTER20 and still paid $120?!</div></div></div>
+    <div class="s5-msg" id="s5-m2" style="top: 350px"><img src="assets/stickers/cust-2.png" alt="" /><div><div class="s5-who"><b>Tom</b> · 12:01 PM</div><div class="s5-text">Your discount code doesn't work.</div></div></div>
+    <div class="s5-msg" id="s5-m3" style="top: 524px"><img src="assets/stickers/cust-3.png" alt="" /><div><div class="s5-who"><b>Jordan</b> · 12:02 PM</div><div class="s5-text">Charged full price. Refund please.</div></div></div>
+    <div class="s5-msg" id="s5-m4" style="top: 698px"><img src="assets/stickers/cust-5.png" alt="" /><div><div class="s5-who"><b>Diego</b> · 12:04 PM</div><div class="s5-text">It says 20% off… the total didn't move?</div></div></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s5-time", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.05);
+      tl.fromTo("#s5-inbox-t", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.1);
+      // Messages pile in.
+      ["#s5-m1", "#s5-m2", "#s5-m3", "#s5-m4"].forEach((id, i) => {
+        tl.fromTo(id, { opacity: 0, x: 90, filter: "blur(6px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.45, ease: "expo.out" }, 0.35 + i * 0.4);
+      });
+      // By noon, twelve hundred orders.
+      const n = { v: 0 };
+      tl.fromTo("#s5-count", { opacity: 0 }, { opacity: 1, duration: 0.12 }, 0.3);
+      tl.fromTo(n, { v: 0 }, {
+        v: 1247, duration: 1.6, ease: "power2.out",
+        onUpdate: () => { document.querySelector("#s5-count").textContent = Math.round(n.v).toLocaleString("en-US"); },
+      }, 0.32);
+      tl.fromTo("#s5-cap", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 1.1);
+      tl.fromTo("#s5-money", { scale: 0.3, rotation: -20, opacity: 0 }, { scale: 1, rotation: 0, opacity: 1, duration: 0.55, ease: "back.out(1.8)" }, 1.0);
+      tl.fromTo("#s5-sev", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.45, ease: "expo.out" }, 1.75);
+      // Sam and Riley.
+      tl.fromTo("#s5-sam", { scale: 0.2, opacity: 0, transformOrigin: "50% 85%" }, { scale: 1, opacity: 1, duration: 0.55, ease: "back.out(1.7)" }, 2.5);
+      tl.fromTo("#s5-riley", { scale: 0.2, opacity: 0, transformOrigin: "50% 85%" }, { scale: 1, opacity: 1, duration: 0.55, ease: "back.out(1.7)" }, 2.72);
+      window.__timelines["s5"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,86 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; font-family: Inter, sans-serif; background: #efe7db; }
+    .s6-left { position: absolute; left: 0; top: 0; width: 960px; height: 1080px; background: #14161b; color: #d8dee9; }
+    .s6-right { position: absolute; left: 960px; top: 0; width: 960px; height: 1080px; background: #efe7db; color: #1f1b16; }
+    .s6-label { position: absolute; top: 120px; font-size: 26px; font-weight: 700; letter-spacing: 0.01em; }
+    .s6-left .s6-label { left: 80px; color: #8b95a3; }
+    .s6-right .s6-label { left: 80px; color: #7a6f63; }
+    .s6-code { position: absolute; left: 80px; top: 176px; width: 800px; background: #1a1d23; border-radius: 18px; padding: 26px 30px; font-family: "JetBrains Mono", monospace; font-size: 25px; line-height: 40px; white-space: pre; color: #d8dee9; }
+    .c { color: #6c7686; } .k { color: #e6a5c4; } .f { color: #8fb8f7; } .n { color: #f2c38b; } .ok { color: #8be5ae; }
+    .s6-verdict { position: absolute; display: flex; align-items: center; gap: 22px; font-size: 56px; font-weight: 900; letter-spacing: -0.02em; }
+    .s6-verdict i { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+    .s6-verdict i svg { width: 40px; height: 40px; }
+    #s6-v-good { left: 80px; top: 548px; color: #fff; }
+    #s6-v-good i { background: #22a06b; }
+    #s6-v-bad { left: 80px; top: 744px; color: #1f1b16; }
+    #s6-v-bad i { background: #e5484d; }
+    .s6-why-label { position: absolute; left: 80px; top: 574px; font-size: 22px; font-weight: 700; color: #8b95a3; }
+    .s6-why { position: absolute; left: 80px; top: 614px; width: 800px; background: #1a1d23; border-radius: 18px; padding: 20px 30px; font-family: "JetBrains Mono", monospace; font-size: 24px; line-height: 38px; white-space: pre; color: #d8dee9; }
+    .s6-why u { text-decoration: none; color: #ff8a8e; border-bottom: 3px solid #e5484d; }
+    .s6-why-note { position: absolute; left: 80px; top: 718px; width: 800px; font-size: 27px; font-weight: 700; line-height: 1.35; color: #ff9b9e; }
+    .s6-crop { position: absolute; left: 80px; top: 176px; width: 800px; height: 500px; border-radius: 18px; overflow: hidden; background: #fff; box-shadow: 0 24px 60px rgba(40, 30, 20, 0.16); }
+    .s6-crop img { position: absolute; left: -1340px; top: -633px; width: 2400px; height: 1500px; }
+    .s6-ring { position: absolute; left: 36px; top: 286px; width: 728px; height: 84px; border: 4px solid #e5484d; border-radius: 14px; }
+    .s6-end { position: absolute; inset: 0; background: #efe7db; }
+    .s6-t { position: absolute; left: 0; right: 0; text-align: center; font-size: 92px; font-weight: 900; letter-spacing: -0.035em; color: #1f1b16; }
+    .s6-t span { display: inline-block; }
+    #s6-t1 { top: 382px; }
+    #s6-t2 { top: 512px; }
+    .bad { color: #d23a3f; }
+  </style>
+  <div id="root" data-composition-id="s6" data-width="1920" data-height="1080">
+    <div class="s6-left" id="s6-left">
+      <div class="s6-label">In the pull request</div>
+      <div class="s6-code" id="s6-code"><span class="c">// src/lib/promo.js</span>
+<span class="k">const</span> discount <span class="k">=</span>
+  Math.<span class="f">round</span>(subtotal * promo.percent) / <span class="n">100</span>;
+
+<span class="ok">✓ WINTER20 on $120.00 → discount 24</span></div>
+      <div class="s6-verdict" id="s6-v-good"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></i>The code was right.</div>
+      <div class="s6-why-label" id="s6-why-label">src/cart/cart.js · not in this pull request</div>
+      <div class="s6-why" id="s6-why"><span class="k">const</span> credit = adjustment?.<u>amountOff</u> ?? <span class="n">0</span>;</div>
+      <div class="s6-why-note" id="s6-why-note">The cart reads “amountOff”. The promo sends “discount”. So the total never drops.</div>
+    </div>
+    <div class="s6-right" id="s6-right">
+      <div class="s6-label">On the live site</div>
+      <div class="s6-crop" id="s6-crop">
+        <img src="assets/shots/co-applied.png" alt="" />
+        <div class="s6-ring" id="s6-ring"></div>
+      </div>
+      <div class="s6-verdict" id="s6-v-bad"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17" /></svg></i>The page was wrong.</div>
+    </div>
+
+    <div class="s6-end" id="s6-end" data-layout-allow-occlusion></div>
+    <div class="s6-t" id="s6-t1"><span>Every</span> <span>check</span> <span>read</span> <span>the</span> <span>code.</span></div>
+    <div class="s6-t" id="s6-t2"><span class="bad">Nobody</span> <span>used</span> <span>the</span> <span>app.</span></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // The two halves slam together.
+      tl.fromTo("#s6-left", { x: -960 }, { x: 0, duration: 0.38, ease: "power3.out" }, 0);
+      tl.fromTo("#s6-right", { x: 960 }, { x: 0, duration: 0.38, ease: "power3.out" }, 0);
+      tl.fromTo("#s6-code", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 0.3);
+      tl.fromTo("#s6-crop", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 0.38);
+      // The code was right.
+      tl.fromTo("#s6-v-good", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.55);
+      tl.fromTo("#s6-v-good i", { scale: 0.3 }, { scale: 1, duration: 0.45, ease: "back.out(2)" }, 0.55);
+      // The page was wrong.
+      tl.fromTo("#s6-ring", { opacity: 0, scale: 1.06 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 2.3);
+      tl.fromTo("#s6-v-bad", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 2.5);
+      tl.fromTo("#s6-v-bad i", { scale: 0.3 }, { scale: 1, duration: 0.45, ease: "back.out(2)" }, 2.5);
+      // Why: the cart reads a field the promo never sends.
+      tl.to("#s6-v-good", { y: -96, duration: 0.45, ease: "power3.inOut" }, 2.95);
+      tl.fromTo("#s6-why-label", { opacity: 0 }, { opacity: 1, duration: 0.25 }, 3.1);
+      tl.fromTo("#s6-why", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 3.15);
+      tl.fromTo("#s6-why-note", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power4.out" }, 3.45);
+      // Paper floods across from the page side; the claim lands.
+      tl.fromTo("#s6-end", { clipPath: "inset(0 0 0 100%)" }, { clipPath: "inset(0 0 0 0%)", duration: 0.5, ease: "power2.inOut" }, 4.95);
+      tl.set(["#s6-left", "#s6-right"], { opacity: 0 }, 5.46);
+      tl.fromTo("#s6-t1 span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.15, ease: "power4.out", stagger: 0.09 }, 5.1);
+      tl.fromTo("#s6-t2 span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.15, ease: "power4.out", stagger: 0.1 }, 7.2);
+      window.__timelines["s6"] = tl;
+    })();
+  </script>
+</template>
